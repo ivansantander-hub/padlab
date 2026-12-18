@@ -355,7 +355,7 @@ mod backend {
                 }
                 return;
             }
-            if !self.loops.contains_key(&motor) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.loops.entry(motor) {
                 let ids = pads(gilrs);
                 let mut builder = EffectBuilder::new();
                 for kind in kinds(motor, u16::MAX) {
@@ -374,7 +374,7 @@ mod backend {
                 if effect.play().is_err() {
                     return;
                 }
-                self.loops.insert(motor, effect);
+                slot.insert(effect);
             }
             if let Some(effect) = self.loops.get(&motor) {
                 let _ = effect.set_gain(level);
