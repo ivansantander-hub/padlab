@@ -1,0 +1,389 @@
+//! Input state shared by every view, fed either by gilrs (a real pad) or by the demo source.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::f32::consts::TAU;
+use std::time::{Instant, SystemTime};
+
+use eframe::egui::Vec2;
+use gilrs::ev::filter::{Filter, axis_dpad_to_button};
+use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder};
+
+use crate::analysis::{RateMeter, StickAnalyzer, TriggerAnalyzer};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Control {
+    A,
+    B,
+    X,
+    Y,
+    Lb,
+    Rb,
+    Lt,
+    Rt,
+    L3,
+    R3,
+    View,
+    Menu,
+    Home,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Control {
+    pub const ALL: [Control; 17] = [
+        Control::A,
+        Control::B,
+        Control::X,
+        Control::Y,
+        Control::Lb,
+        Control::Rb,
+        Control::Lt,
+        Control::Rt,
+        Control::L3,
+        Control::R3,
+        Control::View,
+        Control::Menu,
+        Control::Home,
+        Control::Up,
+        Control::Down,
+        Control::Left,
+        Control::Right,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Control::A => "A",
+            Control::B => "B",
+            Control::X => "X",
+            Control::Y => "Y",
+            Control::Lb => "LB",
+            Control::Rb => "RB",
+            Control::Lt => "LT",
+            Control::Rt => "RT",
+            Control::L3 => "L3",
+            Control::R3 => "R3",
+            Control::View => "Vista",
+            Control::Menu => "Menú",
+            Control::Home => "Home",
+            Control::Up => "Arriba",
+            Control::Down => "Abajo",
+            Control::Left => "Izq.",
+            Control::Right => "Der.",
+        }
+    }
+
+    fn from_button(button: Button) -> Option<Control> {
+        Some(match button {
+            Button::South => Control::A,
+            Button::East => Control::B,
+            Button::West => Control::X,
+            Button::North => Control::Y,
+            Button::LeftTrigger => Control::Lb,
+            Button::RightTrigger => Control::Rb,
+            Button::LeftTrigger2 => Control::Lt,
+            Button::RightTrigger2 => Control::Rt,
+            Button::LeftThumb => Control::L3,
+            Button::RightThumb => Control::R3,
+            Button::Select => Control::View,
+            Button::Start => Control::Menu,
+            Button::Mode => Control::Home,
+            Button::DPadUp => Control::Up,
+            Button::DPadDown => Control::Down,
+            Button::DPadLeft => Control::Left,
+            Button::DPadRight => Control::Right,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    Button,
+    System,
+    Rumble,
+}
+
+pub struct LogEntry {
+    pub at: Instant,
+    pub kind: EventKind,
+    pub text: String,
+}
+
+pub struct InputState {
+    pub started: Instant,
+    pub pad_name: Option<String>,
+    pub pressed: HashSet<Control>,
+    pub seen: HashSet<Control>,
+    pub presses: HashMap<Control, u32>,
+    pub left: StickAnalyzer,
+    pub right: StickAnalyzer,
+    pub lt: TriggerAnalyzer,
+    pub rt: TriggerAnalyzer,
+    pub rate: RateMeter,
+    pub log: VecDeque<LogEntry>,
+    left_raw: Vec2,
+    right_raw: Vec2,
+}
+
+impl InputState {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            pad_name: None,
+            pressed: HashSet::new(),
+            seen: HashSet::new(),
+            presses: HashMap::new(),
+            left: StickAnalyzer::default(),
+            right: StickAnalyzer::default(),
+            lt: TriggerAnalyzer::default(),
+            rt: TriggerAnalyzer::default(),
+            rate: RateMeter::default(),
+            log: VecDeque::new(),
+            left_raw: Vec2::ZERO,
+            right_raw: Vec2::ZERO,
+        }
+    }
+
+    pub fn push_log(&mut self, kind: EventKind, text: String) {
+        self.log.push_front(LogEntry {
+            at: Instant::now(),
+            kind,
+            text,
+        });
+        self.log.truncate(200);
+    }
+
+    pub fn press(&mut self, control: Control, detail: &str) {
+        if self.pressed.insert(control) {
+            self.seen.insert(control);
+            *self.presses.entry(control).or_default() += 1;
+            self.push_log(EventKind::Button, format!("{}{detail}", control.label()));
+        }
+    }
+
+    pub fn release(&mut self, control: Control) {
+        self.pressed.remove(&control);
+    }
+
+    fn stick(&mut self, left: bool, axis_x: Option<f32>, axis_y: Option<f32>, at: Instant) {
+        let raw = if left {
+            &mut self.left_raw
+        } else {
+            &mut self.right_raw
+        };
+        if let Some(x) = axis_x {
+            raw.x = x;
+        }
+        if let Some(y) = axis_y {
+            raw.y = y;
+        }
+        let value = *raw;
+        if left {
+            self.left.feed(value, at)
+        } else {
+            self.right.feed(value, at)
+        }
+        self.rate.record(at);
+    }
+
+    fn trigger(&mut self, left: bool, value: f32, at: Instant) {
+        if left {
+            self.lt.feed(value)
+        } else {
+            self.rt.feed(value)
+        }
+        self.rate.record(at);
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        self.left.tick(now);
+        self.right.tick(now);
+        self.rate.tick(now);
+    }
+
+    pub fn reset_measurements(&mut self) {
+        self.seen.clear();
+        self.presses.clear();
+        self.left.reset();
+        self.right.reset();
+        self.lt = TriggerAnalyzer::default();
+        self.rt = TriggerAnalyzer::default();
+    }
+}
+
+/// gilrs without its default deadzone and jitter filters: precision tests need the raw values
+/// (a deadzone would hide drift, the jitter filter would hide noise and drop events).
+pub fn raw_gilrs() -> Gilrs {
+    match GilrsBuilder::new().with_default_filters(false).build() {
+        Ok(gilrs) => gilrs,
+        Err(gilrs::Error::NotImplemented(dummy)) => dummy,
+        Err(error) => panic!("gamepad backend failed: {error}"),
+    }
+}
+
+/// Moves every pending gilrs event into `state`.
+pub fn poll_gilrs(gilrs: &mut Gilrs, state: &mut InputState) {
+    let now = Instant::now();
+    let wall = SystemTime::now();
+    while let Some(raw) = gilrs.next_event() {
+        // Keep only the filter that turns a hat/axis d-pad into d-pad buttons.
+        let Some(event) = Some(raw).filter_ev(&axis_dpad_to_button, gilrs) else {
+            continue;
+        };
+        // Events are drained once per frame; recover when each really happened.
+        let age = wall.duration_since(event.time).unwrap_or_default();
+        let at = now.checked_sub(age).unwrap_or(now);
+        match event.event {
+            EventType::Connected => {
+                let name = gilrs.gamepad(event.id).name().to_string();
+                state.push_log(EventKind::System, format!("Conectado: {name}"));
+                state.pad_name = Some(name);
+            }
+            EventType::Disconnected => {
+                state.push_log(EventKind::System, "Control desconectado".into());
+                state.pad_name = None;
+                state.pressed.clear();
+            }
+            EventType::ButtonPressed(button, code) => {
+                if let Some(control) = Control::from_button(button) {
+                    state.press(control, &format!(" · código {code}"));
+                } else {
+                    state.push_log(
+                        EventKind::Button,
+                        format!("Botón sin nombre · código {code}"),
+                    );
+                }
+            }
+            EventType::ButtonReleased(button, _) => {
+                if let Some(control) = Control::from_button(button) {
+                    state.release(control);
+                }
+            }
+            EventType::ButtonChanged(Button::LeftTrigger2, value, _) => {
+                state.trigger(true, value, at)
+            }
+            EventType::ButtonChanged(Button::RightTrigger2, value, _) => {
+                state.trigger(false, value, at)
+            }
+            EventType::AxisChanged(axis, value, _) => match axis {
+                Axis::LeftStickX => state.stick(true, Some(value), None, at),
+                Axis::LeftStickY => state.stick(true, None, Some(value), at),
+                Axis::RightStickX => state.stick(false, Some(value), None, at),
+                Axis::RightStickY => state.stick(false, None, Some(value), at),
+                Axis::LeftZ => state.trigger(true, (value + 1.0) / 2.0, at),
+                Axis::RightZ => state.trigger(false, (value + 1.0) / 2.0, at),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Synthetic pad for `--demo`: sweeps the sticks, squeezes the triggers and walks every button.
+pub struct Demo {
+    started: Instant,
+    step: usize,
+    next_press: f32,
+}
+
+impl Demo {
+    pub fn new(state: &mut InputState) -> Self {
+        state.pad_name = Some("Control de demostración".into());
+        state.push_log(EventKind::System, "Modo demo: entrada simulada".into());
+        Self {
+            started: Instant::now(),
+            step: 0,
+            next_press: 0.6,
+        }
+    }
+
+    pub fn step(&mut self, state: &mut InputState) {
+        let now = Instant::now();
+        let t = now.duration_since(self.started).as_secs_f32();
+        // Left stick: full-rim circles for 6 s, then rests with a little drift.
+        let left = if t % 9.0 < 6.0 {
+            let a = t * TAU / 2.0;
+            Vec2::new(a.cos(), a.sin()) * (0.97 + 0.04 * (a * 3.0).sin())
+        } else {
+            Vec2::new(0.025, -0.012)
+        };
+        // Right stick: a figure eight.
+        let b = t * TAU / 3.0;
+        let right = Vec2::new(b.sin(), (2.0 * b).sin() * 0.7);
+        state.stick(true, Some(left.x), Some(left.y), now);
+        state.stick(false, Some(right.x), Some(right.y), now);
+        state.trigger(true, ((t * 1.3).sin() * 0.5 + 0.5).powf(1.5), now);
+        state.trigger(false, ((t * 0.9 + 1.0).sin() * 0.5 + 0.5).powf(1.2), now);
+        if t > self.next_press {
+            let previous = Control::ALL[(self.step + Control::ALL.len() - 1) % Control::ALL.len()];
+            state.release(previous);
+            let control = Control::ALL[self.step % Control::ALL.len()];
+            state.press(control, " · demo");
+            self.step += 1;
+            self.next_press = t + 0.45;
+        }
+    }
+}
+
+/// `probe`: prints raw axis ranges and the event rate for a few seconds (a CLI sanity check).
+pub fn probe(duration: std::time::Duration) {
+    let mut gilrs = raw_gilrs();
+    println!(
+        "declared USB poll rate: {:?} Hz",
+        crate::wake::declared_poll_hz()
+    );
+    for (_, pad) in gilrs.gamepads() {
+        println!("pad: {}", pad.name());
+    }
+    let start = Instant::now();
+    let mut samples: Vec<f32> = Vec::new();
+    let mut ranges: std::collections::BTreeMap<String, (f32, f32, f32, u32)> =
+        std::collections::BTreeMap::new();
+    while start.elapsed() < duration {
+        while let Some(event) = gilrs.next_event() {
+            let (key, value) = match event.event {
+                EventType::AxisChanged(axis, value, _) => (format!("{axis:?}"), value),
+                EventType::ButtonChanged(button, value, _) => (format!("{button:?}"), value),
+                EventType::Connected => {
+                    println!("connected: {}", gilrs.gamepad(event.id).name());
+                    continue;
+                }
+                _ => continue,
+            };
+            if key == "LeftStickX" {
+                samples.push(value);
+            }
+            let entry = ranges.entry(key).or_insert((value, value, value, 0));
+            entry.0 = entry.0.min(value);
+            entry.1 = entry.1.max(value);
+            entry.2 = value;
+            entry.3 += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let shown: Vec<String> = samples
+        .iter()
+        .step_by((samples.len() / 40).max(1))
+        .map(|v| format!("{v:+.3}"))
+        .collect();
+    println!("LeftStickX samples: {}", shown.join(" "));
+    let seconds = duration.as_secs_f32();
+    for (_, pad) in gilrs.gamepads() {
+        for axis in [
+            Axis::LeftStickX,
+            Axis::LeftStickY,
+            Axis::RightStickX,
+            Axis::RightStickY,
+        ] {
+            println!("state {axis:?} = {:+.4}", pad.value(axis));
+        }
+    }
+    for (key, (min, max, last, count)) in ranges {
+        println!(
+            "{key:<16} min {min:+.4}  max {max:+.4}  last {last:+.4}  events {count} ({:.0}/s)",
+            count as f32 / seconds
+        );
+    }
+}

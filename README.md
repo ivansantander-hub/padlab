@@ -1,0 +1,55 @@
+# Probador de control
+
+A native, cross-platform gamepad tester written in Rust ([egui](https://github.com/emilk/egui) +
+[gilrs](https://gitlab.com/gilrs-project/gilrs)). It measures what browser testers cannot: raw,
+unfiltered stick values and the real input rate.
+
+![icon](assets/icon/icon-256.png)
+
+## What it shows
+
+- **En vivo**: a vector controller lit by what you press (tested controls keep a green rim), a
+  17-button checklist with press counts, trigger meters with peak markers and a timed event stream.
+- **Precisión**, from raw values (no deadzone, no jitter filter):
+  - **Borde**: whether the stick reaches the rim at every angle (72 sectors); a dead spot fails.
+  - **Forma de salida**: round or square output and its distance from a circle (informative: many
+    pads, clones especially, report a square and that is not a defect).
+  - **Drift en reposo** with a suggested deadzone, **resolution** per axis (e.g. 256 steps = 8 bits).
+  - **Trigger travel** and the **input rate**: the highest sustained Hz measured plus the polling
+    rate the pad declares over USB.
+- **Vibración**: eight patterns (tap, pulse, double, heartbeat, ramp, engine, impact, alarm) with
+  waveforms and a live playhead, motor and strength selection, and triggers driving the motors.
+- A **health score** over what has been measured so far; hover it for the checklist (passed,
+  failed, pending and what to do).
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Input | gilrs (IOKit HID) | gilrs (XInput / WGI) | gilrs (evdev) |
+| Rumble | Core Haptics via GameController (objc2) | gilrs force feedback | gilrs force feedback |
+| Wake Xbox 360 clones (045e:028e) | `wake` / `daemon` (libusb) | not needed | not needed (xpad) |
+
+## Use
+
+```bash
+cargo run --release                          # the tester
+cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble)
+cargo run --release -- probe                 # print raw axis ranges and the declared USB rate
+cargo run --release -- wake                  # send the init request once (macOS clones)
+./scripts/macos-bundle.sh                    # install ~/Applications/Probador de control.app
+./scripts/macos-service.sh install           # wake clones on every plug-in, at login
+cargo test                                   # analysis and rumble unit tests
+```
+
+Linux needs `libudev-dev` (plus the usual X11/Wayland and GL development packages). libusb is
+vendored. CI builds and tests on macOS, Windows and Linux.
+
+## Why Xbox 360 clones need waking on macOS
+
+Third-party Xbox 360 pads stay silent until they receive the vendor request
+`bmRequestType 0xC1, bRequest 0x01, wValue 0x0100, 20 bytes`, the one Linux's xpad driver sends.
+macOS' own Xbox driver binds the pad but never sends it, so the pad shows up and reports nothing.
+
+## License
+
+Code: MIT. Fonts: Inter and JetBrains Mono under the SIL Open Font License
+(`assets/fonts/OFL-*.txt`). The icon is drawn by `scripts/make-icon.swift`.

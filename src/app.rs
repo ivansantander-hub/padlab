@@ -1,0 +1,1103 @@
+//! The window: header (identity, tabs, health), and the Live, Precision and Rumble views.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+};
+use gilrs::Gilrs;
+
+use crate::input::{Control, Demo, EventKind, InputState, poll_gilrs, raw_gilrs};
+use crate::rumble::{Capabilities, Motor, Rumble, Segment, pattern_length};
+use crate::ui::theme::{
+    self, ACCENT, AMBER, BG, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL,
+};
+use crate::ui::{draw, widgets};
+
+const GUTTER: f32 = 16.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Live,
+    Precision,
+    Rumble,
+}
+
+struct Preset {
+    name: &'static str,
+    description: &'static str,
+    segments: &'static [Segment],
+}
+
+const fn seg(start: f32, seconds: f32, intensity: f32, ramp: bool) -> Segment {
+    Segment {
+        start,
+        seconds,
+        intensity,
+        ramp,
+    }
+}
+
+const PRESETS: [Preset; 8] = [
+    Preset {
+        name: "Toque",
+        description: "Un golpe seco y corto, como un clic.",
+        segments: &[seg(0.0, 0.08, 1.0, false)],
+    },
+    Preset {
+        name: "Pulso",
+        description: "Vibración sostenida a casi toda fuerza.",
+        segments: &[seg(0.0, 0.7, 0.9, false)],
+    },
+    Preset {
+        name: "Doble",
+        description: "Dos toques rápidos, como una notificación.",
+        segments: &[seg(0.0, 0.14, 1.0, false), seg(0.28, 0.14, 1.0, false)],
+    },
+    Preset {
+        name: "Latido",
+        description: "Lub-dub: fuerte y suave, dos veces.",
+        segments: &[
+            seg(0.0, 0.12, 1.0, false),
+            seg(0.22, 0.18, 0.6, false),
+            seg(1.0, 0.12, 1.0, false),
+            seg(1.22, 0.18, 0.6, false),
+        ],
+    },
+    Preset {
+        name: "Rampa",
+        description: "Crece de suave a máxima en 1.2 s.",
+        segments: &[seg(0.0, 1.2, 1.0, true)],
+    },
+    Preset {
+        name: "Motor",
+        description: "Ráfagas cortas seguidas, como un motor.",
+        segments: &[
+            seg(0.0, 0.06, 0.8, false),
+            seg(0.1, 0.06, 0.8, false),
+            seg(0.2, 0.06, 0.8, false),
+            seg(0.3, 0.06, 0.8, false),
+            seg(0.4, 0.06, 0.8, false),
+            seg(0.5, 0.06, 0.8, false),
+            seg(0.6, 0.06, 0.8, false),
+            seg(0.7, 0.06, 0.8, false),
+        ],
+    },
+    Preset {
+        name: "Impacto",
+        description: "Golpe fuerte que se apaga despacio.",
+        segments: &[seg(0.0, 0.06, 1.0, false), seg(0.06, 0.5, 0.35, false)],
+    },
+    Preset {
+        name: "Alarma",
+        description: "Tres avisos largos e insistentes.",
+        segments: &[
+            seg(0.0, 0.25, 1.0, false),
+            seg(0.5, 0.25, 1.0, false),
+            seg(1.0, 0.25, 1.0, false),
+        ],
+    },
+];
+
+struct TesterApp {
+    gilrs: Gilrs,
+    demo: Option<Demo>,
+    state: InputState,
+    rumble: Rumble,
+    capabilities: Capabilities,
+    capabilities_checked: Option<Instant>,
+    tab: Tab,
+    motor: Motor,
+    strength: f32,
+    preset: usize,
+    playing: Option<(Instant, f32)>,
+    trigger_drive: bool,
+    rumble_status: Option<(String, bool)>,
+    declared_hz: Option<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Pass,
+    Fail,
+    Pending,
+}
+
+/// 0–1 score over what has been measured so far, plus the checklist (label, state, hint).
+fn health(state: &InputState) -> (f32, Vec<(&'static str, Check, &'static str)>) {
+    let buttons = state.seen.len() as f32 / Control::ALL.len() as f32;
+    let travel = |full: bool| if full { Check::Pass } else { Check::Pending };
+    let rim = |weak: Option<usize>| match weak {
+        None => Check::Pending,
+        Some(0) => Check::Pass,
+        Some(_) => Check::Fail,
+    };
+    let drift = |offset: Option<f32>| match offset {
+        None => Check::Pending,
+        Some(o) if o < 0.12 => Check::Pass,
+        Some(_) => Check::Fail,
+    };
+    let checks = vec![
+        (
+            "Todos los botones",
+            if buttons >= 1.0 {
+                Check::Pass
+            } else {
+                Check::Pending
+            },
+            "presiona cada botón",
+        ),
+        (
+            "Recorrido completo LT",
+            travel(state.lt.full_travel),
+            "aprieta LT hasta el fondo",
+        ),
+        (
+            "Recorrido completo RT",
+            travel(state.rt.full_travel),
+            "aprieta RT hasta el fondo",
+        ),
+        (
+            "Borde completo stick izq.",
+            rim(state.left.weak_sectors()),
+            "gíralo pegado al borde",
+        ),
+        (
+            "Borde completo stick der.",
+            rim(state.right.weak_sectors()),
+            "gíralo pegado al borde",
+        ),
+        (
+            "Sin drift stick izq.",
+            drift(state.left.rest_offset),
+            "suéltalo 2 segundos",
+        ),
+        (
+            "Sin drift stick der.",
+            drift(state.right.rest_offset),
+            "suéltalo 2 segundos",
+        ),
+    ];
+    // Buttons always count (by share pressed); the rest only once measured.
+    let weight = 0.56 / 6.0;
+    let measured = checks[1..]
+        .iter()
+        .filter(|(_, c, _)| *c != Check::Pending)
+        .count() as f32;
+    let passed = checks[1..]
+        .iter()
+        .filter(|(_, c, _)| *c == Check::Pass)
+        .count() as f32;
+    let score = (0.44 * buttons + passed * weight) / (0.44 + measured * weight);
+    (score, checks)
+}
+
+fn health_color(score: f32) -> Color32 {
+    if score >= 0.85 {
+        GREEN
+    } else if score >= 0.45 {
+        AMBER
+    } else {
+        ACCENT
+    }
+}
+
+fn place(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        add,
+    );
+}
+
+impl TesterApp {
+    fn new(cc: &eframe::CreationContext<'_>, demo: bool, tab: Tab) -> Self {
+        theme::install(&cc.egui_ctx);
+        let mut state = InputState::new();
+        let gilrs = raw_gilrs();
+        if cfg!(target_os = "macos") && !demo {
+            match crate::wake::wake_all() {
+                Ok(0) => {}
+                Ok(count) => state.push_log(
+                    EventKind::System,
+                    format!("USB: {count} clon(es) Xbox 360 despertado(s)"),
+                ),
+                Err(error) => state.push_log(
+                    EventKind::System,
+                    format!("USB: no se pudo despertar el control ({error})"),
+                ),
+            }
+        }
+        let names: Vec<String> = gilrs
+            .gamepads()
+            .map(|(_, pad)| pad.name().to_string())
+            .collect();
+        for name in names {
+            state.push_log(EventKind::System, format!("Conectado: {name}"));
+            state.pad_name = Some(name);
+        }
+        let declared_hz = if demo {
+            None
+        } else {
+            crate::wake::declared_poll_hz().first().copied()
+        };
+        let demo = demo.then(|| Demo::new(&mut state));
+        Self {
+            gilrs,
+            demo,
+            state,
+            rumble: Rumble::new(),
+            capabilities: Capabilities::default(),
+            capabilities_checked: None,
+            tab,
+            motor: Motor::Both,
+            strength: 1.0,
+            preset: 1,
+            playing: None,
+            trigger_drive: false,
+            rumble_status: None,
+            declared_hz,
+        }
+    }
+
+    fn update_input(&mut self) {
+        let now = Instant::now();
+        match &mut self.demo {
+            Some(demo) => demo.step(&mut self.state),
+            None => poll_gilrs(&mut self.gilrs, &mut self.state),
+        }
+        self.state.tick(now);
+        if self.trigger_drive && self.demo.is_none() {
+            self.rumble
+                .set_level(&mut self.gilrs, Motor::Left, self.state.lt.value);
+            self.rumble
+                .set_level(&mut self.gilrs, Motor::Right, self.state.rt.value);
+        }
+        self.rumble.tick();
+        if self
+            .playing
+            .is_some_and(|(start, length)| now.duration_since(start).as_secs_f32() > length + 0.15)
+        {
+            self.playing = None;
+        }
+        if self
+            .capabilities_checked
+            .is_none_or(|t| now.duration_since(t) > Duration::from_secs(1))
+        {
+            self.capabilities = self.rumble.capabilities(&self.gilrs);
+            self.capabilities_checked = Some(now);
+        }
+    }
+
+    fn play_preset(&mut self) {
+        let preset = &PRESETS[self.preset];
+        let segments: Vec<Segment> = preset
+            .segments
+            .iter()
+            .map(|s| Segment {
+                intensity: s.intensity * self.strength,
+                ..*s
+            })
+            .collect();
+        let length = pattern_length(&segments);
+        let motor_name = match self.motor {
+            Motor::Both => "ambos motores",
+            Motor::Left => "motor izquierdo",
+            Motor::Right => "motor derecho",
+        };
+        if self.demo.is_some() {
+            self.playing = Some((Instant::now(), length));
+            self.rumble_status = Some((
+                "Modo demo: sin control real, solo se muestra la onda".into(),
+                true,
+            ));
+            return;
+        }
+        match self.rumble.play(&mut self.gilrs, self.motor, &segments) {
+            Ok(()) => {
+                self.playing = Some((Instant::now(), length));
+                self.rumble_status = Some((
+                    format!(
+                        "{} · {motor_name} · {} %",
+                        preset.name,
+                        (self.strength * 100.0).round()
+                    ),
+                    true,
+                ));
+                self.state.push_log(
+                    EventKind::Rumble,
+                    format!("{} en {motor_name}", preset.name),
+                );
+            }
+            Err(error) => {
+                self.rumble_status = Some((error.clone(), false));
+                self.state
+                    .push_log(EventKind::Rumble, format!("Falló {}: {error}", preset.name));
+            }
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        let rect = ui.max_rect();
+        let painter = ui.painter().clone();
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0_f32, BORDER),
+        );
+        // Identity.
+        let mark = Rect::from_center_size(
+            Pos2::new(rect.left() + 46.0, rect.center().y),
+            Vec2::splat(38.0),
+        );
+        painter.rect_filled(mark, 11.0, ACCENT);
+        painter.circle_filled(mark.center() + Vec2::new(-7.0, 2.0), 7.0, Color32::WHITE);
+        painter.circle_filled(mark.center() + Vec2::new(7.0, 2.0), 7.0, Color32::WHITE);
+        painter.rect_filled(
+            Rect::from_center_size(mark.center() + Vec2::new(0.0, -1.0), Vec2::new(22.0, 10.0)),
+            5.0,
+            Color32::WHITE,
+        );
+        painter.circle_filled(mark.center() + Vec2::new(-7.0, 1.0), 2.2, ACCENT);
+        painter.circle_filled(mark.center() + Vec2::new(7.0, 1.0), 2.2, ACCENT);
+        painter.text(
+            Pos2::new(mark.right() + 14.0, rect.center().y - 9.0),
+            Align2::LEFT_CENTER,
+            "Probador de control",
+            theme::heavy(18.0),
+            TEXT,
+        );
+        painter.text(
+            Pos2::new(mark.right() + 14.0, rect.center().y + 11.0),
+            Align2::LEFT_CENTER,
+            "Diagnóstico de gamepads",
+            theme::regular(12.5),
+            MUTED,
+        );
+
+        // Tabs, centered.
+        let tabs_width = 390.0;
+        let tabs = Rect::from_center_size(rect.center(), Vec2::new(tabs_width, 36.0));
+        place(ui, tabs, |ui| {
+            let selected = match self.tab {
+                Tab::Live => 0,
+                Tab::Precision => 1,
+                Tab::Rumble => 2,
+            };
+            if let Some(i) = widgets::segmented(
+                ui,
+                &["En vivo", "Precisión", "Vibración"],
+                selected,
+                tabs_width,
+            ) {
+                self.tab = [Tab::Live, Tab::Precision, Tab::Rumble][i];
+            }
+        });
+
+        // Status, right aligned.
+        let (score, checks) = health(&self.state);
+        let right = Rect::from_min_max(
+            Pos2::new(tabs.right() + 20.0, rect.top()),
+            Pos2::new(rect.right() - 24.0, rect.bottom()),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(right)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                let response = ui
+                    .scope(|ui| {
+                        widgets::ring(
+                            ui,
+                            50.0,
+                            score,
+                            health_color(score),
+                            &format!("{}", (score * 100.0).round()),
+                            "",
+                        )
+                    })
+                    .response;
+                response.on_hover_ui(|ui| {
+                    ui.label(RichText::new("Salud de lo ya medido").font(theme::semibold(13.0)));
+                    for (label, check, hint) in &checks {
+                        let (mark, color, note) = match check {
+                            Check::Pass => ("●", GREEN, String::new()),
+                            Check::Fail => ("●", RED, "  · falla".to_string()),
+                            Check::Pending => ("○", MUTED, format!("  · pendiente: {hint}")),
+                        };
+                        ui.label(RichText::new(format!("{mark}  {label}{note}")).color(color));
+                    }
+                });
+                let pending = checks
+                    .iter()
+                    .filter(|(_, c, _)| *c == Check::Pending)
+                    .count();
+                let failed = checks.iter().filter(|(_, c, _)| *c == Check::Fail).count();
+                ui.vertical(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new("SALUD")
+                            .font(theme::semibold(10.5))
+                            .color(MUTED)
+                            .extra_letter_spacing(1.2),
+                    );
+                    let (text, color) = if failed > 0 {
+                        (format!("{failed} con falla"), RED)
+                    } else if pending > 0 {
+                        (format!("faltan {pending}"), AMBER)
+                    } else {
+                        ("todo probado".to_string(), GREEN)
+                    };
+                    ui.label(RichText::new(text).font(theme::semibold(11.0)).color(color));
+                });
+                ui.add_space(6.0);
+                let hz = self.state.rate.hz();
+                widgets::pill(
+                    ui,
+                    if hz.is_some() { CYAN } else { FAINT },
+                    &hz.map_or("— Hz".into(), |hz| format!("{hz:.0} Hz")),
+                );
+                let (dot, name) = match &self.state.pad_name {
+                    Some(name) => (GREEN, name.clone()),
+                    None => (RED, "Esperando control…".into()),
+                };
+                widgets::pill(ui, dot, &name);
+            },
+        );
+    }
+
+    fn live(&mut self, ui: &mut Ui, area: Rect) {
+        let side = 340.0;
+        let top_h = (area.height() - 180.0 - GUTTER).max(460.0);
+        let main = Rect::from_min_size(area.min, Vec2::new(area.width() - side - GUTTER, top_h));
+        place(ui, main, |ui| {
+            widgets::card(ui, main.size(), "Control en vivo", |ui| {
+                let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                draw::controller(ui.painter(), rect.shrink(6.0), &self.state);
+            });
+        });
+
+        let buttons = Rect::from_min_size(
+            Pos2::new(main.right() + GUTTER, area.top()),
+            Vec2::new(side, top_h - 150.0 - GUTTER),
+        );
+        place(ui, buttons, |ui| {
+            widgets::card(ui, buttons.size(), "Prueba de botones", |ui| {
+                let seen = self.state.seen.len();
+                let total = Control::ALL.len();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{seen}")).font(theme::heavy(30.0)));
+                    ui.label(
+                        RichText::new(format!("de {total} probados"))
+                            .font(theme::regular(14.0))
+                            .color(MUTED),
+                    );
+                });
+                widgets::meter(
+                    ui,
+                    ui.available_width(),
+                    seen as f32 / total as f32,
+                    None,
+                    if seen == total { GREEN } else { ACCENT },
+                );
+                ui.add_space(6.0);
+                let chip_w = (ui.available_width() - 3.0 * 8.0) / 4.0;
+                egui::Grid::new("checklist")
+                    .spacing([8.0, 7.0])
+                    .show(ui, |ui| {
+                        for (i, control) in Control::ALL.iter().enumerate() {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::new(chip_w, 31.0), Sense::hover());
+                            let pressed = self.state.pressed.contains(control);
+                            let seen = self.state.seen.contains(control);
+                            let (fill, text) = if pressed {
+                                (ACCENT, Color32::WHITE)
+                            } else if seen {
+                                (GREEN.gamma_multiply(0.16), GREEN)
+                            } else {
+                                (WELL, MUTED)
+                            };
+                            ui.painter().rect_filled(rect, 8.0, fill);
+                            if !seen {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    8.0,
+                                    Stroke::new(1.0_f32, BORDER),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            ui.painter().text(
+                                rect.center(),
+                                Align2::CENTER_CENTER,
+                                control.label(),
+                                theme::semibold(12.5),
+                                text,
+                            );
+                            if let Some(count) = self.state.presses.get(control).filter(|c| **c > 1)
+                            {
+                                ui.painter().text(
+                                    rect.right_top() + Vec2::new(-5.0, 4.0),
+                                    Align2::RIGHT_TOP,
+                                    format!("{count}"),
+                                    theme::mono(9.5),
+                                    text.gamma_multiply(0.8),
+                                );
+                            }
+                            if i % 4 == 3 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+        });
+
+        let triggers = Rect::from_min_size(
+            Pos2::new(buttons.left(), buttons.bottom() + GUTTER),
+            Vec2::new(side, 150.0),
+        );
+        place(ui, triggers, |ui| {
+            widgets::card(ui, triggers.size(), "Gatillos", |ui| {
+                for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(label)
+                                .font(theme::semibold(13.0))
+                                .color(MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:>3.0} %", trigger.value * 100.0))
+                                    .font(theme::mono(13.0)),
+                            );
+                        });
+                    });
+                    widgets::meter(
+                        ui,
+                        ui.available_width(),
+                        trigger.value,
+                        Some(trigger.peak),
+                        widgets::lerp_color(ACCENT, CYAN, trigger.value),
+                    );
+                }
+            });
+        });
+
+        let stream = Rect::from_min_max(Pos2::new(area.left(), main.bottom() + GUTTER), area.max);
+        place(ui, stream, |ui| {
+            widgets::card(ui, stream.size(), "Flujo de eventos", |ui| {
+                self.event_stream(ui)
+            });
+        });
+    }
+
+    fn event_stream(&self, ui: &mut Ui) {
+        if self.state.log.is_empty() {
+            widgets::faint_text(
+                ui,
+                "Presiona cualquier botón: cada evento aparece aquí con su tiempo y su código.",
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for entry in &self.state.log {
+                    ui.horizontal(|ui| {
+                        let t = entry.at.duration_since(self.state.started).as_secs_f32();
+                        ui.label(
+                            RichText::new(format!("{:>9}", format!("+{t:.2} s")))
+                                .font(theme::mono(12.0))
+                                .color(FAINT),
+                        );
+                        let (tag, color) = match entry.kind {
+                            EventKind::Button => ("BOTÓN", ACCENT),
+                            EventKind::System => ("SISTEMA", CYAN),
+                            EventKind::Rumble => ("VIBRACIÓN", AMBER),
+                        };
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(78.0, 20.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(rect, 6.0, color.gamma_multiply(0.16));
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            tag,
+                            theme::semibold(10.0),
+                            color,
+                        );
+                        ui.label(RichText::new(&entry.text).font(theme::regular(13.5)));
+                    });
+                }
+            });
+    }
+
+    fn precision(&mut self, ui: &mut Ui, area: Rect) {
+        let side = 330.0;
+        let stick_w = (area.width() - side - 2.0 * GUTTER) / 2.0;
+        let now = Instant::now();
+        let mut reset = false;
+        for (i, (title, color)) in [("Stick izquierdo", ACCENT), ("Stick derecho", CYAN)]
+            .iter()
+            .enumerate()
+        {
+            let rect = Rect::from_min_size(
+                area.min + Vec2::new((stick_w + GUTTER) * i as f32, 0.0),
+                Vec2::new(stick_w, area.height()),
+            );
+            let analyzer = if i == 0 {
+                self.state.left.clone()
+            } else {
+                self.state.right.clone()
+            };
+            place(ui, rect, |ui| {
+                widgets::card(ui, rect.size(), title, |ui| {
+                    let plot_size = ui
+                        .available_width()
+                        .min(ui.available_height() - 240.0)
+                        .max(200.0);
+                    ui.vertical_centered(|ui| {
+                        let (plot, _) =
+                            ui.allocate_exact_size(Vec2::splat(plot_size), Sense::hover());
+                        draw::stick_plot(ui.painter(), plot, &analyzer, now, *color);
+                    });
+                    ui.add_space(6.0);
+                    let rim = match analyzer.weak_sectors() {
+                        Some(0) => ("llega al tope en todo el giro".to_string(), GREEN),
+                        Some(weak) => (format!("{weak} zona(s) sin llegar al tope"), RED),
+                        None => (
+                            format!(
+                                "gira pegado al borde · {:.0} %",
+                                analyzer.coverage() * 100.0
+                            ),
+                            MUTED,
+                        ),
+                    };
+                    widgets::stat_row(ui, "Borde", &rim.0, rim.1);
+                    let shape = match (analyzer.circularity_error(), analyzer.squareness()) {
+                        (Some(error), Some(ratio)) => {
+                            let kind = if ratio > 1.2 {
+                                "cuadrada"
+                            } else if ratio > 1.08 {
+                                "intermedia"
+                            } else {
+                                "circular"
+                            };
+                            (format!("{kind} · {error:.1} % vs. círculo"), TEXT)
+                        }
+                        _ => ("—".to_string(), MUTED),
+                    };
+                    widgets::stat_row(ui, "Forma de salida", &shape.0, shape.1);
+                    let drift = analyzer
+                        .rest_offset
+                        .map_or(("suelta el stick…".into(), MUTED), |o| {
+                            (format!("{o:.3}"), if o < 0.12 { GREEN } else { RED })
+                        });
+                    widgets::stat_row(ui, "Drift en reposo", &drift.0, drift.1);
+                    let deadzone = analyzer
+                        .suggested_deadzone()
+                        .map_or(("—".into(), MUTED), |d| {
+                            (format!("{:.0} %", d * 100.0), AMBER)
+                        });
+                    widgets::stat_row(ui, "Zona muerta sugerida", &deadzone.0, deadzone.1);
+                    let v = analyzer.position;
+                    let resolution = analyzer.resolution_steps().map_or(
+                        ("mueve el stick…".into(), MUTED),
+                        |steps| {
+                            let bits = (steps as f32).log2().round();
+                            (
+                                format!("≈ {steps} pasos ({bits:.0} bits)"),
+                                if steps >= 1000 { GREEN } else { TEXT },
+                            )
+                        },
+                    );
+                    widgets::stat_row(ui, "Resolución por eje", &resolution.0, resolution.1);
+                    widgets::stat_row(ui, "Posición", &format!("{:+.3}  {:+.3}", v.x, v.y), TEXT);
+                    widgets::faint_text(
+                        ui,
+                        "Valores crudos, sin zona muerta ni filtro de temblor. Una salida cuadrada es normal en clones: no es un defecto.",
+                    );
+                });
+            });
+        }
+        let column = Rect::from_min_size(
+            Pos2::new(area.right() - side, area.top()),
+            Vec2::new(side, area.height()),
+        );
+        let rate_h = 290.0;
+        let triggers = Rect::from_min_size(
+            column.min,
+            Vec2::new(side, column.height() - rate_h - GUTTER),
+        );
+        place(ui, triggers, |ui| {
+            widgets::card(ui, triggers.size(), "Recorrido de gatillos", |ui| {
+                for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(label).font(theme::semibold(14.0)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (text, color) = if trigger.full_travel {
+                                ("recorrido completo", GREEN)
+                            } else {
+                                ("apriétalo a fondo", MUTED)
+                            };
+                            ui.label(RichText::new(text).font(theme::regular(12.5)).color(color));
+                        });
+                    });
+                    widgets::meter(
+                        ui,
+                        ui.available_width(),
+                        trigger.value,
+                        Some(trigger.peak),
+                        widgets::lerp_color(ACCENT, CYAN, trigger.value),
+                    );
+                    widgets::stat_row(
+                        ui,
+                        "Máximo alcanzado",
+                        &format!("{:.0} %", trigger.peak * 100.0),
+                        TEXT,
+                    );
+                    ui.add_space(8.0);
+                }
+                ui.add_space(4.0);
+                if widgets::ghost_button(
+                    ui,
+                    "Reiniciar mediciones",
+                    Vec2::new(ui.available_width(), 38.0),
+                )
+                .clicked()
+                {
+                    reset = true;
+                }
+                widgets::faint_text(
+                    ui,
+                    "La línea blanca marca el máximo. Un gatillo sano llega al 100 %.",
+                );
+            });
+        });
+        let rate = Rect::from_min_size(
+            Pos2::new(column.left(), triggers.bottom() + GUTTER),
+            Vec2::new(side, rate_h),
+        );
+        place(ui, rate, |ui| {
+            widgets::card(ui, rate.size(), "Tasa de entrada", |ui| {
+                let peak = self.state.rate.peak;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(peak.map_or("—".into(), |h| format!("{h:.0}")))
+                            .font(theme::heavy(40.0)),
+                    );
+                    ui.label(
+                        RichText::new("Hz máx.")
+                            .font(theme::semibold(16.0))
+                            .color(MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let now = self
+                            .state
+                            .rate
+                            .hz()
+                            .map_or("— ahora".into(), |h| format!("{h:.0} ahora"));
+                        ui.label(RichText::new(now).font(theme::mono(13.0)).color(MUTED));
+                    });
+                });
+                let history: Vec<f32> = self.state.rate.history.iter().copied().collect();
+                let max = history.iter().copied().fold(60.0, f32::max) * 1.15;
+                widgets::sparkline(
+                    ui,
+                    Vec2::new(ui.available_width(), 64.0),
+                    &history,
+                    max,
+                    CYAN,
+                );
+                if let Some(declared) = self.declared_hz {
+                    widgets::stat_row(ui, "Declarado por USB", &format!("{declared:.0} Hz"), CYAN);
+                }
+                widgets::faint_text(
+                    ui,
+                    "El control solo avisa cuando algo cambia: gira un stick rápido y sin parar para medir el máximo real.",
+                );
+            });
+        });
+        if reset {
+            self.state.reset_measurements();
+        }
+    }
+
+    fn rumble_view(&mut self, ui: &mut Ui, area: Rect) {
+        let left_w = (area.width() * 0.5).max(520.0);
+        let left = Rect::from_min_size(area.min, Vec2::new(left_w, area.height()));
+        let mut play = false;
+        place(ui, left, |ui| {
+            widgets::card(ui, left.size(), "Patrones", |ui| {
+                let motor_index = match self.motor {
+                    Motor::Both => 0,
+                    Motor::Left => 1,
+                    Motor::Right => 2,
+                };
+                ui.label(
+                    RichText::new("Motor")
+                        .font(theme::semibold(13.0))
+                        .color(MUTED),
+                );
+                if let Some(i) = widgets::segmented(
+                    ui,
+                    &["Ambos", "Izquierdo · grande", "Derecho · chico"],
+                    motor_index,
+                    ui.available_width(),
+                ) {
+                    self.motor = [Motor::Both, Motor::Left, Motor::Right][i];
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Fuerza")
+                            .font(theme::semibold(13.0))
+                            .color(MUTED),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.strength, 0.1..=1.0)
+                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                    );
+                });
+                ui.add_space(8.0);
+                let card_w = (ui.available_width() - 12.0) / 2.0;
+                egui::Grid::new("presets")
+                    .spacing([12.0, 12.0])
+                    .show(ui, |ui| {
+                        for (i, preset) in PRESETS.iter().enumerate() {
+                            let (rect, response) =
+                                ui.allocate_exact_size(Vec2::new(card_w, 92.0), Sense::click());
+                            let selected = i == self.preset;
+                            let fill = if selected {
+                                PANEL_HI
+                            } else if response.hovered() {
+                                PANEL_HI.gamma_multiply(0.7)
+                            } else {
+                                WELL
+                            };
+                            ui.painter().rect_filled(rect, 12.0, fill);
+                            ui.painter().rect_stroke(
+                                rect,
+                                12.0,
+                                Stroke::new(
+                                    if selected { 2.0_f32 } else { 1.0 },
+                                    if selected { ACCENT } else { BORDER },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                rect.left_top() + Vec2::new(14.0, 14.0),
+                                Align2::LEFT_TOP,
+                                preset.name,
+                                theme::semibold(14.5),
+                                TEXT,
+                            );
+                            let length = pattern_length(preset.segments);
+                            ui.painter().text(
+                                rect.right_top() + Vec2::new(-14.0, 15.0),
+                                Align2::RIGHT_TOP,
+                                format!("{length:.2} s"),
+                                theme::mono(11.0),
+                                MUTED,
+                            );
+                            let wave = Rect::from_min_max(
+                                rect.left_top() + Vec2::new(10.0, 38.0),
+                                rect.right_bottom() - Vec2::new(10.0, 10.0),
+                            );
+                            let head = self
+                                .playing
+                                .filter(|_| selected)
+                                .map(|(start, len)| start.elapsed().as_secs_f32() / len.max(0.01));
+                            draw::waveform(
+                                ui.painter(),
+                                wave,
+                                preset.segments,
+                                length,
+                                self.strength,
+                                head,
+                                true,
+                            );
+                            if response.clicked() {
+                                self.preset = i;
+                                play = true;
+                            }
+                            if response.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if i % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                widgets::faint_text(ui, "Toca un patrón para sentirlo en el control.");
+            });
+        });
+
+        let right = Rect::from_min_max(Pos2::new(left.right() + GUTTER, area.top()), area.max);
+        let stage_h = 330.0;
+        let stage = Rect::from_min_size(right.min, Vec2::new(right.width(), stage_h));
+        place(ui, stage, |ui| {
+            widgets::card(ui, stage.size(), "Reproducción", |ui| {
+                let preset = &PRESETS[self.preset];
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(preset.name).font(theme::heavy(26.0)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.2} s", pattern_length(preset.segments)))
+                                .font(theme::mono(14.0))
+                                .color(MUTED),
+                        );
+                    });
+                });
+                ui.label(
+                    RichText::new(preset.description)
+                        .font(theme::regular(14.0))
+                        .color(MUTED),
+                );
+                ui.add_space(6.0);
+                let (wave, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 110.0), Sense::hover());
+                let head = self
+                    .playing
+                    .map(|(start, len)| start.elapsed().as_secs_f32() / len.max(0.01));
+                draw::waveform(
+                    ui.painter(),
+                    wave,
+                    preset.segments,
+                    pattern_length(preset.segments),
+                    self.strength,
+                    head,
+                    false,
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if widgets::primary_button(ui, "Reproducir", Vec2::new(150.0, 40.0), ACCENT)
+                        .clicked()
+                    {
+                        play = true;
+                    }
+                    if widgets::ghost_button(ui, "Detener", Vec2::new(110.0, 40.0)).clicked() {
+                        self.rumble.stop_all();
+                        self.playing = None;
+                        self.rumble_status = Some(("Detenido".into(), true));
+                    }
+                });
+                if let Some((text, ok)) = &self.rumble_status {
+                    ui.label(
+                        RichText::new(text)
+                            .font(theme::regular(12.5))
+                            .color(if *ok { GREEN } else { RED }),
+                    );
+                }
+            });
+        });
+
+        let drive = Rect::from_min_max(Pos2::new(right.left(), stage.bottom() + GUTTER), right.max);
+        place(ui, drive, |ui| {
+            widgets::card(ui, drive.size(), "Gatillos a motores", |ui| {
+                let before = self.trigger_drive;
+                widgets::toggle(
+                    ui,
+                    &mut self.trigger_drive,
+                    "LT mueve el motor izquierdo y RT el derecho",
+                );
+                if before && !self.trigger_drive {
+                    self.rumble.stop_all();
+                }
+                ui.add_space(4.0);
+                for (label, value) in [
+                    ("Izquierdo", self.state.lt.value),
+                    ("Derecho", self.state.rt.value),
+                ] {
+                    let level = if self.trigger_drive { value } else { 0.0 };
+                    widgets::stat_row(
+                        ui,
+                        label,
+                        &format!("{:.0} %", level * 100.0),
+                        if level > 0.02 { AMBER } else { MUTED },
+                    );
+                    widgets::meter(ui, ui.available_width(), level, None, AMBER);
+                }
+                ui.add_space(10.0);
+                let caps = &self.capabilities;
+                let motors = match caps.motors {
+                    0 => "Sin vibración".to_string(),
+                    1 => "1 motor".to_string(),
+                    n => format!("{n} motores"),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    widgets::pill(ui, if caps.motors > 0 { GREEN } else { RED }, &motors);
+                    if let Some(light) = caps.light {
+                        widgets::pill(
+                            ui,
+                            if light { GREEN } else { FAINT },
+                            if light { "Luz" } else { "Sin luz" },
+                        );
+                    }
+                    if let Some(battery) = caps.battery {
+                        widgets::pill(
+                            ui,
+                            if battery { GREEN } else { FAINT },
+                            if battery {
+                                "Batería"
+                            } else {
+                                "Batería: no informa"
+                            },
+                        );
+                    }
+                });
+            });
+        });
+        if play {
+            self.play_preset();
+        }
+    }
+}
+
+impl eframe::App for TesterApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_input();
+        egui::TopBottomPanel::top("header")
+            .exact_height(78.0)
+            .frame(egui::Frame::new().fill(BG))
+            .show(ctx, |ui| self.header(ui));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(BG)
+                    .inner_margin(egui::Margin::same(24)),
+            )
+            .show(ctx, |ui| {
+                let area = ui.max_rect();
+                match self.tab {
+                    Tab::Live => self.live(ui, area),
+                    Tab::Precision => self.precision(ui, area),
+                    Tab::Rumble => self.rumble_view(ui, area),
+                }
+            });
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+pub fn run(demo: bool, tab: &str) -> Result<(), String> {
+    let tab = match tab {
+        "precision" => Tab::Precision,
+        "rumble" => Tab::Rumble,
+        _ => Tab::Live,
+    };
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon-256.png"))
+        .map_err(|e| e.to_string())?;
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(std::sync::Arc::new(icon))
+            .with_title("Probador de control")
+            .with_inner_size([1320.0, 880.0])
+            .with_min_inner_size([1180.0, 800.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Probador de control",
+        options,
+        Box::new(move |cc| Ok(Box::new(TesterApp::new(cc, demo, tab)))),
+    )
+    .map_err(|error| error.to_string())
+}
