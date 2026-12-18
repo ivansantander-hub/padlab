@@ -55,7 +55,38 @@ fn tested_ring(painter: &Painter, state: &InputState, control: Control, center: 
 }
 
 /// The whole pad, lit by what is pressed right now; tested controls keep a green rim.
-pub fn controller(painter: &Painter, rect: Rect, state: &InputState) {
+/// Center and radius of each control in the 600×380 design space.
+fn anchor(control: Control) -> (f32, f32, f32) {
+    match control {
+        Control::A => (418.0, 178.0, 16.0),
+        Control::B => (446.0, 150.0, 16.0),
+        Control::X => (390.0, 150.0, 16.0),
+        Control::Y => (418.0, 122.0, 16.0),
+        Control::Lb => (188.0, 63.0, 30.0),
+        Control::Rb => (412.0, 63.0, 30.0),
+        Control::Lt => (190.0, 41.0, 28.0),
+        Control::Rt => (410.0, 41.0, 28.0),
+        Control::L3 => (190.0, 150.0, 40.0),
+        Control::R3 => (362.0, 226.0, 40.0),
+        Control::View => (262.0, 150.0, 14.0),
+        Control::Menu => (338.0, 150.0, 14.0),
+        Control::Home => (300.0, 112.0, 20.0),
+        Control::Up => (240.0, 206.5, 13.0),
+        Control::Down => (240.0, 245.5, 13.0),
+        Control::Left => (220.5, 226.0, 13.0),
+        Control::Right => (259.5, 226.0, 13.0),
+    }
+}
+
+/// The whole pad, lit by what is pressed right now; tested controls keep a green rim, each press
+/// sends out a ripple, and `highlight` pulses on the control the guided test asks for next.
+pub fn controller(
+    painter: &Painter,
+    rect: Rect,
+    state: &InputState,
+    highlight: Option<Control>,
+    now: Instant,
+) {
     let sp = Space::new(rect);
     let shadow = Color32::from_black_alpha(110);
     let body_shapes = |painter: &Painter, offset: Vec2, fill: Color32| {
@@ -268,6 +299,46 @@ pub fn controller(painter: &Painter, rect: Rect, state: &InputState) {
         Stroke::new(sp.s(2.0), if home_on { Color32::WHITE } else { FAINT }),
     );
     tested_ring(painter, state, Control::Home, home, sp.s(21.5));
+
+    // Press ripples.
+    for (control, at) in &state.pressed_at {
+        let age = now.duration_since(*at).as_secs_f32();
+        if age < 0.45 {
+            let (x, y, r) = anchor(*control);
+            let t = age / 0.45;
+            painter.circle_stroke(
+                sp.p(x, y),
+                sp.s(r + 22.0 * t),
+                Stroke::new(sp.s(3.0) * (1.0 - t), ACCENT.gamma_multiply(1.0 - t)),
+            );
+        }
+    }
+    // Guided-test target: a breathing ring and a label.
+    if let Some(control) = highlight {
+        let (x, y, r) = anchor(control);
+        let breath = (now.duration_since(state.started).as_secs_f32() * 4.0).sin() * 0.5 + 0.5;
+        let c = sp.p(x, y);
+        painter.circle_filled(c, sp.s(r + 10.0), CYAN.gamma_multiply(0.08 + 0.1 * breath));
+        painter.circle_stroke(
+            c,
+            sp.s(r + 6.0 + 4.0 * breath),
+            Stroke::new(sp.s(3.0), CYAN.gamma_multiply(0.6 + 0.4 * breath)),
+        );
+        let label_pos = c + Vec2::new(0.0, -sp.s(r + 24.0));
+        let width = sp.s(18.0) + control.label().chars().count() as f32 * sp.s(8.0);
+        painter.rect_filled(
+            Rect::from_center_size(label_pos, Vec2::new(width, sp.s(22.0))),
+            sp.s(11.0),
+            CYAN,
+        );
+        painter.text(
+            label_pos,
+            Align2::CENTER_CENTER,
+            control.label(),
+            theme::semibold(sp.s(12.0)),
+            Color32::from_rgb(8, 20, 28),
+        );
+    }
 }
 
 /// The precision plot: ideal circle, reached rim (72 sectors), deadzone, fading trail and dot.

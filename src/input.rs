@@ -117,6 +117,8 @@ pub struct InputState {
     pub pressed: HashSet<Control>,
     pub seen: HashSet<Control>,
     pub presses: HashMap<Control, u32>,
+    /// When each control was last pressed (drives the press ripple).
+    pub pressed_at: HashMap<Control, Instant>,
     pub left: StickAnalyzer,
     pub right: StickAnalyzer,
     pub lt: TriggerAnalyzer,
@@ -135,6 +137,7 @@ impl InputState {
             pressed: HashSet::new(),
             seen: HashSet::new(),
             presses: HashMap::new(),
+            pressed_at: HashMap::new(),
             left: StickAnalyzer::default(),
             right: StickAnalyzer::default(),
             lt: TriggerAnalyzer::default(),
@@ -159,6 +162,7 @@ impl InputState {
         if self.pressed.insert(control) {
             self.seen.insert(control);
             *self.presses.entry(control).or_default() += 1;
+            self.pressed_at.insert(control, Instant::now());
             self.push_log(EventKind::Button, format!("{}{detail}", control.label()));
         }
     }

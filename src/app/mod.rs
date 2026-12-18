@@ -16,11 +16,30 @@ use crate::ui::{draw, widgets};
 
 const GUTTER: f32 = 16.0;
 
+mod guided;
+mod report;
+
+use guided::Guided;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Live,
     Precision,
     Rumble,
+    Guided,
+}
+
+const TABS: [(Tab, &str); 4] = [
+    (Tab::Live, "En vivo"),
+    (Tab::Precision, "Precisión"),
+    (Tab::Rumble, "Vibración"),
+    (Tab::Guided, "Diagnóstico"),
+];
+
+struct Toast {
+    text: String,
+    ok: bool,
+    at: Instant,
 }
 
 struct Preset {
@@ -114,6 +133,9 @@ struct TesterApp {
     trigger_drive: bool,
     rumble_status: Option<(String, bool)>,
     declared_hz: Option<f32>,
+    guided: Guided,
+    toasts: Vec<Toast>,
+    last_pad: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,6 +280,9 @@ impl TesterApp {
             trigger_drive: false,
             rumble_status: None,
             declared_hz,
+            guided: Guided::default(),
+            toasts: Vec::new(),
+            last_pad: None,
         }
     }
 
@@ -288,6 +313,122 @@ impl TesterApp {
             self.capabilities = self.rumble.capabilities(&self.gilrs);
             self.capabilities_checked = Some(now);
         }
+    }
+
+    fn toast(&mut self, text: String, ok: bool) {
+        self.toasts.push(Toast {
+            text,
+            ok,
+            at: Instant::now(),
+        });
+    }
+
+    fn set_demo(&mut self, on: bool) {
+        if on && self.demo.is_none() {
+            self.state.reset_measurements();
+            self.demo = Some(Demo::new(&mut self.state));
+            self.toast("Modo demo: entrada simulada".into(), true);
+        } else if !on && self.demo.is_some() {
+            self.demo = None;
+            self.state.reset_measurements();
+            self.state.pressed.clear();
+            self.state.pad_name = self
+                .gilrs
+                .gamepads()
+                .next()
+                .map(|(_, pad)| pad.name().to_string());
+            self.toast("Modo demo apagado".into(), true);
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
+        for (key, (tab, _)) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
+            .into_iter()
+            .zip(TABS)
+        {
+            if pressed(key) {
+                self.tab = tab;
+            }
+        }
+        if pressed(Key::R) {
+            self.state.reset_measurements();
+            self.toast("Mediciones reiniciadas".into(), true);
+        }
+        if pressed(Key::Space) && self.tab == Tab::Rumble {
+            self.play_preset();
+        }
+        if pressed(Key::D) {
+            self.set_demo(self.demo.is_none());
+        }
+        if pressed(Key::E) {
+            self.export_report();
+        }
+    }
+
+    fn footer(&self, ui: &mut Ui) {
+        let rect = ui.max_rect();
+        ui.painter().line_segment(
+            [rect.left_top(), rect.right_top()],
+            Stroke::new(1.0_f32, BORDER),
+        );
+        let hints = "1–4 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
+        ui.painter().text(
+            Pos2::new(rect.left() + 24.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            hints,
+            theme::regular(12.0),
+            FAINT,
+        );
+        let mode = if self.demo.is_some() {
+            "modo demo"
+        } else {
+            "entrada cruda"
+        };
+        ui.painter().text(
+            Pos2::new(rect.right() - 24.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!("v{} · {mode}", env!("CARGO_PKG_VERSION")),
+            theme::mono(11.5),
+            FAINT,
+        );
+    }
+
+    fn draw_toasts(&mut self, ctx: &egui::Context) {
+        self.toasts
+            .retain(|t| t.at.elapsed() < Duration::from_millis(3200));
+        if self.toasts.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -52.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                for toast in &self.toasts {
+                    let age = toast.at.elapsed().as_secs_f32();
+                    let alpha = (age / 0.2).min(1.0) * ((3.2 - age) / 0.4).clamp(0.0, 1.0);
+                    ui.multiply_opacity(alpha);
+                    egui::Frame::new()
+                        .fill(PANEL_HI)
+                        .stroke(Stroke::new(1.0_f32, if toast.ok { BORDER } else { RED }))
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (dot, _) =
+                                    ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                                ui.painter().circle_filled(
+                                    dot.center(),
+                                    4.5,
+                                    if toast.ok { GREEN } else { RED },
+                                );
+                                ui.label(RichText::new(&toast.text).font(theme::semibold(13.0)));
+                            });
+                        });
+                    ui.add_space(8.0);
+                }
+            });
     }
 
     fn play_preset(&mut self) {
@@ -375,22 +516,17 @@ impl TesterApp {
             MUTED,
         );
 
-        // Tabs, centered.
-        let tabs_width = 390.0;
-        let tabs = Rect::from_center_size(rect.center(), Vec2::new(tabs_width, 36.0));
+        // Tabs, after the identity.
+        let tabs_width = 470.0;
+        let tabs = Rect::from_min_size(
+            Pos2::new(rect.left() + 300.0, rect.center().y - 18.0),
+            Vec2::new(tabs_width, 36.0),
+        );
         place(ui, tabs, |ui| {
-            let selected = match self.tab {
-                Tab::Live => 0,
-                Tab::Precision => 1,
-                Tab::Rumble => 2,
-            };
-            if let Some(i) = widgets::segmented(
-                ui,
-                &["En vivo", "Precisión", "Vibración"],
-                selected,
-                tabs_width,
-            ) {
-                self.tab = [Tab::Live, Tab::Precision, Tab::Rumble][i];
+            let selected = TABS.iter().position(|(t, _)| *t == self.tab).unwrap_or(0);
+            let labels: Vec<&str> = TABS.iter().map(|(_, l)| *l).collect();
+            if let Some(i) = widgets::segmented(ui, &labels, selected, tabs_width) {
+                self.tab = TABS[i].0;
             }
         });
 
@@ -433,23 +569,27 @@ impl TesterApp {
                     .filter(|(_, c, _)| *c == Check::Pending)
                     .count();
                 let failed = checks.iter().filter(|(_, c, _)| *c == Check::Fail).count();
-                ui.vertical(|ui| {
-                    ui.add_space(14.0);
-                    ui.label(
-                        RichText::new("SALUD")
-                            .font(theme::semibold(10.5))
-                            .color(MUTED)
-                            .extra_letter_spacing(1.2),
-                    );
-                    let (text, color) = if failed > 0 {
-                        (format!("{failed} con falla"), RED)
-                    } else if pending > 0 {
-                        (format!("faltan {pending}"), AMBER)
-                    } else {
-                        ("todo probado".to_string(), GREEN)
-                    };
-                    ui.label(RichText::new(text).font(theme::semibold(11.0)).color(color));
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(92.0, 50.0),
+                    egui::Layout::top_down(egui::Align::Max),
+                    |ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("SALUD")
+                                .font(theme::semibold(10.5))
+                                .color(MUTED)
+                                .extra_letter_spacing(1.2),
+                        );
+                        let (text, color) = if failed > 0 {
+                            (format!("{failed} con falla"), RED)
+                        } else if pending > 0 {
+                            (format!("faltan {pending}"), AMBER)
+                        } else {
+                            ("todo probado".to_string(), GREEN)
+                        };
+                        ui.label(RichText::new(text).font(theme::semibold(11.0)).color(color));
+                    },
+                );
                 ui.add_space(6.0);
                 let hz = self.state.rate.hz();
                 widgets::pill(
@@ -458,6 +598,10 @@ impl TesterApp {
                     &hz.map_or("— Hz".into(), |hz| format!("{hz:.0} Hz")),
                 );
                 let (dot, name) = match &self.state.pad_name {
+                    Some(name) if name.chars().count() > 24 => (
+                        GREEN,
+                        format!("{}…", name.chars().take(23).collect::<String>()),
+                    ),
                     Some(name) => (GREEN, name.clone()),
                     None => (RED, "Esperando control…".into()),
                 };
@@ -468,14 +612,67 @@ impl TesterApp {
 
     fn live(&mut self, ui: &mut Ui, area: Rect) {
         let side = 340.0;
-        let top_h = (area.height() - 180.0 - GUTTER).max(460.0);
+        let top_h = (area.height() - 150.0 - GUTTER).max(460.0);
         let main = Rect::from_min_size(area.min, Vec2::new(area.width() - side - GUTTER, top_h));
+        let mut start_demo = false;
+        let mut start_guided = false;
         place(ui, main, |ui| {
             widgets::card(ui, main.size(), "Control en vivo", |ui| {
                 let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-                draw::controller(ui.painter(), rect.shrink(6.0), &self.state);
+                draw::controller(
+                    ui.painter(),
+                    rect.shrink(6.0),
+                    &self.state,
+                    None,
+                    Instant::now(),
+                );
+                if self.state.pad_name.is_none() {
+                    // Empty state over a dimmed controller.
+                    ui.painter()
+                        .rect_filled(rect, 12.0, BG.gamma_multiply(0.82));
+                    let panel = Rect::from_center_size(rect.center(), Vec2::new(440.0, 230.0));
+                    place(ui, panel, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("Conecta un control").font(theme::heavy(26.0)));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Por USB o Bluetooth. Los clones de Xbox 360 se despiertan solos en Mac. Al conectarlo, aparece aquí y se ilumina lo que presiones.")
+                                    .font(theme::regular(14.0))
+                                    .color(MUTED),
+                            );
+                            ui.add_space(14.0);
+                            if widgets::primary_button(ui, "Ver con un control simulado", Vec2::new(260.0, 42.0), ACCENT).clicked() {
+                                start_demo = true;
+                            }
+                        });
+                    });
+                } else if self.state.seen.is_empty() {
+                    let tip = Rect::from_center_size(
+                        Pos2::new(rect.center().x, rect.bottom() - 30.0),
+                        Vec2::new(420.0, 40.0),
+                    );
+                    place(ui, tip, |ui| {
+                        ui.vertical_centered(|ui| {
+                            if widgets::ghost_button(
+                                ui,
+                                "Hacer el diagnóstico guiado  ·  4",
+                                Vec2::new(300.0, 38.0),
+                            )
+                            .clicked()
+                            {
+                                start_guided = true;
+                            }
+                        });
+                    });
+                }
             });
         });
+        if start_demo {
+            self.set_demo(true);
+        }
+        if start_guided {
+            self.tab = Tab::Guided;
+        }
 
         let buttons = Rect::from_min_size(
             Pos2::new(main.right() + GUTTER, area.top()),
@@ -1056,6 +1253,21 @@ impl TesterApp {
 impl eframe::App for TesterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update_input();
+        if self.state.pad_name != self.last_pad {
+            if let Some(name) = &self.state.pad_name {
+                if self.demo.is_none() {
+                    self.toast(format!("Conectado: {name}"), true);
+                }
+            } else if self.last_pad.is_some() {
+                self.toast("Control desconectado".into(), false);
+            }
+            self.last_pad = self.state.pad_name.clone();
+        }
+        self.shortcuts(ctx);
+        egui::TopBottomPanel::bottom("footer")
+            .exact_height(36.0)
+            .frame(egui::Frame::new().fill(BG))
+            .show(ctx, |ui| self.footer(ui));
         egui::TopBottomPanel::top("header")
             .exact_height(78.0)
             .frame(egui::Frame::new().fill(BG))
@@ -1072,8 +1284,10 @@ impl eframe::App for TesterApp {
                     Tab::Live => self.live(ui, area),
                     Tab::Precision => self.precision(ui, area),
                     Tab::Rumble => self.rumble_view(ui, area),
+                    Tab::Guided => self.guided_view(ui, area),
                 }
             });
+        self.draw_toasts(ctx);
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
@@ -1082,9 +1296,10 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
     let tab = match tab {
         "precision" => Tab::Precision,
         "rumble" => Tab::Rumble,
+        "guided" => Tab::Guided,
         _ => Tab::Live,
     };
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon-256.png"))
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))
         .map_err(|e| e.to_string())?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

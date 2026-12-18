@@ -19,8 +19,13 @@ unfiltered stick values and the real input rate.
     rate the pad declares over USB.
 - **Vibración**: eight patterns (tap, pulse, double, heartbeat, ramp, engine, impact, alarm) with
   waveforms and a live playhead, motor and strength selection, and triggers driving the motors.
+- **Diagnóstico**: a guided test, one step at a time (buttons with the next one glowing on the
+  controller, triggers, stick rims, rest drift, rumble you confirm), ending in a verdict and a
+  Markdown report exported to Downloads.
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
+- Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:
+  `1`–`4` tabs, `R` reset, `Space` play rumble, `D` demo, `E` export report.
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
@@ -32,7 +37,7 @@ unfiltered stick values and the real input rate.
 
 ```bash
 cargo run --release                          # the tester
-cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble)
+cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided)
 cargo run --release -- probe                 # print raw axis ranges and the declared USB rate
 cargo run --release -- wake                  # send the init request once (macOS clones)
 ./scripts/macos-bundle.sh                    # install ~/Applications/Probador de control.app

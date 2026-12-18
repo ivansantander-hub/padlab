@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: probador-control [--demo] [--tab=live|precision|rumble] | wake | daemon"
+                "usage: probador-control [--demo] [--tab=live|precision|rumble|guided] | wake | daemon"
             );
             ExitCode::SUCCESS
         }

@@ -17,10 +17,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>probador-control</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>icon</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>VERSION</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>GCSupportsControllerUserInteraction</key><true/>
 </dict></plist>
 PLIST
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+sed -i '' "s/VERSION/$VERSION/" "$APP/Contents/Info.plist"
 codesign --force -s - "$APP"
 echo "installed $APP"
