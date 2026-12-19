@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use enigo::{
-    Axis as ScrollAxis, Button as MouseButton, Coordinate, Direction, Enigo, Key, Keyboard, Mouse,
+    Axis as ScrollAxis, Button as MouseButton, Direction, Enigo, Key, Keyboard, Mouse,
     Settings,
 };
 use gilrs::{Axis, Button, EventType};
@@ -284,6 +284,108 @@ fn game_in_front() -> bool {
     }
 }
 
+/// Moves the cursor by a relative amount. On macOS it reads and writes the position in the same
+/// coordinate space (Quartz global, top-left origin): enigo converts from AppKit's bottom-left space
+/// with the display's height, and after a full-screen game changed the display mode that height and
+/// the cursor's space disagreed, which pinned the cursor to the top edge (it only moved sideways).
+fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = e;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct CGPoint {
+            x: f64,
+            y: f64,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct CGSize {
+            width: f64,
+            height: f64,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct CGRect {
+            origin: CGPoint,
+            size: CGSize,
+        }
+        type CGEventRef = *mut std::ffi::c_void;
+        #[link(name = "ApplicationServices", kind = "framework")]
+        unsafe extern "C" {
+            fn CGEventCreate(source: *const std::ffi::c_void) -> CGEventRef;
+            fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+            fn CGEventCreateMouseEvent(
+                source: *const std::ffi::c_void,
+                kind: u32,
+                position: CGPoint,
+                button: u32,
+            ) -> CGEventRef;
+            fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
+            fn CGEventPost(tap: u32, event: CGEventRef);
+            fn CGMainDisplayID() -> u32;
+            fn CGGetDisplaysWithPoint(
+                point: CGPoint,
+                max: u32,
+                displays: *mut u32,
+                count: *mut u32,
+            ) -> i32;
+            fn CGDisplayBounds(display: u32) -> CGRect;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFRelease(cf: *const std::ffi::c_void);
+        }
+        const MOUSE_MOVED: u32 = 5;
+        const LEFT_DRAGGED: u32 = 6;
+        const DELTA_X: u32 = 4;
+        const DELTA_Y: u32 = 5;
+        const HID_TAP: u32 = 0;
+        // SAFETY: plain Quartz calls; every created event is released after use.
+        unsafe {
+            let probe = CGEventCreate(std::ptr::null());
+            if probe.is_null() {
+                return Err(enigo::InputError::Simulate("no se pudo leer la posición del mouse"));
+            }
+            let here = CGEventGetLocation(probe);
+            CFRelease(probe);
+            let target = CGPoint {
+                x: here.x + f64::from(dx),
+                y: here.y + f64::from(dy),
+            };
+            // Keep the cursor on a screen: the one under the target, else the one it is on.
+            let (mut display, mut count) = (0_u32, 0_u32);
+            CGGetDisplaysWithPoint(target, 1, &mut display, &mut count);
+            if count == 0 {
+                CGGetDisplaysWithPoint(here, 1, &mut display, &mut count);
+            }
+            if count == 0 {
+                display = CGMainDisplayID();
+            }
+            let b = CGDisplayBounds(display);
+            let dest = CGPoint {
+                x: target.x.clamp(b.origin.x, b.origin.x + b.size.width - 1.0),
+                y: target.y.clamp(b.origin.y, b.origin.y + b.size.height - 1.0),
+            };
+            let kind = if dragging { LEFT_DRAGGED } else { MOUSE_MOVED };
+            let event = CGEventCreateMouseEvent(std::ptr::null(), kind, dest, 0);
+            if event.is_null() {
+                return Err(enigo::InputError::Simulate("no se pudo mover el mouse"));
+            }
+            CGEventSetIntegerValueField(event, DELTA_X, i64::from(dx));
+            CGEventSetIntegerValueField(event, DELTA_Y, i64::from(dy));
+            CGEventPost(HID_TAP, event);
+            CFRelease(event);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dragging;
+        e.move_mouse(dx, dy, enigo::Coordinate::Rel)
+    }
+}
+
 /// Whether macOS lets this app post keyboard and mouse events (Accessibility).
 pub fn accessibility_granted() -> bool {
     #[cfg(target_os = "macos")]
@@ -495,6 +597,11 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
             if in_front != game {
                 game = in_front;
                 report(status, |s| s.game = in_front);
+                if !in_front {
+                    // A full-screen game may have changed the display mode; a fresh Enigo reads the
+                    // screen size again, so the cursor is not left stuck along one edge.
+                    enigo = None;
+                }
             }
         }
         if !cfg.enabled || game {
@@ -664,7 +771,7 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
         carry_y -= curve(right.1, 0.14) * cfg.mouse_speed * dt;
         let (mx, my) = (carry_x.trunc() as i32, carry_y.trunc() as i32);
         if mx != 0 || my != 0 {
-            let _ = e.move_mouse(mx, my, Coordinate::Rel);
+            let _ = move_cursor(e, mx, my, rt_down);
             carry_x -= mx as f32;
             carry_y -= my as f32;
         }
