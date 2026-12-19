@@ -1281,6 +1281,21 @@ impl eframe::App for TesterApp {
             self.last_pad = self.state.pad_name.clone();
         }
         self.shortcuts(ctx);
+        let voice = self
+            .mando
+            .status
+            .lock()
+            .ok()
+            .and_then(|mut s| s.voice_changed.take());
+        if let Some(on) = voice {
+            // Haptic confirmation: one pulse when Claude starts listening, two when it stops.
+            let pulses: &[Segment] = if on {
+                &[seg(0.0, 0.12, 0.8, false)]
+            } else {
+                &[seg(0.0, 0.07, 0.7, false), seg(0.14, 0.07, 0.7, false)]
+            };
+            let _ = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
+        }
         let toggled = self
             .mando
             .status

@@ -104,6 +104,9 @@ impl TesterApp {
                     _ => ("Apagado: el control no envía teclas.".to_string(), FAINT),
                 };
                 ui.label(RichText::new(text).font(theme::semibold(13.5)).color(color));
+                if status.voice && config.enabled {
+                    widgets::pill(ui, RED, "Micrófono de Claude escuchando · Y para parar");
+                }
                 if status.layer && config.enabled {
                     widgets::pill(ui, ACCENT, "Capa LT activa");
                 }

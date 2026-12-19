@@ -29,6 +29,9 @@ pub enum Act {
     /// Keys pressed one after the other.
     Seq(&'static [Key]),
     Dictation,
+    /// Claude Code voice: one press starts "holding" Space, the next press lets go. Claude detects a
+    /// held key by its auto-repeat, so while it is on the key is re-sent at the OS repeat rate.
+    VoiceToggle,
     AppSwitch,
     WindowCycle,
     Click(MouseButton),
@@ -89,8 +92,8 @@ pub const PROFILES: [Profile; 2] = [
             bind(Control::X, "Dictado por voz", Act::Dictation),
             bind(
                 Control::Y,
-                "1 · aprobar (opción 1)",
-                Act::Seq(&[Key::Unicode('1')]),
+                "Voz de Claude: escuchar / parar",
+                Act::VoiceToggle,
             ),
             ARROWS[0],
             ARROWS[1],
@@ -135,7 +138,11 @@ pub const PROFILES: [Profile; 2] = [
                 "Ctrl+C · cancelar",
                 Act::Key(Key::Unicode('c'), &[Mod::Ctrl]),
             ),
-            bind(Control::Y, "2 · opción 2", Act::Seq(&[Key::Unicode('2')])),
+            bind(
+                Control::Y,
+                "1 · aprobar (opción 1)",
+                Act::Seq(&[Key::Unicode('1')]),
+            ),
             bind(Control::Up, "Página arriba", Act::Key(Key::PageUp, &[])),
             bind(Control::Down, "Página abajo", Act::Key(Key::PageDown, &[])),
             bind(
@@ -215,6 +222,10 @@ pub struct Status {
     pub last: Option<(String, Instant)>,
     pub error: Option<String>,
     pub layer: bool,
+    /// Claude voice is listening (Space is being held by the pad).
+    pub voice: bool,
+    /// Voice just started or stopped; the UI confirms it with a rumble.
+    pub voice_changed: Option<bool>,
     /// The toggle combo changed `enabled`; the UI shows a toast.
     pub toggled: Option<bool>,
 }
@@ -318,6 +329,7 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
             }
         }
         Act::Dictation => dictation(enigo),
+        Act::VoiceToggle => Ok(()), // handled by the run loop, which owns the held state
     };
     result.map_err(|e| e.to_string())
 }
@@ -366,6 +378,7 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
     let mut left_y = 0.0_f32;
     let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, 0.0_f32);
     let mut last = Instant::now();
+    let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -421,6 +434,15 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
             continue;
         }
         if !cfg.enabled {
+            if voice_next.take().is_some() {
+                if let Some(e) = enigo.as_mut() {
+                    let _ = e.key(Key::Space, Direction::Release);
+                }
+                report(status, |s| {
+                    s.voice = false;
+                    s.voice_changed = Some(false);
+                });
+            }
             if rt_down {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.button(MouseButton::Left, Direction::Release);
@@ -450,6 +472,38 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
         let layer = lt > 0.5;
         report(status, |s| s.layer = layer);
 
+        // Claude voice toggle: starts or stops "holding" Space, then keeps the auto-repeat going.
+        for control in &pressed {
+            if profile.action(*control, layer).map(|b| b.act) == Some(Act::VoiceToggle) {
+                let on = voice_next.is_none();
+                let result = e.key(
+                    Key::Space,
+                    if on {
+                        Direction::Press
+                    } else {
+                        Direction::Release
+                    },
+                );
+                voice_next = on.then(|| now + Duration::from_millis(160));
+                report(status, |s| {
+                    s.voice = on;
+                    s.voice_changed = Some(on);
+                    let label = if on {
+                        "Voz de Claude: escuchando"
+                    } else {
+                        "Voz de Claude: detenida"
+                    };
+                    s.last = Some((label.to_string(), now));
+                    s.error = result.err().map(|e| e.to_string());
+                });
+            }
+        }
+        if let Some(next) = voice_next.filter(|next| now >= *next) {
+            let _ = e.key(Key::Space, Direction::Press);
+            voice_next =
+                Some(next.max(now - Duration::from_millis(30)) + Duration::from_millis(30));
+        }
+
         let mut fire = |control: Control, direction: Direction| {
             if let Some(binding) = profile.action(control, layer) {
                 let result = perform(e, binding.act, direction);
@@ -465,7 +519,12 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
         };
 
         for control in &pressed {
-            if *control == Control::Lt || *control == Control::Rt || TOGGLE_PAIR.contains(control) {
+            let voice = profile.action(*control, layer).map(|b| b.act) == Some(Act::VoiceToggle);
+            if voice
+                || *control == Control::Lt
+                || *control == Control::Rt
+                || TOGGLE_PAIR.contains(control)
+            {
                 continue;
             }
             fire(*control, Direction::Press);
@@ -563,6 +622,19 @@ mod tests {
             Some(Act::WindowCycle)
         );
         assert!(profile.action(Control::Home, false).is_none());
+    }
+
+    #[test]
+    fn y_toggles_claude_voice_and_lt_y_approves() {
+        let profile = &PROFILES[0];
+        assert_eq!(
+            profile.action(Control::Y, false).map(|b| b.act),
+            Some(Act::VoiceToggle)
+        );
+        assert_eq!(
+            profile.action(Control::Y, true).map(|b| b.act),
+            Some(Act::Seq(&[Key::Unicode('1')]))
+        );
     }
 
     #[test]

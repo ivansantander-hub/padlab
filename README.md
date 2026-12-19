@@ -23,7 +23,8 @@ unfiltered stick values and the real input rate.
   controller, triggers, stick rims, rest drift, rumble you confirm), ending in a verdict and a
   Markdown report exported to Downloads.
 - **Mando**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
-  Orca» (A Enter, B Esc, X voice dictation, Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
+  Orca» (A Enter, B Esc, X macOS dictation, Y Claude Code voice on/off — it holds Space with key repeat, like
+  holding it on the keyboard, and the pad rumbles once to start and twice to stop; LT+Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
   Menu `/`, View Esc Esc; holding LT gives copy, paste, Ctrl+C, page up/down, tab and app
   switching) and «Solo mouse». Right stick moves the mouse, left stick scrolls, RT clicks and
   drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission.
