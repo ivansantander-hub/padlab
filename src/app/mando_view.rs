@@ -135,6 +135,10 @@ impl TesterApp {
                 ui.add_space(12.0);
                 let (text, color) = match (&status.error, &status.last) {
                     (Some(error), _) => (error.clone(), RED),
+                    _ if config.enabled && status.game => (
+                        "En pausa: hay un juego al frente y el control es suyo.".to_string(),
+                        MUTED,
+                    ),
                     (None, Some((label, at))) if at.elapsed() < Duration::from_secs(4) => {
                         (format!("Último: {label}"), CYAN)
                     }

@@ -228,6 +228,8 @@ pub struct Status {
     pub voice_changed: Option<bool>,
     /// The toggle combo changed `enabled`; the UI shows a toast.
     pub toggled: Option<bool>,
+    /// A game is the frontmost app, so the pad is left to the game and sends nothing.
+    pub game: bool,
 }
 
 pub struct Mando {
@@ -245,6 +247,39 @@ impl Mando {
             .spawn(move || run(&c, &s))
             .ok();
         Self { config, status }
+    }
+}
+
+/// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
+/// Modo mando stays quiet so a button does not act twice (in the game and as a key).
+const GAME_BUNDLES: &[&str] = &["com.epicgames.UnrealEditor", "com.epicgames.", "com.valvesoftware.", "com.feralinteractive."];
+
+/// Whether the frontmost app is a game that reads the pad on its own.
+fn game_in_front() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        use objc2_foundation::NSString;
+        // SAFETY: read-only NSWorkspace queries; every pointer is checked before use.
+        unsafe {
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            if workspace.is_null() {
+                return false;
+            }
+            let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
+            if app.is_null() {
+                return false;
+            }
+            let id: *mut NSString = msg_send![app, bundleIdentifier];
+            let Some(id) = id.as_ref() else { return false };
+            let id = id.to_string();
+            GAME_BUNDLES.iter().any(|prefix| id.starts_with(prefix))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
     }
 }
 
@@ -397,6 +432,8 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
+    let mut game = false;
+    let mut next_front_check = Instant::now();
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -451,7 +488,15 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
             }
             continue;
         }
-        if !cfg.enabled {
+        if now >= next_front_check {
+            next_front_check = now + Duration::from_millis(300);
+            let in_front = game_in_front();
+            if in_front != game {
+                game = in_front;
+                report(status, |s| s.game = in_front);
+            }
+        }
+        if !cfg.enabled || game {
             if voice_next.take().is_some() {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
