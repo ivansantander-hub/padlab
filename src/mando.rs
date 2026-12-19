@@ -265,6 +265,23 @@ pub fn accessibility_granted() -> bool {
     }
 }
 
+/// Shows macOS' own Accessibility prompt for this app (once; the system remembers the answer).
+fn request_accessibility() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSDictionary, NSNumber, NSString};
+        #[link(name = "ApplicationServices", kind = "framework")]
+        unsafe extern "C" {
+            fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+        }
+        let key = NSString::from_str("AXTrustedCheckOptionPrompt");
+        let yes = NSNumber::new_bool(true);
+        let options = NSDictionary::from_slices(&[&*key], &[&*yes]);
+        // SAFETY: a valid CFDictionary (toll-free bridged NSDictionary) that outlives the call.
+        unsafe { AXIsProcessTrustedWithOptions(objc2::rc::Retained::as_ptr(&options).cast()) };
+    }
+}
+
 pub fn open_accessibility_settings() {
     #[cfg(target_os = "macos")]
     {
@@ -378,6 +395,7 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
     let mut left_y = 0.0_f32;
     let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, 0.0_f32);
     let mut last = Instant::now();
+    let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
 
     loop {
@@ -453,16 +471,35 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
             continue;
         }
         if enigo.is_none() {
+            // Ask macOS at most once per session; after that wait quietly until it is granted
+            // (asking on every retry kept the system dialog coming back).
+            if !accessibility_granted() {
+                if !asked_permission {
+                    asked_permission = true;
+                    request_accessibility();
+                }
+                report(status, |s| {
+                    s.error = Some(
+                        "Falta el permiso de Accesibilidad para pulsar teclas y mover el mouse."
+                            .into(),
+                    );
+                });
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             match Enigo::new(&Settings {
-                open_prompt_to_get_permissions: true,
+                open_prompt_to_get_permissions: false,
                 ..Settings::default()
             }) {
-                Ok(e) => enigo = Some(e),
+                Ok(e) => {
+                    enigo = Some(e);
+                    report(status, |s| s.error = None);
+                }
                 Err(error) => {
                     report(status, |s| {
-                        s.error = Some(format!("Sin permiso para controlar el teclado: {error}"))
+                        s.error = Some(format!("No se pudo controlar el teclado: {error}"))
                     });
-                    thread::sleep(Duration::from_millis(500));
+                    thread::sleep(Duration::from_secs(1));
                     continue;
                 }
             }

@@ -24,5 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sed -i '' "s/VERSION/$VERSION/" "$APP/Contents/Info.plist"
-codesign --force -s - "$APP"
+# A fixed designated requirement (the bundle id) lets macOS keep the Accessibility grant across
+# rebuilds; a plain ad-hoc signature ties it to each build's hash.
+codesign --force -s - -r='designated => identifier "local.probador-control"' "$APP"
 echo "installed $APP"
