@@ -17,6 +17,7 @@ use crate::ui::{draw, widgets};
 const GUTTER: f32 = 16.0;
 
 mod guided;
+mod mando_view;
 mod report;
 
 use guided::Guided;
@@ -27,13 +28,15 @@ enum Tab {
     Precision,
     Rumble,
     Guided,
+    Mando,
 }
 
-const TABS: [(Tab, &str); 4] = [
+const TABS: [(Tab, &str); 5] = [
     (Tab::Live, "En vivo"),
     (Tab::Precision, "Precisión"),
     (Tab::Rumble, "Vibración"),
     (Tab::Guided, "Diagnóstico"),
+    (Tab::Mando, "Mando"),
 ];
 
 struct Toast {
@@ -136,6 +139,10 @@ struct TesterApp {
     guided: Guided,
     toasts: Vec<Toast>,
     last_pad: Option<String>,
+    mando: crate::mando::Mando,
+    #[cfg(target_os = "macos")]
+    _no_app_nap:
+        objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,6 +290,16 @@ impl TesterApp {
             guided: Guided::default(),
             toasts: Vec::new(),
             last_pad: None,
+            mando: crate::mando::Mando::start(),
+            #[cfg(target_os = "macos")]
+            _no_app_nap: {
+                use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+                // Keep the mando thread at full speed while the window is in the background.
+                NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                    NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
+                    &NSString::from_str("El control maneja el teclado y el mouse"),
+                )
+            },
         }
     }
 
@@ -344,7 +361,7 @@ impl TesterApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
-        for (key, (tab, _)) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
+        for (key, (tab, _)) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
             .into_iter()
             .zip(TABS)
         {
@@ -373,7 +390,7 @@ impl TesterApp {
             [rect.left_top(), rect.right_top()],
             Stroke::new(1.0_f32, BORDER),
         );
-        let hints = "1–4 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
+        let hints = "1–5 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
         ui.painter().text(
             Pos2::new(rect.left() + 24.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -517,7 +534,7 @@ impl TesterApp {
         );
 
         // Tabs, after the identity.
-        let tabs_width = 470.0;
+        let tabs_width = 540.0;
         let tabs = Rect::from_min_size(
             Pos2::new(rect.left() + 300.0, rect.center().y - 18.0),
             Vec2::new(tabs_width, 36.0),
@@ -598,9 +615,9 @@ impl TesterApp {
                     &hz.map_or("— Hz".into(), |hz| format!("{hz:.0} Hz")),
                 );
                 let (dot, name) = match &self.state.pad_name {
-                    Some(name) if name.chars().count() > 24 => (
+                    Some(name) if name.chars().count() > 20 => (
                         GREEN,
-                        format!("{}…", name.chars().take(23).collect::<String>()),
+                        format!("{}…", name.chars().take(19).collect::<String>()),
                     ),
                     Some(name) => (GREEN, name.clone()),
                     None => (RED, "Esperando control…".into()),
@@ -1264,6 +1281,20 @@ impl eframe::App for TesterApp {
             self.last_pad = self.state.pad_name.clone();
         }
         self.shortcuts(ctx);
+        let toggled = self
+            .mando
+            .status
+            .lock()
+            .ok()
+            .and_then(|mut s| s.toggled.take());
+        if let Some(enabled) = toggled {
+            let text = if enabled {
+                "Modo mando activo (Vista + Menú)"
+            } else {
+                "Modo mando apagado (Vista + Menú)"
+            };
+            self.toast(text.into(), true);
+        }
         egui::TopBottomPanel::bottom("footer")
             .exact_height(36.0)
             .frame(egui::Frame::new().fill(BG))
@@ -1285,6 +1316,7 @@ impl eframe::App for TesterApp {
                     Tab::Precision => self.precision(ui, area),
                     Tab::Rumble => self.rumble_view(ui, area),
                     Tab::Guided => self.guided_view(ui, area),
+                    Tab::Mando => self.mando_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
@@ -1297,6 +1329,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "precision" => Tab::Precision,
         "rumble" => Tab::Rumble,
         "guided" => Tab::Guided,
+        "mando" => Tab::Mando,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))

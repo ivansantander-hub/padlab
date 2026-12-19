@@ -8,6 +8,7 @@
 mod analysis;
 mod app;
 mod input;
+mod mando;
 mod rumble;
 mod ui;
 mod wake;
@@ -47,7 +48,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: probador-control [--demo] [--tab=live|precision|rumble|guided] | wake | daemon"
+                "usage: probador-control [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon"
             );
             ExitCode::SUCCESS
         }

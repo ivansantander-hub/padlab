@@ -1,6 +1,6 @@
 [package]
 name = "probador-control"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Cross-platform gamepad tester: live input, stick precision (circularity, drift, resolution, rate) and rumble patterns."
 license = "MIT"
@@ -15,6 +15,7 @@ strip = true
 
 [dependencies]
 eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+enigo = "0.5"
 gilrs = "0.11"
 rusb = { version = "0.9", features = ["vendored"] }
 serde_json = "1"

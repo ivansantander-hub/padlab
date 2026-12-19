@@ -74,7 +74,7 @@ impl Control {
         }
     }
 
-    fn from_button(button: Button) -> Option<Control> {
+    pub fn from_button(button: Button) -> Option<Control> {
         Some(match button {
             Button::South => Control::A,
             Button::East => Control::B,
