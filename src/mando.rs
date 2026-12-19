@@ -261,8 +261,9 @@ fn game_in_front() -> bool {
         use objc2::runtime::AnyObject;
         use objc2::{class, msg_send};
         use objc2_foundation::NSString;
-        // SAFETY: read-only NSWorkspace queries; every pointer is checked before use.
-        unsafe {
+        // SAFETY: read-only NSWorkspace queries; every pointer is checked before use. This runs on a
+        // background thread, so the autoreleased objects get their own pool (no slow leak).
+        objc2::rc::autoreleasepool(|_| unsafe {
             let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
             if workspace.is_null() {
                 return false;
@@ -275,7 +276,7 @@ fn game_in_front() -> bool {
             let Some(id) = id.as_ref() else { return false };
             let id = id.to_string();
             GAME_BUNDLES.iter().any(|prefix| id.starts_with(prefix))
-        }
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
