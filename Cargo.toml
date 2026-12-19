@@ -1,6 +1,6 @@
 [package]
-name = "probador-control"
-version = "0.3.2"
+name = "padlab"
+version = "0.4.0"
 edition = "2024"
 description = "Cross-platform gamepad tester: live input, stick precision (circularity, drift, resolution, rate) and rumble patterns."
 license = "MIT"

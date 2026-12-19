@@ -1,4 +1,4 @@
-//! Probador de control: a cross-platform gamepad tester (buttons, sticks, triggers, raw codes, rumble).
+//! PadLab: a cross-platform gamepad tester (buttons, sticks, triggers, raw codes, rumble).
 //!
 //! Modes:
 //! - no arguments: the graphical tester (`--demo` feeds it a simulated pad);
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: probador-control [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon"
+                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon"
             );
             ExitCode::SUCCESS
         }

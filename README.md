@@ -1,4 +1,4 @@
-# Probador de control
+# PadLab
 
 A native, cross-platform gamepad tester written in Rust ([egui](https://github.com/emilk/egui) +
 [gilrs](https://gitlab.com/gilrs-project/gilrs)). It measures what browser testers cannot: raw,
@@ -46,7 +46,7 @@ cargo run --release                          # the tester
 cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided|mando)
 cargo run --release -- probe                 # print raw axis ranges and the declared USB rate
 cargo run --release -- wake                  # send the init request once (macOS clones)
-./scripts/macos-bundle.sh                    # install ~/Applications/Probador de control.app
+./scripts/macos-bundle.sh                    # install ~/Applications/PadLab.app
 ./scripts/macos-service.sh install           # wake clones on every plug-in, at login
 cargo test                                   # analysis and rumble unit tests
 ```

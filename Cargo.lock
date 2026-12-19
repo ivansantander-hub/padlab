@@ -1798,6 +1798,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "padlab"
+version = "0.4.0"
+dependencies = [
+ "eframe",
+ "enigo",
+ "gilrs",
+ "objc2 0.6.5",
+ "objc2-core-haptics",
+ "objc2-foundation 0.3.2",
+ "objc2-game-controller",
+ "rusb",
+ "serde_json",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1904,21 +1919,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
  "zerovec",
-]
-
-[[package]]
-name = "probador-control"
-version = "0.3.2"
-dependencies = [
- "eframe",
- "enigo",
- "gilrs",
- "objc2 0.6.5",
- "objc2-core-haptics",
- "objc2-foundation 0.3.2",
- "objc2-game-controller",
- "rusb",
- "serde_json",
 ]
 
 [[package]]

@@ -127,7 +127,7 @@ impl TesterApp {
         out.push('\n');
         out.push_str(&stick_lines("derecho", &s.right));
         out.push_str(&format!(
-            "\n## Tasa de entrada\n\n- Máximo sostenido medido: {}\n- Declarado por USB: {}\n\n_Generado por Probador de control. Una salida cuadrada es normal en muchos controles y no es un defecto._\n",
+            "\n## Tasa de entrada\n\n- Máximo sostenido medido: {}\n- Declarado por USB: {}\n\n_Generado por PadLab. Una salida cuadrada es normal en muchos controles y no es un defecto._\n",
             s.rate.peak.map_or("sin medir".to_string(), |p| format!("{p:.0} Hz")),
             self.declared_hz.map_or("no disponible".to_string(), |d| format!("{d:.0} Hz"))
         ));

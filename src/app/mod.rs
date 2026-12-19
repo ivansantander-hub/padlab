@@ -521,7 +521,7 @@ impl TesterApp {
         painter.text(
             Pos2::new(mark.right() + 14.0, rect.center().y - 9.0),
             Align2::LEFT_CENTER,
-            "Probador de control",
+            "PadLab",
             theme::heavy(18.0),
             TEXT,
         );
@@ -1352,13 +1352,13 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(std::sync::Arc::new(icon))
-            .with_title("Probador de control")
+            .with_title("PadLab")
             .with_inner_size([1320.0, 880.0])
             .with_min_inner_size([1180.0, 800.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "Probador de control",
+        "PadLab",
         options,
         Box::new(move |cc| Ok(Box::new(TesterApp::new(cc, demo, tab)))),
     )

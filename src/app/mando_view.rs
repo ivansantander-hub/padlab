@@ -50,7 +50,7 @@ impl TesterApp {
                     ui.add_space(4.0);
                     widgets::faint_text(
                         ui,
-                        "macOS lo exige para que una app pulse teclas y mueva el mouse. Activa «Probador de control» en la lista y vuelve aquí.",
+                        "macOS lo exige para que una app pulse teclas y mueva el mouse. Activa «PadLab» en la lista y vuelve aquí.",
                     );
                     if widgets::primary_button(ui, "Dar permiso", Vec2::new(160.0, 38.0), ACCENT)
                         .clicked()

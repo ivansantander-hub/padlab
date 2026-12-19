@@ -28,8 +28,8 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: probador-control-${{ runner.os }}
+          name: padlab-${{ runner.os }}
           path: |
-            target/release/probador-control
-            target/release/probador-control.exe
+            target/release/padlab
+            target/release/padlab.exe
           if-no-files-found: ignore
