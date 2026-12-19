@@ -11,6 +11,32 @@ use crate::ui::theme::{
 };
 use crate::ui::widgets;
 
+/// Reopens the app (macOS only applies a new Accessibility grant to a fresh process).
+fn relaunch() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // …/PadLab.app/Contents/MacOS/padlab → …/PadLab.app; outside a bundle, rerun the binary.
+    let bundle = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"));
+    let target = bundle.map_or_else(|| exe.clone(), std::path::Path::to_path_buf);
+    let command = if bundle.is_some() {
+        format!("sleep 0.6; open {:?}", target)
+    } else {
+        format!("sleep 0.6; {:?} &", target)
+    };
+    if std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .spawn()
+        .is_ok()
+    {
+        std::process::exit(0);
+    }
+}
+
 impl TesterApp {
     pub(super) fn mando_view(&mut self, ui: &mut Ui, area: Rect) {
         let Ok(mut config) = self.mando.config.lock().map(|c| c.clone()) else {
@@ -50,13 +76,25 @@ impl TesterApp {
                     ui.add_space(4.0);
                     widgets::faint_text(
                         ui,
-                        "macOS lo exige para que una app pulse teclas y mueva el mouse. Activa «PadLab» en la lista y vuelve aquí.",
+                        "macOS lo exige para que una app pulse teclas y mueva el mouse. Activa «PadLab» en la lista y luego reinicia PadLab: macOS solo aplica el permiso al reabrir la app.",
                     );
-                    if widgets::primary_button(ui, "Dar permiso", Vec2::new(160.0, 38.0), ACCENT)
+                    ui.horizontal(|ui| {
+                        if widgets::primary_button(
+                            ui,
+                            "Dar permiso",
+                            Vec2::new(150.0, 38.0),
+                            ACCENT,
+                        )
                         .clicked()
-                    {
-                        open_accessibility_settings();
-                    }
+                        {
+                            open_accessibility_settings();
+                        }
+                        if widgets::ghost_button(ui, "Reiniciar PadLab", Vec2::new(170.0, 38.0))
+                            .clicked()
+                        {
+                            relaunch();
+                        }
+                    });
                 }
                 ui.add_space(10.0);
                 ui.label(
