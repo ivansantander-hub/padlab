@@ -216,6 +216,59 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    fn path() -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        let mut path = std::path::PathBuf::from(home);
+        if cfg!(target_os = "macos") {
+            path.push("Library/Application Support/PadLab");
+        } else {
+            path.push(".config/padlab");
+        }
+        Some(path.join("mando.json"))
+    }
+
+    /// The settings saved last time (Modo mando on/off, profile, speeds), else the defaults.
+    pub fn load() -> Self {
+        let mut config = Self::default();
+        let saved = Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        if let Some(v) = saved {
+            if let Some(on) = v["enabled"].as_bool() {
+                config.enabled = on;
+            }
+            if let Some(profile) = v["profile"].as_u64().and_then(|p| usize::try_from(p).ok())
+                && profile < PROFILES.len()
+            {
+                config.profile = profile;
+            }
+            if let Some(speed) = v["mouse_speed"].as_f64() {
+                config.mouse_speed = speed as f32;
+            }
+            if let Some(speed) = v["scroll_speed"].as_f64() {
+                config.scroll_speed = speed as f32;
+            }
+        }
+        config
+    }
+
+    /// Remembers the settings for the next launch; failures are ignored (defaults next time).
+    pub fn save(&self) {
+        let Some(path) = Self::path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let value = serde_json::json!({
+            "enabled": self.enabled,
+            "profile": self.profile,
+            "mouse_speed": self.mouse_speed,
+            "scroll_speed": self.scroll_speed,
+        });
+        let _ = std::fs::write(path, value.to_string());
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Status {
     pub last: Option<(String, Instant)>,
@@ -238,7 +291,7 @@ pub struct Mando {
 
 impl Mando {
     pub fn start() -> Self {
-        let config = Arc::new(Mutex::new(Config::default()));
+        let config = Arc::new(Mutex::new(Config::load()));
         let status = Arc::new(Mutex::new(Status::default()));
         let (c, s) = (Arc::clone(&config), Arc::clone(&status));
         thread::Builder::new()
@@ -594,6 +647,7 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
             combo_used = true;
             let enabled = config.lock().map(|mut c| {
                 c.enabled = !c.enabled;
+                c.save();
                 c.enabled
             });
             if let Ok(enabled) = enabled {

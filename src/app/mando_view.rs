@@ -255,6 +255,7 @@ impl TesterApp {
                 };
                 self.toast(text.into(), true);
             }
+            config.save();
             if let Ok(mut shared) = self.mando.config.lock() {
                 *shared = config;
             }
