@@ -9,7 +9,12 @@ pub struct AppInfo {
     pub name: String,
     pub pid: i32,
     pub bundle: String,
+    /// The app's icon, premultiplied RGBA, `ICON` pixels square.
+    pub icon: Option<std::sync::Arc<Vec<u8>>>,
 }
+
+/// Side of the app icons, in pixels (drawn at half that in points on a Retina screen).
+pub const ICON: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -113,10 +118,11 @@ impl Picker {
 
     /// Moves into the entries of the selected app (when they are loaded and not empty). In the
     /// app that is already in front its current entry is what you see, so the next one is picked.
-    pub fn enter(&mut self) {
+    /// Returns whether it moved in (false when the entries are not loaded or there are none).
+    pub fn enter(&mut self) -> bool {
         let front = self.app == 0;
         let Some(list) = self.selected_entries().filter(|l| !l.is_empty()) else {
-            return;
+            return false;
         };
         let current = list.iter().position(|e| e.current);
         let entry = match current {
@@ -126,6 +132,7 @@ impl Picker {
         };
         self.entry = entry;
         self.in_entries = true;
+        true
     }
 
     pub fn back(&mut self) {
@@ -281,9 +288,9 @@ mod mac {
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSNumber, NSString};
+    use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
-    use super::{AppInfo, CHROMIUM, Entry, ORCA, SAFARI, Target, parse_orca, parse_tabs};
+    use super::{AppInfo, CHROMIUM, Entry, ICON, ORCA, SAFARI, Target, parse_orca, parse_tabs};
 
     type CFTypeRef = *const c_void;
 
@@ -302,6 +309,17 @@ mod mac {
         ) -> i32;
         fn AXUIElementPerformAction(element: CFTypeRef, action: CFTypeRef) -> i32;
         fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+        fn CGColorSpaceCreateDeviceRGB() -> CFTypeRef;
+        fn CGBitmapContextCreate(
+            data: *mut c_void,
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bytes_per_row: usize,
+            space: CFTypeRef,
+            info: u32,
+        ) -> CFTypeRef;
+        fn CGContextDrawImage(context: CFTypeRef, rect: NSRect, image: CFTypeRef);
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -453,6 +471,46 @@ mod mac {
         }
     }
 
+    /// The app's icon rendered to `ICON`² premultiplied RGBA.
+    fn icon(app: &AnyObject) -> Option<std::sync::Arc<Vec<u8>>> {
+        const PREMULTIPLIED_LAST: u32 = 1;
+        let side = ICON as f64;
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side));
+        let mut pixels = vec![0_u8; ICON * ICON * 4];
+        // SAFETY: documented AppKit/Quartz calls; the bitmap context writes into `pixels`, which is
+        // exactly width × height × 4 bytes and outlives the context; created objects are released.
+        unsafe {
+            let image: *mut AnyObject = msg_send![app, icon];
+            let image = image.as_ref()?;
+            let mut proposed = rect;
+            let cg: CFTypeRef = msg_send![
+                image,
+                CGImageForProposedRect: &raw mut proposed,
+                context: std::ptr::null_mut::<AnyObject>(),
+                hints: std::ptr::null_mut::<AnyObject>()
+            ];
+            if cg.is_null() {
+                return None;
+            }
+            let space = Cf(CGColorSpaceCreateDeviceRGB());
+            let context = CGBitmapContextCreate(
+                pixels.as_mut_ptr().cast(),
+                ICON,
+                ICON,
+                8,
+                ICON * 4,
+                space.0,
+                PREMULTIPLIED_LAST,
+            );
+            if context.is_null() {
+                return None;
+            }
+            let context = Cf(context);
+            CGContextDrawImage(context.0, rect, cg);
+        }
+        Some(std::sync::Arc::new(pixels))
+    }
+
     /// Regular apps (the ones in the Dock), most recently used first; PadLab itself left out.
     pub fn apps() -> Vec<AppInfo> {
         let own = std::process::id();
@@ -489,6 +547,7 @@ mod mac {
                         name: name.as_ref().map_or_else(String::new, ToString::to_string),
                         pid,
                         bundle,
+                        icon: icon(app),
                     });
                 }
                 out
@@ -777,6 +836,7 @@ mod tests {
             name: name.into(),
             pid,
             bundle: String::new(),
+            icon: None,
         }
     }
 
@@ -808,11 +868,11 @@ mod tests {
     #[test]
     fn picker_enters_entries_only_when_loaded() {
         let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2)]);
-        p.enter();
-        assert!(!p.in_entries, "nothing loaded yet");
+        assert!(!p.enter(), "nothing loaded yet");
+        assert!(!p.in_entries);
         p.entries
             .insert(2, vec![window(2, 0, true), window(2, 1, false)]);
-        p.enter();
+        assert!(p.enter());
         assert!(p.in_entries);
         assert_eq!(
             p.choice(),
@@ -823,7 +883,7 @@ mod tests {
         p.step(-1);
         p.entries
             .insert(1, vec![window(1, 0, true), window(1, 1, false)]);
-        p.enter();
+        assert!(p.enter());
         assert_eq!(
             p.choice(),
             Some(Choice::Entry(window(1, 1, false).target)),

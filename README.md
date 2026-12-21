@@ -31,11 +31,13 @@ unfiltered stick values and the real input rate.
   drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission. For X,
   set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
   Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut works in every app.
-  **Switcher** (both profiles): hold LB to open a floating panel with the open apps, most recent
-  first (it starts on the previous one, like ⌘Tab); the left stick (or the d-pad) ↑↓ picks, → enters the app's windows —
-  browser tabs for Brave, Edge, Chrome, Arc and Safari, terminals and worktrees for Orca — ← goes
-  back, releasing LB (or A) goes there and B cancels. A quick tap on LB still sends its key. The
-  first time a browser's tabs are read macOS asks for Automation permission for that browser.
+  **Switcher** (both profiles): hold LB until the panel shows; it then stays open on its own. It
+  lists the open apps with their icons, most recent first (it starts on the previous one, like
+  ⌘Tab), and what each holds. Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
+  Brave, Edge, Chrome, Arc and Safari (grouped by window), terminals and worktrees for Orca,
+  windows for the rest — and, inside, A goes there; B goes back, and at the top closes; Y goes
+  straight to the selected app; LB closes. A quick tap on LB still sends its key. The first time a
+  browser's tabs are read macOS asks for Automation permission for that browser.
   `padlab --picker` opens the panel without the pad, to look at it.
   **Jump mode** (R3, both profiles; right click moved to L3): the d-pad jumps the cursor to the
   nearest clickable element in that direction — buttons, links, fields, tabs and the clickable rows

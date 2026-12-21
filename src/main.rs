@@ -60,11 +60,14 @@ fn main() -> ExitCode {
                 let t = std::time::Instant::now();
                 let list = switcher::entries(app);
                 println!(
-                    "{} ({}) — {} entries in {:?}",
+                    "{} ({}) — {} entries in {:?}, icon pixels {:?}",
                     app.name,
                     app.bundle,
                     list.len(),
-                    t.elapsed()
+                    t.elapsed(),
+                    app.icon
+                        .as_ref()
+                        .map(|i| i.chunks(4).filter(|p| p[3] > 0).count())
                 );
                 for e in list.iter().take(6) {
                     println!(

@@ -1278,10 +1278,10 @@ impl TesterApp {
 }
 
 impl eframe::App for TesterApp {
-    /// Transparent, so the floating overlays (switcher, jump frame) show only what they draw; the
-    /// main window is opaque and paints its own background.
+    /// The main window stays opaque (it is created transparent only so the GL surface has an alpha
+    /// channel for the floating overlays, which eframe clears to transparent).
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
+        BG.to_normalized_gamma_f32()
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1377,6 +1377,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_icon(std::sync::Arc::new(icon))
             .with_title("PadLab")
+            .with_transparent(true)
             .with_inner_size([1320.0, 880.0])
             .with_min_inner_size([1180.0, 800.0]),
         ..Default::default()

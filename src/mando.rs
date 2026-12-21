@@ -360,6 +360,7 @@ impl Mando {
             thread::sleep(Duration::from_millis(1500));
             report(&status, |s| {
                 if let Some(p) = s.picker.as_mut() {
+                    p.step(-1);
                     p.enter();
                     p.step(1);
                 }
@@ -655,21 +656,36 @@ const PICKER_HOLD: Duration = Duration::from_millis(250);
 
 fn open_picker(status: &Arc<Mutex<Status>>) {
     let picker = crate::switcher::Picker::new(crate::switcher::apps());
+    let apps = picker.apps.clone();
     report(status, |s| s.picker = Some(picker));
-    fetch_selected(status);
+    // Everything is read at once (each app on its own thread) so the list can show what each
+    // app holds, and entering is instant.
+    for app in apps {
+        fetch(status, app);
+    }
 }
 
-/// Loads the selected app's entries on a worker thread (AppleScript and the Orca CLI are slow).
+/// Loads the selected app's entries if they are not loaded or loading yet.
 fn fetch_selected(status: &Arc<Mutex<Status>>) {
-    let app = status.lock().ok().and_then(|mut s| {
-        let p = s.picker.as_mut()?;
-        let app = p.selected_app()?.clone();
-        if p.entries.contains_key(&app.pid) || !p.loading.insert(app.pid) {
-            return None;
-        }
-        Some(app)
+    let app = status
+        .lock()
+        .ok()
+        .and_then(|s| s.picker.as_ref()?.selected_app().cloned());
+    if let Some(app) = app {
+        fetch(status, app);
+    }
+}
+
+/// Loads an app's entries on a worker thread (AppleScript and the Orca CLI are slow).
+fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
+    let claimed = status.lock().ok().is_some_and(|mut s| {
+        s.picker
+            .as_mut()
+            .is_some_and(|p| !p.entries.contains_key(&app.pid) && p.loading.insert(app.pid))
     });
-    let Some(app) = app else { return };
+    if !claimed {
+        return;
+    }
     let status = Arc::clone(status);
     thread::spawn(move || {
         let list = crate::switcher::entries(&app);
@@ -940,27 +956,51 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                     next_repeat.insert(control, now + Duration::from_millis(90));
                 }
             }
-            let cancel = pressed.contains(&Control::B);
-            let confirm = pressed.contains(&Control::A) || released.contains(&Control::Lb);
+            // The panel stays open once shown: A enters an app (or goes, inside it), B goes back
+            // (or closes at the top), Y goes straight to the selected app, LB closes it.
+            let a_pressed = pressed.contains(&Control::A);
+            let b_pressed = pressed.contains(&Control::B);
+            let mut close = pressed.contains(&Control::Lb);
+            let mut chosen: Option<crate::switcher::Choice> = None;
             report(status, |s| {
-                if let Some(p) = s.picker.as_mut() {
-                    if moved != 0 {
-                        p.step(moved);
-                    }
-                    if pressed.contains(&Control::Right) {
-                        p.enter();
-                    }
-                    if pressed.contains(&Control::Left) {
+                let Some(p) = s.picker.as_mut() else { return };
+                if moved != 0 {
+                    p.step(moved);
+                }
+                if pressed.contains(&Control::Right) {
+                    p.enter();
+                }
+                if pressed.contains(&Control::Left) {
+                    p.back();
+                }
+                if b_pressed {
+                    if p.in_entries {
                         p.back();
+                    } else {
+                        close = true;
+                    }
+                }
+                if pressed.contains(&Control::Y) {
+                    chosen = p
+                        .selected_app()
+                        .map(|a| crate::switcher::Choice::App(a.pid));
+                } else if a_pressed {
+                    let loading = p.selected_app().is_some_and(|a| p.loading.contains(&a.pid));
+                    if p.in_entries {
+                        chosen = p.choice();
+                    } else if !p.enter() && !loading {
+                        // Nothing inside (or nothing to list): go to the app itself.
+                        chosen = p.choice();
                     }
                 }
             });
             fetch_selected(status);
-            if cancel || confirm {
+            if close || chosen.is_some() {
                 picker_open = false;
                 stick_dir = None;
-                let picker = status.lock().ok().and_then(|mut s| s.picker.take());
-                if confirm && let Some(choice) = picker.and_then(|p| p.choice()) {
+                lb_down = None;
+                report(status, |s| s.picker = None);
+                if let Some(choice) = chosen {
                     go_to(status, choice);
                 }
             }

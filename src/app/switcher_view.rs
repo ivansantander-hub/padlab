@@ -1,15 +1,28 @@
-//! The LB switcher panel: a floating, always-on-top window over every app, drawn from the picker
-//! the mando thread keeps in its status. It never takes focus or the mouse.
+//! The LB switcher panel and jump mode's cues: floating, always-on-top windows over every app,
+//! drawn from the state the mando thread keeps. They never take focus or the mouse.
+//!
+//! The panel follows console ("10-foot") and app-switcher conventions: one list you drill into
+//! (apps → windows, tabs or terminals) with a breadcrumb, big icons and two-line rows, a single
+//! focus highlight that glides between rows, and a legend drawn with the pad's own button colors.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
+};
 
-use crate::switcher::{Entry, Picker};
-use crate::ui::theme::{self, ACCENT, BORDER, FAINT, MUTED, PANEL, PANEL_HI, TEXT, WELL};
+use crate::switcher::{AppInfo, Entry, ICON, Picker, Target};
+use crate::ui::theme::{
+    self, ACCENT, AMBER, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
+};
 
-const SIZE: Vec2 = Vec2::new(820.0, 520.0);
-const ROW: f32 = 34.0;
-const APPS_WIDTH: f32 = 270.0;
-const PAD: f32 = 18.0;
+/// Room around the card for its shadow (the window is transparent).
+const MARGIN: f32 = 40.0;
+const CARD: Vec2 = Vec2::new(600.0, 560.0);
+const PAD: f32 = 20.0;
+const HEADER: f32 = 76.0;
+const FOOTER: f32 = 56.0;
+const APP_ROW: f32 = 52.0;
+const ENTRY_ROW: f32 = 50.0;
+const SECTION: f32 = 30.0;
 
 /// A floating, click-through, never-focused window.
 fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
@@ -113,219 +126,566 @@ pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let position = ((monitor - SIZE) / 2.0).to_pos2();
-    let builder = egui::ViewportBuilder::default()
-        .with_title("PadLab · cambiar")
-        .with_inner_size(SIZE)
-        .with_position(position)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top()
-        .with_mouse_passthrough(true)
-        .with_active(false)
-        .with_resizable(false)
-        .with_taskbar(false);
+    let size = CARD + Vec2::splat(MARGIN * 2.0);
+    let position = ((monitor - size) / 2.0).to_pos2();
+    let root = ctx.clone();
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("switcher"),
-        builder,
+        overlay("PadLab · cambiar", position, size),
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
-                .show(ctx, |ui| draw(ui, picker));
+                .show(ctx, |ui| draw(ui, &root, picker));
         },
     );
 }
 
-fn draw(ui: &mut egui::Ui, picker: &Picker) {
-    let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
-    let painter = ui.painter_at(rect);
+fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
+    let card = Rect::from_min_size(Pos2::new(MARGIN, MARGIN), CARD);
+    let painter = ui.painter().clone();
+    painter.add(
+        egui::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(110),
+        }
+        .as_shape(card, CornerRadius::same(22)),
+    );
     painter.rect(
-        rect.shrink(1.0),
-        egui::CornerRadius::same(18),
+        card,
+        CornerRadius::same(22),
         PANEL,
         Stroke::new(1.0_f32, BORDER),
         StrokeKind::Inside,
     );
 
-    // Left column: apps.
-    let apps_rect = Rect::from_min_size(
-        rect.min + Vec2::splat(PAD),
-        Vec2::new(APPS_WIDTH, rect.height() - PAD * 2.0 - 30.0),
+    let header = Rect::from_min_size(card.min, Vec2::new(card.width(), HEADER));
+    let footer = Rect::from_min_max(Pos2::new(card.min.x, card.max.y - FOOTER), card.max);
+    let list = Rect::from_min_max(
+        Pos2::new(card.min.x + 12.0, header.max.y + 8.0),
+        Pos2::new(card.max.x - 12.0, footer.min.y - 8.0),
     );
-    painter.text(
-        apps_rect.min,
-        Align2::LEFT_TOP,
-        "APPS",
-        theme::semibold(11.0),
-        FAINT,
+    draw_header(&painter, root, header, picker);
+    painter.line_segment(
+        [
+            Pos2::new(card.min.x + PAD, header.max.y),
+            Pos2::new(card.max.x - PAD, header.max.y),
+        ],
+        Stroke::new(1.0_f32, BORDER),
     );
-    let list_top = apps_rect.min.y + 24.0;
-    let visible = ((apps_rect.bottom() - list_top) / ROW).floor().max(1.0) as usize;
-    let first = window_start(picker.app, picker.apps.len(), visible);
-    for (i, app) in picker.apps.iter().enumerate().skip(first).take(visible) {
-        let y = list_top + (i - first) as f32 * ROW;
-        let row = Rect::from_min_size(
-            Pos2::new(apps_rect.min.x, y),
-            Vec2::new(APPS_WIDTH, ROW - 4.0),
-        );
-        let selected = i == picker.app;
-        if selected {
-            let fill = if picker.in_entries {
-                PANEL_HI
-            } else {
-                ACCENT.gamma_multiply(0.28)
-            };
-            let stroke = if picker.in_entries { BORDER } else { ACCENT };
-            painter.rect(
-                row,
-                egui::CornerRadius::same(9),
-                fill,
-                Stroke::new(1.0_f32, stroke),
-                StrokeKind::Inside,
+    if picker.in_entries {
+        draw_entries(ui, &painter, list, picker);
+    } else {
+        draw_apps(ui, &painter, root, list, picker);
+    }
+    painter.line_segment(
+        [
+            Pos2::new(card.min.x + PAD, footer.min.y),
+            Pos2::new(card.max.x - PAD, footer.min.y),
+        ],
+        Stroke::new(1.0_f32, BORDER),
+    );
+    draw_legend(&painter, footer, picker);
+}
+
+fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker: &Picker) {
+    let left = rect.min.x + PAD;
+    let app = picker.selected_app();
+    match app.filter(|_| picker.in_entries) {
+        None => {
+            painter.text(
+                Pos2::new(left, rect.min.y + 22.0),
+                Align2::LEFT_CENTER,
+                "CAMBIAR A",
+                theme::semibold(11.0),
+                FAINT,
+            );
+            painter.text(
+                Pos2::new(left, rect.min.y + 48.0),
+                Align2::LEFT_CENTER,
+                "Apps abiertas",
+                theme::heavy(21.0),
+                TEXT,
+            );
+            painter.text(
+                Pos2::new(rect.max.x - PAD, rect.min.y + 48.0),
+                Align2::RIGHT_CENTER,
+                format!("{}", picker.apps.len()),
+                theme::mono(13.0),
+                FAINT,
             );
         }
-        let name = elide(&app.name, 28);
-        painter.text(
-            Pos2::new(row.min.x + 12.0, row.center().y),
+        Some(app) => {
+            painter.text(
+                Pos2::new(left, rect.min.y + 22.0),
+                Align2::LEFT_CENTER,
+                "APPS  ›",
+                theme::semibold(11.0),
+                FAINT,
+            );
+            let icon = Rect::from_min_size(Pos2::new(left, rect.min.y + 34.0), Vec2::splat(28.0));
+            app_icon(painter, root, icon, app);
+            painter.text(
+                Pos2::new(icon.max.x + 10.0, icon.center().y),
+                Align2::LEFT_CENTER,
+                elide(&app.name, 34),
+                theme::heavy(21.0),
+                TEXT,
+            );
+            let count = picker.selected_entries().map_or(0, Vec::len);
+            painter.text(
+                Pos2::new(rect.max.x - PAD, icon.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{} / {count}", picker.entry + 1),
+                theme::mono(13.0),
+                FAINT,
+            );
+        }
+    }
+}
+
+/// What an app holds, for its row: «9 pestañas», «3 ventanas», «4 terminales · 6 worktrees».
+fn summary(list: &[Entry]) -> String {
+    let count = |kind: &str| list.iter().filter(|e| e.kind == kind).count();
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    for (kind, one, many) in [
+        ("Pestaña", "pestaña", "pestañas"),
+        ("Terminal", "terminal", "terminales"),
+        ("Worktree", "worktree", "worktrees"),
+        ("Ventana", "ventana", "ventanas"),
+    ] {
+        let n = count(kind);
+        if n > 0 {
+            parts.push(plural(n, one, many));
+        }
+    }
+    parts.join(" · ")
+}
+
+fn draw_apps(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    root: &egui::Context,
+    list: Rect,
+    picker: &Picker,
+) {
+    let total = picker.apps.len() as f32 * APP_ROW;
+    let selected_y = picker.app as f32 * APP_ROW;
+    let scroll = glide(
+        ui,
+        "apps-scroll",
+        scroll_for(selected_y, APP_ROW, list.height(), total),
+    );
+    let clip = painter.with_clip_rect(list);
+    let highlight_y = glide(ui, "apps-focus", selected_y);
+    focus(
+        &clip,
+        Rect::from_min_size(
+            Pos2::new(list.min.x, list.min.y + highlight_y - scroll),
+            Vec2::new(list.width(), APP_ROW - 4.0),
+        ),
+    );
+    for (i, app) in picker.apps.iter().enumerate() {
+        let y = list.min.y + i as f32 * APP_ROW - scroll;
+        let row = Rect::from_min_size(
+            Pos2::new(list.min.x, y),
+            Vec2::new(list.width(), APP_ROW - 4.0),
+        );
+        if !row.intersects(list) {
+            continue;
+        }
+        let selected = i == picker.app;
+        let icon = Rect::from_center_size(
+            Pos2::new(row.min.x + 28.0, row.center().y),
+            Vec2::splat(32.0),
+        );
+        app_icon(&clip, root, icon, app);
+        let name = clip.text(
+            Pos2::new(icon.max.x + 14.0, row.center().y),
             Align2::LEFT_CENTER,
-            name,
-            theme::semibold(14.0),
+            elide(&app.name, 30),
+            theme::semibold(15.5),
             if selected { TEXT } else { MUTED },
         );
-        let loading = picker.loading.contains(&app.pid);
-        let count = picker.entries.get(&app.pid).map(Vec::len);
-        let tag = match (loading, count) {
-            (true, _) => "…".to_string(),
-            (false, Some(n)) if n > 0 => format!("{n} ›"),
-            _ => String::new(),
-        };
-        painter.text(
-            Pos2::new(row.max.x - 10.0, row.center().y),
-            Align2::RIGHT_CENTER,
-            tag,
-            theme::mono(12.0),
-            FAINT,
-        );
-    }
-
-    // Right column: the selected app's entries.
-    let entries_rect = Rect::from_min_max(
-        Pos2::new(apps_rect.max.x + PAD, apps_rect.min.y),
-        Pos2::new(rect.max.x - PAD, apps_rect.max.y),
-    );
-    painter.rect_filled(entries_rect, egui::CornerRadius::same(12), WELL);
-    let inner = entries_rect.shrink(12.0);
-    let title = picker.selected_app().map_or("", |a| a.name.as_str());
-    painter.text(
-        inner.min,
-        Align2::LEFT_TOP,
-        elide(&title.to_uppercase(), 50),
-        theme::semibold(11.0),
-        FAINT,
-    );
-    let top = inner.min.y + 24.0;
-    let pid = picker.selected_app().map(|a| a.pid);
-    match picker.selected_entries() {
-        None if pid.is_some_and(|p| picker.loading.contains(&p)) => {
-            note(&painter, inner, top, "Cargando…");
-        }
-        None => note(&painter, inner, top, ""),
-        Some(list) if list.is_empty() => {
-            note(
-                &painter,
-                inner,
-                top,
-                "Sin ventanas abiertas: suelta LB para traer la app",
+        if i == 0 {
+            pill(
+                &clip,
+                Pos2::new(name.max.x + 10.0, row.center().y),
+                "en uso",
+                FAINT,
             );
         }
-        Some(list) => {
-            let visible = ((inner.bottom() - top) / ROW).floor().max(1.0) as usize;
-            let selected = picker.in_entries.then_some(picker.entry);
-            let first = window_start(picker.entry, list.len(), visible);
-            for (i, entry) in list.iter().enumerate().skip(first).take(visible) {
-                let y = top + (i - first) as f32 * ROW;
-                let row = Rect::from_min_size(
-                    Pos2::new(inner.min.x, y),
-                    Vec2::new(inner.width(), ROW - 4.0),
+        let loading = picker.loading.contains(&app.pid);
+        let right = Pos2::new(row.max.x - 14.0, row.center().y);
+        match picker.entries.get(&app.pid) {
+            _ if loading => spinner(&clip, ui, Pos2::new(right.x - 6.0, right.y)),
+            Some(list) if !list.is_empty() => {
+                let chevron = clip.text(
+                    right,
+                    Align2::RIGHT_CENTER,
+                    "›",
+                    theme::semibold(18.0),
+                    if selected { TEXT } else { FAINT },
                 );
-                entry_row(&painter, row, entry, selected == Some(i));
+                clip.text(
+                    Pos2::new(chevron.min.x - 10.0, right.y),
+                    Align2::RIGHT_CENTER,
+                    summary(list),
+                    theme::regular(12.5),
+                    if selected { MUTED } else { FAINT },
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A row of the entries list: a section title or an entry (by its index in the app's list).
+#[derive(Debug, PartialEq)]
+enum Item {
+    Header(String),
+    Entry(usize),
+}
+
+/// The entries with section titles: tabs by window (when there are several windows), Orca's
+/// terminals and worktrees apart.
+fn items(list: &[Entry]) -> Vec<Item> {
+    let windows = list
+        .iter()
+        .filter_map(|e| match e.target {
+            Target::Tab { window, .. } => Some(window),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(1);
+    let section = |e: &Entry| -> Option<String> {
+        match e.target {
+            Target::Tab { window, .. } if windows > 1 => Some(format!("Ventana {window}")),
+            Target::OrcaTerminal { .. } => Some("Terminales".into()),
+            Target::OrcaWorktree { .. } => Some("Worktrees".into()),
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    let mut last: Option<String> = None;
+    for (i, entry) in list.iter().enumerate() {
+        let title = section(entry);
+        if title.is_some() && title != last {
+            out.push(Item::Header(title.clone().unwrap_or_default()));
+        }
+        last = title;
+        out.push(Item::Entry(i));
+    }
+    out
+}
+
+fn draw_entries(ui: &egui::Ui, painter: &egui::Painter, list: Rect, picker: &Picker) {
+    let Some(entries) = picker.selected_entries() else {
+        return;
+    };
+    let rows = items(entries);
+    let mut y = 0.0;
+    let mut tops = Vec::with_capacity(rows.len());
+    for row in &rows {
+        tops.push(y);
+        y += if matches!(row, Item::Header(_)) {
+            SECTION
+        } else {
+            ENTRY_ROW
+        };
+    }
+    let total = y;
+    let selected_y = rows
+        .iter()
+        .position(|r| *r == Item::Entry(picker.entry))
+        .map_or(0.0, |i| tops[i]);
+    let scroll = glide(
+        ui,
+        "entries-scroll",
+        scroll_for(selected_y, ENTRY_ROW, list.height(), total),
+    );
+    let clip = painter.with_clip_rect(list);
+    let highlight_y = glide(ui, "entries-focus", selected_y);
+    focus(
+        &clip,
+        Rect::from_min_size(
+            Pos2::new(list.min.x, list.min.y + highlight_y - scroll),
+            Vec2::new(list.width(), ENTRY_ROW - 4.0),
+        ),
+    );
+    for (row, top) in rows.iter().zip(&tops) {
+        let y = list.min.y + top - scroll;
+        match row {
+            Item::Header(title) => {
+                clip.text(
+                    Pos2::new(list.min.x + 14.0, y + SECTION - 10.0),
+                    Align2::LEFT_BOTTOM,
+                    title.to_uppercase(),
+                    theme::semibold(11.0),
+                    FAINT,
+                );
+            }
+            Item::Entry(i) => {
+                let rect = Rect::from_min_size(
+                    Pos2::new(list.min.x, y),
+                    Vec2::new(list.width(), ENTRY_ROW - 4.0),
+                );
+                if rect.intersects(list) {
+                    entry_row(&clip, rect, &entries[*i], *i == picker.entry);
+                }
             }
         }
     }
-
-    // Hints.
-    let hint = if picker.in_entries {
-        "Stick izquierdo ↑↓ elegir · ‹ apps · suelta LB para ir · B cancelar"
-    } else {
-        "Stick izquierdo ↑↓ elegir · › ventanas y pestañas · suelta LB para ir · B cancelar"
-    };
-    painter.text(
-        Pos2::new(rect.center().x, rect.max.y - PAD - 6.0),
-        Align2::CENTER_CENTER,
-        hint,
-        theme::regular(12.5),
-        MUTED,
-    );
 }
 
 fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) {
-    if selected {
-        painter.rect(
-            row,
-            egui::CornerRadius::same(9),
-            ACCENT.gamma_multiply(0.28),
-            Stroke::new(1.0_f32, ACCENT),
-            StrokeKind::Inside,
-        );
-    }
-    let mut x = row.min.x + 10.0;
-    let kind = painter.text(
-        Pos2::new(x, row.center().y),
-        Align2::LEFT_CENTER,
-        entry.kind,
-        theme::semibold(10.5),
-        FAINT,
+    let glyph = Rect::from_center_size(
+        Pos2::new(row.min.x + 28.0, row.center().y),
+        Vec2::splat(30.0),
     );
-    x = kind.max.x + 10.0;
-    if entry.current {
-        painter.circle_filled(Pos2::new(x + 3.0, row.center().y), 3.0, ACCENT);
-        x += 12.0;
-    }
-    let detail_room = if entry.detail.is_empty() { 0 } else { 18 };
-    let label = painter.text(
-        Pos2::new(x, row.center().y),
-        Align2::LEFT_CENTER,
-        elide(&entry.label, 58 - detail_room),
-        theme::semibold(13.5),
+    painter.rect_filled(
+        glyph,
+        CornerRadius::same(8),
+        if selected { PANEL_HI } else { WELL },
+    );
+    kind_glyph(
+        painter,
+        glyph,
+        &entry.target,
         if selected { TEXT } else { MUTED },
     );
-    if !entry.detail.is_empty() {
+    let x = glyph.max.x + 14.0;
+    let two_lines = !entry.detail.is_empty();
+    let title_y = if two_lines {
+        row.center().y - 9.0
+    } else {
+        row.center().y
+    };
+    let title = painter.text(
+        Pos2::new(x, title_y),
+        Align2::LEFT_CENTER,
+        elide(&entry.label, 52),
+        theme::semibold(14.5),
+        if selected { TEXT } else { MUTED },
+    );
+    if two_lines {
         painter.text(
-            Pos2::new(label.max.x + 10.0, row.center().y),
+            Pos2::new(x, row.center().y + 10.0),
             Align2::LEFT_CENTER,
-            elide(&entry.detail, detail_room),
+            elide(&entry.detail, 60),
             theme::regular(12.0),
             FAINT,
         );
     }
+    if entry.current {
+        let at = Pos2::new(row.max.x - 14.0, title.center().y);
+        pill_right(painter, at, "actual", ACCENT);
+    }
 }
 
-fn note(painter: &egui::Painter, inner: Rect, top: f32, text: &str) {
-    painter.text(
-        Pos2::new(inner.min.x + 4.0, top + 10.0),
-        Align2::LEFT_CENTER,
-        text,
-        theme::regular(13.0),
-        FAINT,
+/// Little line icons for what an entry is: a tab, a window, a terminal or a worktree.
+fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color32) {
+    let c = rect.center();
+    let stroke = Stroke::new(1.6_f32, color);
+    match target {
+        Target::Tab { .. } => {
+            let body = Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(16.0, 10.0));
+            painter.rect_stroke(body, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            let tab = Rect::from_min_size(body.min - Vec2::new(0.0, 4.0), Vec2::new(8.0, 4.0));
+            painter.rect_stroke(tab, CornerRadius::same(1), stroke, StrokeKind::Middle);
+        }
+        Target::Window { .. } => {
+            let body = Rect::from_center_size(c, Vec2::new(16.0, 13.0));
+            painter.rect_stroke(body, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    Pos2::new(body.min.x, body.min.y + 4.0),
+                    Pos2::new(body.max.x, body.min.y + 4.0),
+                ],
+                stroke,
+            );
+        }
+        Target::OrcaTerminal { .. } => {
+            painter.text(c, Align2::CENTER_CENTER, ">_", theme::mono(12.0), color);
+        }
+        Target::OrcaWorktree { .. } => {
+            let (a, b, d) = (
+                c + Vec2::new(-4.0, -6.0),
+                c + Vec2::new(-4.0, 6.0),
+                c + Vec2::new(5.0, -2.0),
+            );
+            painter.line_segment([a, b], stroke);
+            painter.add(Shape::line(
+                vec![d, d + Vec2::new(0.0, 3.0), c + Vec2::new(-4.0, 3.0)],
+                stroke,
+            ));
+            for p in [a, b, d] {
+                painter.circle_filled(p, 2.4, color);
+            }
+        }
+    }
+}
+
+/// The controls, drawn as the pad's buttons in their colors.
+fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
+    let has_inside = picker.selected_entries().is_some_and(|l| !l.is_empty());
+    let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, "Mover")];
+    if picker.in_entries {
+        items.push(("A", GREEN, "Ir"));
+        items.push(("B", RED, "Atrás"));
+        items.push(("Y", AMBER, "Ir a la app"));
+    } else {
+        items.push(("A", GREEN, if has_inside { "Entrar" } else { "Ir" }));
+        items.push(("Y", AMBER, "Ir a la app"));
+        items.push(("B", RED, "Cerrar"));
+    }
+    // Measure, then center the whole row.
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(_, _, label)| {
+            22.0 + 8.0
+                + painter
+                    .layout_no_wrap((*label).to_string(), theme::semibold(13.0), TEXT)
+                    .size()
+                    .x
+        })
+        .collect();
+    let gap = 22.0;
+    let total: f32 = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
+    let mut x = footer.center().x - total / 2.0;
+    let y = footer.center().y;
+    for ((button, color, label), width) in items.iter().zip(widths) {
+        let center = Pos2::new(x + 11.0, y);
+        if *button == "L" {
+            painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
+            painter.circle_filled(center, 4.0, MUTED);
+        } else {
+            painter.circle_filled(center, 11.0, *color);
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                *button,
+                theme::heavy(12.0),
+                Color32::from_rgb(12, 14, 18),
+            );
+        }
+        painter.text(
+            Pos2::new(x + 30.0, y),
+            Align2::LEFT_CENTER,
+            *label,
+            theme::semibold(13.0),
+            MUTED,
+        );
+        x += width + gap;
+    }
+}
+
+fn focus(painter: &egui::Painter, rect: Rect) {
+    painter.rect(
+        rect,
+        CornerRadius::same(12),
+        ACCENT.gamma_multiply(0.22),
+        Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.9)),
+        StrokeKind::Inside,
     );
 }
 
-/// First visible row so the selected one stays in view.
-fn window_start(selected: usize, len: usize, visible: usize) -> usize {
-    if len <= visible {
-        return 0;
-    }
-    selected.saturating_sub(visible / 2).min(len - visible)
+fn pill(painter: &egui::Painter, left_center: Pos2, text: &str, color: Color32) {
+    let galley = painter.layout_no_wrap(text.to_string(), theme::semibold(10.5), color);
+    let rect = Rect::from_min_size(
+        Pos2::new(left_center.x, left_center.y - 9.0),
+        Vec2::new(galley.size().x + 14.0, 18.0),
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(9),
+        Stroke::new(1.0_f32, color.gamma_multiply(0.7)),
+        StrokeKind::Inside,
+    );
+    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+fn pill_right(painter: &egui::Painter, right_center: Pos2, text: &str, color: Color32) {
+    let width = painter
+        .layout_no_wrap(text.to_string(), theme::semibold(10.5), color)
+        .size()
+        .x
+        + 14.0;
+    pill(
+        painter,
+        Pos2::new(right_center.x - width, right_center.y),
+        text,
+        color,
+    );
+}
+
+fn spinner(painter: &egui::Painter, ui: &egui::Ui, center: Pos2) {
+    let t = ui.input(|i| i.time) as f32;
+    let start = t * 5.0;
+    let points: Vec<Pos2> = (0..=20)
+        .map(|i| {
+            let a = start + i as f32 / 20.0 * 4.2;
+            center + Vec2::new(a.cos(), a.sin()) * 6.0
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(1.8_f32, FAINT)));
+}
+
+/// The app's real icon (or its initial on a tile while there is none).
+fn app_icon(painter: &egui::Painter, root: &egui::Context, rect: Rect, app: &AppInfo) {
+    let Some(pixels) = &app.icon else {
+        painter.rect_filled(rect, CornerRadius::same(8), PANEL_HI);
+        let initial: String = app.name.chars().take(1).collect();
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            initial,
+            theme::heavy(15.0),
+            MUTED,
+        );
+        return;
+    };
+    let id = egui::Id::new(("switcher-icon", app.pid));
+    let texture = root
+        .data_mut(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let image = egui::ColorImage::from_rgba_premultiplied([ICON, ICON], pixels);
+            let handle = root.load_texture(
+                format!("icon-{}", app.pid),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            root.data_mut(|d| d.insert_temp(id, handle.clone()));
+            handle
+        });
+    painter.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+/// Smoothly follows `target` (for the focus highlight and the scroll).
+fn glide(ui: &egui::Ui, id: &str, target: f32) -> f32 {
+    ui.ctx()
+        .animate_value_with_time(egui::Id::new(id), target, 0.11)
+}
+
+/// Scroll offset that keeps the selected row (with some context) in view.
+fn scroll_for(row_top: f32, row_height: f32, view: f32, total: f32) -> f32 {
+    let max = (total - view).max(0.0);
+    let context = 60.0;
+    let wanted = (row_top + row_height + context - view).max(0.0);
+    let wanted = if row_top - context < wanted {
+        (row_top - context).max(0.0).min(wanted)
+    } else {
+        wanted
+    };
+    wanted.min(max)
 }
 
 fn elide(text: &str, max: usize) -> String {
@@ -341,10 +701,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_selection_visible() {
-        assert_eq!(window_start(0, 5, 10), 0);
-        assert_eq!(window_start(12, 30, 10), 7);
-        assert_eq!(window_start(29, 30, 10), 20);
+    fn groups_tabs_by_window_only_when_there_are_several() {
+        let tab = |window: usize| Entry {
+            label: String::new(),
+            kind: "Pestaña",
+            detail: String::new(),
+            current: false,
+            target: Target::Tab {
+                pid: 1,
+                bundle: String::new(),
+                window,
+                tab: 1,
+            },
+        };
+        assert_eq!(items(&[tab(1), tab(1)]).len(), 2, "one window: no headers");
+        let grouped = items(&[tab(1), tab(2)]);
+        assert_eq!(grouped.len(), 4);
+        assert!(matches!(&grouped[0], Item::Header(h) if h == "Ventana 1"));
+    }
+
+    #[test]
+    fn scroll_keeps_the_selection_in_view() {
+        assert_eq!(scroll_for(0.0, 40.0, 300.0, 1000.0), 0.0);
+        assert_eq!(
+            scroll_for(500.0, 40.0, 300.0, 1000.0),
+            500.0 + 40.0 + 60.0 - 300.0
+        );
+        assert_eq!(
+            scroll_for(990.0, 10.0, 300.0, 1000.0),
+            700.0,
+            "never past the end"
+        );
     }
 
     #[test]
