@@ -894,13 +894,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             let pushed = if magnitude < 0.3 {
                 None
             } else if magnitude > 0.55 || stick_dir.is_some() {
-                Some(if right.1.abs() >= right.0.abs() {
-                    if right.1 > 0.0 {
+                Some(if stick.1.abs() >= stick.0.abs() {
+                    if stick.1 > 0.0 {
                         Control::Up
                     } else {
                         Control::Down
                     }
-                } else if right.0 > 0.0 {
+                } else if stick.0 > 0.0 {
                     Control::Right
                 } else {
                     Control::Left
