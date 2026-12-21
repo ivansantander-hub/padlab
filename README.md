@@ -23,7 +23,7 @@ unfiltered stick values and the real input rate.
   controller, triggers, stick rims, rest drift, rumble you confirm), ending in a verdict and a
   Markdown report exported to Downloads.
 - **Mando**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
-  Orca» (A Enter, B Esc, X macOS dictation, Y Claude Code voice on/off — it holds Space with key repeat, like
+  Orca» (A Enter, B Esc, X macOS dictation (in Orca a quick double X sends Ctrl+X instead, which removes the selected session in Claude Code's session list), Y Claude Code voice on/off — it holds Space with key repeat, like
   holding it on the keyboard, and the pad rumbles once to start and twice to stop; like macOS
   Dictation it pauses what is playing — only media apps (browsers, Music, Spotify, QuickTime, VLC…)
   that Core Audio reports as sounding, never calls — with the play/pause key and resumes it when

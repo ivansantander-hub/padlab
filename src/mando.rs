@@ -485,6 +485,9 @@ fn modifier(m: Mod) -> Key {
     }
 }
 
+/// How long the first X waits for a second one in Orca.
+const DOUBLE_X: Duration = Duration::from_millis(350);
+
 fn chord(enigo: &mut Enigo, key: Key, mods: &[Key]) -> enigo::InputResult<()> {
     for m in mods {
         enigo.key(*m, Direction::Press)?;
@@ -800,6 +803,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
+    // The app in front (bundle id), read once a second.
+    let mut front_bundle = String::new();
+    // In Orca, the first X waits a moment: a second X removes the session instead of dictating.
+    let mut x_pending: Option<Instant> = None;
     let mut game = false;
     let mut next_front_check = Instant::now();
     let mut next_usage_check = Instant::now();
@@ -872,6 +879,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if let Some((_, bundle)) = crate::switcher::frontmost() {
                 crate::usage::seen_in_front(&bundle);
                 crate::activity::front(&bundle);
+                front_bundle = bundle;
             }
         }
         if now >= next_front_check {
@@ -1251,28 +1259,59 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             held.retain(|c| !consumed.contains(c));
         }
 
-        let mut fire = |control: Control, direction: Direction| {
-            if let Some(binding) = profile.action(control, layer) {
-                let result = perform(e, &binding.act, direction);
-                if result.is_ok() && direction == Direction::Press {
-                    crate::activity::action(&binding.label, crate::activity::saving(&binding.act));
-                    if binding.act == Act::Dictation {
-                        crate::activity::dictation();
-                    }
+        // Runs what a control is bound to, or `custom` (an action and its label) instead.
+        let mut run = |control: Control, direction: Direction, custom: Option<(Act, String)>| {
+            let Some((act, label)) = custom.or_else(|| {
+                profile
+                    .action(control, layer)
+                    .map(|b| (b.act.clone(), b.label.clone()))
+            }) else {
+                return;
+            };
+            let result = perform(e, &act, direction);
+            if result.is_ok() && direction == Direction::Press {
+                crate::activity::action(&label, crate::activity::saving(&act));
+                if act == Act::Dictation {
+                    crate::activity::dictation();
                 }
-                report(status, |s| match result {
-                    Ok(()) if direction == Direction::Press => {
-                        s.last = Some((binding.label.clone(), now));
-                        s.hud = Some((control.label(), binding.label.clone(), now));
-                        s.error = None;
-                    }
-                    Ok(()) => {}
-                    Err(error) => s.error = Some(error),
-                });
             }
+            report(status, |s| match result {
+                Ok(()) if direction == Direction::Press => {
+                    s.last = Some((label.clone(), now));
+                    s.hud = Some((control.label(), label, now));
+                    s.error = None;
+                }
+                Ok(()) => {}
+                Err(error) => s.error = Some(error),
+            });
         };
 
+        // A single X in Orca dictates once the double-press window has passed.
+        if x_pending.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
+            x_pending = None;
+            run(Control::X, Direction::Press, None);
+        }
         for control in &pressed {
+            let dictates = profile
+                .action(*control, layer)
+                .is_some_and(|b| b.act == Act::Dictation);
+            if dictates && front_bundle == crate::switcher::ORCA {
+                if x_pending.take().is_some() {
+                    // Claude Code's session list removes the selected session with Ctrl+X.
+                    let remove = Act::Key {
+                        key: "x".into(),
+                        mods: vec![crate::keymap::Mod::Ctrl],
+                    };
+                    run(
+                        *control,
+                        Direction::Press,
+                        Some((remove, "Eliminar sesión (Ctrl+X)".into())),
+                    );
+                } else {
+                    x_pending = Some(now);
+                }
+                continue;
+            }
             let voice = profile
                 .action(*control, layer)
                 .is_some_and(|b| b.act == Act::VoiceToggle);
@@ -1284,14 +1323,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             {
                 continue;
             }
-            fire(*control, Direction::Press);
+            run(*control, Direction::Press, None);
         }
         for control in &released {
             if *control == Control::Lb && lb_down.take().is_some() {
-                fire(*control, Direction::Press);
+                run(*control, Direction::Press, None);
             } else if TOGGLE_PAIR.contains(control) {
                 if !combo_used {
-                    fire(*control, Direction::Press);
+                    run(*control, Direction::Press, None);
                 }
                 if !TOGGLE_PAIR.iter().any(|c| held.contains(c)) {
                     combo_used = false;
@@ -1300,7 +1339,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 .action(*control, layer)
                 .is_some_and(|b| matches!(b.act, Act::Click { .. }))
             {
-                fire(*control, Direction::Release);
+                run(*control, Direction::Release, None);
             }
         }
         // Hold-to-repeat on the d-pad.
@@ -1313,7 +1352,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             let due = next_repeat.get(&control).is_none_or(|t| now >= *t);
             if due {
-                fire(control, Direction::Press);
+                run(control, Direction::Press, None);
                 next_repeat.insert(control, now + Duration::from_millis(65));
             }
         }
@@ -1324,13 +1363,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 .action(Control::Rt, layer)
                 .is_some_and(|b| matches!(b.act, Act::Click { .. }));
             if rt_now || is_click {
-                fire(
+                run(
                     Control::Rt,
                     if rt_now {
                         Direction::Press
                     } else {
                         Direction::Release
                     },
+                    None,
                 );
             }
             rt_down = rt_now && is_click;

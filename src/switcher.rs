@@ -284,7 +284,7 @@ const CHROMIUM: &[(&str, &str)] = &[
     ("company.thebrowser.Browser", "Arc"),
 ];
 const SAFARI: &str = "com.apple.Safari";
-const ORCA: &str = "com.stablyai.orca";
+pub const ORCA: &str = "com.stablyai.orca";
 
 /// Parses the `window<TAB>tab<TAB>active<TAB>title<TAB>url` lines the tab scripts print.
 fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
