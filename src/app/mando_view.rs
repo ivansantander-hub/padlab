@@ -581,6 +581,11 @@ impl TesterApp {
                 widgets::toggle(ui, &mut config.hud, "Mostrar cada acción en pantalla");
                 widgets::toggle(
                     ui,
+                    &mut config.pause_media,
+                    "Pausar la música mientras hablas con Y",
+                );
+                widgets::toggle(
+                    ui,
                     &mut config.claude_haptics,
                     "Vibrar cuando Claude termina o te necesita",
                 );
@@ -822,6 +827,7 @@ impl TesterApp {
         if config.enabled != before.enabled
             || config.profile != before.profile
             || config.hud != before.hud
+            || config.pause_media != before.pause_media
             || config.claude_haptics != before.claude_haptics
             || (config.mouse_speed - before.mouse_speed).abs() > f32::EPSILON
             || (config.scroll_speed - before.scroll_speed).abs() > f32::EPSILON

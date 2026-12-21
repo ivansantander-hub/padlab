@@ -28,6 +28,8 @@ pub struct Config {
     pub scroll_speed: f32,
     /// Show what each button did in a small label at the top right of the screen.
     pub hud: bool,
+    /// Pause what is playing while Claude's voice (Y) listens.
+    pub pause_media: bool,
     /// Vibrate when Claude Code finishes or needs an answer (sent by its hooks).
     pub claude_haptics: bool,
 }
@@ -40,6 +42,7 @@ impl Default for Config {
             mouse_speed: 1400.0,
             scroll_speed: 18.0,
             hud: true,
+            pause_media: true,
             claude_haptics: true,
         }
     }
@@ -78,6 +81,9 @@ impl Config {
             if let Some(on) = v["hud"].as_bool() {
                 config.hud = on;
             }
+            if let Some(on) = v["pause_media"].as_bool() {
+                config.pause_media = on;
+            }
             if let Some(on) = v["claude_haptics"].as_bool() {
                 config.claude_haptics = on;
             }
@@ -103,6 +109,7 @@ impl Config {
             "mouse_speed": self.mouse_speed,
             "scroll_speed": self.scroll_speed,
             "hud": self.hud,
+            "pause_media": self.pause_media,
             "claude_haptics": self.claude_haptics,
         });
         let _ = std::fs::write(path, value.to_string());
@@ -840,6 +847,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
                 }
+                if cfg.pause_media {
+                    crate::media::voice(false);
+                }
                 report(status, |s| {
                     s.voice = false;
                     s.voice_changed = Some(false);
@@ -1040,6 +1050,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     },
                 );
                 voice_next = on.then(|| now + Duration::from_millis(160));
+                if cfg.pause_media {
+                    crate::media::voice(on);
+                }
                 report(status, |s| {
                     s.voice = on;
                     s.voice_changed = Some(on);

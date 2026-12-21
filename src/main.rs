@@ -14,6 +14,7 @@ mod input;
 mod jump;
 mod keymap;
 mod mando;
+mod media;
 mod rumble;
 mod switcher;
 mod ui;
@@ -53,6 +54,17 @@ fn main() -> ExitCode {
         Some("dictate") => {
             std::thread::sleep(std::time::Duration::from_secs(1));
             println!("dictation: {:?}", dictation_mac::toggle());
+            ExitCode::SUCCESS
+        }
+        Some("media") => {
+            println!("sonando: {}", media::playing());
+            if let Some(arg) = std::env::args().nth(2) {
+                println!("{}", media::apply(arg == "on"));
+                if arg == "on" {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    println!("{}", media::apply(false));
+                }
+            }
             ExitCode::SUCCESS
         }
         Some("switcher") => {

@@ -24,7 +24,11 @@ unfiltered stick values and the real input rate.
   Markdown report exported to Downloads.
 - **Mando**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
   Orca» (A Enter, B Esc, X macOS dictation, Y Claude Code voice on/off — it holds Space with key repeat, like
-  holding it on the keyboard, and the pad rumbles once to start and twice to stop; LT+Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
+  holding it on the keyboard, and the pad rumbles once to start and twice to stop; like macOS
+  Dictation it pauses what is playing — only media apps (browsers, Music, Spotify, QuickTime, VLC…)
+  that Core Audio reports as sounding, never calls — with the play/pause key and resumes it when
+  you stop, unless you pressed play yourself meanwhile (switch «Pausar la música mientras hablas
+  con Y»; `padlab media [on]` checks it); LT+Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
   Menu `/`, View Esc Esc; holding LT gives macOS Voice Control on/off (LT+X, ⌥⌘F5 —
   tick Voice Control in Accessibility → Shortcut), copy (LT+Menu), paste, Ctrl+C, page up/down, tab and app
   switching) and «Solo mouse». Right stick moves the mouse, left stick scrolls, RT clicks and
