@@ -89,7 +89,8 @@ unfiltered stick values and the real input rate.
   pointer (each costs ~0.4 s, KLM homing) against a baseline set by the first 7 days with real use,
   the time the pad saved (Keystroke-Level Model estimate), the pad's share this week against the
   last, a 30-day trend with its 7-day average, the apps with the most use (flagging those still
-  driven mostly by the pointer) and the pad actions used most. Only counts and seconds per day and
+  driven mostly by the pointer) and the pad actions used most. Time with PadLab's own window in front
+  is not counted (that is testing, not daily use). Only counts and seconds per day and
   app are kept, never which key, in `~/Library/Application Support/PadLab/activity.json`. The
   menu bar shows today's line («Hoy: 17 % con control · 38 cambios de mano/h»).
 - A **health score** over what has been measured so far; hover it for the checklist (passed,

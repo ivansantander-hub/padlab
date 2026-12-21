@@ -12,6 +12,8 @@
 //! - Time saved is an estimate with the Keystroke-Level Model: what the action would cost with
 //!   keyboard and mouse minus a pad press.
 //!
+//! Time with PadLab's own window in front is not counted (that is testing, not daily use).
+//!
 //! Saved to `activity.json` next to the other settings, one entry per day.
 
 use std::collections::BTreeMap;
@@ -23,6 +25,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::keymap::Act;
 
+/// PadLab's own bundle id: time in its window is not counted.
+const OWN_BUNDLE: &str = "local.padlab";
 /// Longer than this without any input means you were away, in seconds.
 pub const AWAY: f64 = 180.0;
 /// Days kept.
@@ -496,8 +500,14 @@ fn run() {
         let voice = VOICE.load(Ordering::Relaxed);
         let bundle = FRONT.lock().map(|f| f.clone()).unwrap_or_default();
         if let Ok(mut shared) = SHARED.lock() {
-            let day = shared.store.day(date(now));
-            tracker.tick(&pulses, voice, (previous, now), &bundle, day);
+            if bundle == OWN_BUNDLE {
+                // Time spent in PadLab itself (testing the pad, reading these stats) is not
+                // daily use; keep following the devices but count nothing.
+                tracker.tick(&pulses, voice, (previous, now), "", &mut Day::default());
+            } else {
+                let day = shared.store.day(date(now));
+                tracker.tick(&pulses, voice, (previous, now), &bundle, day);
+            }
             if now - last_save >= 60.0 {
                 last_save = now;
                 shared.store.source = format!("{:?}", shared.source);
