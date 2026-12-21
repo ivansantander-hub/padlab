@@ -28,6 +28,8 @@ pub enum Act {
     /// Keys pressed one after the other.
     Seq(&'static [Key]),
     Dictation,
+    /// macOS Voice Control (spoken commands) on or off, through the Accessibility shortcut ⌥⌘F5.
+    VoiceControl,
     /// Claude Code voice: one press starts "holding" Space, the next press lets go. Claude detects a
     /// held key by its auto-repeat, so while it is on the key is re-sent at the OS repeat rate.
     VoiceToggle,
@@ -143,7 +145,12 @@ pub const PROFILES: [Profile; 2] = [
         ],
         layer: &[
             bind(Control::A, "Pegar", Act::Key(ch('v'), &[Mod::Primary])),
-            bind(Control::X, "Copiar", Act::Key(ch('c'), &[Mod::Primary])),
+            bind(
+                Control::X,
+                "Órdenes por voz (Control por voz)",
+                Act::VoiceControl,
+            ),
+            bind(Control::Menu, "Copiar", Act::Key(ch('c'), &[Mod::Primary])),
             bind(
                 Control::B,
                 "Ctrl+C · cancelar",
@@ -551,9 +558,25 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
             }
         }
         Act::Dictation => return dictation(enigo),
+        Act::VoiceControl => return voice_control(enigo),
         Act::VoiceToggle => Ok(()), // handled by the run loop, which owns the held state
     };
     result.map_err(|e| e.to_string())
+}
+
+/// Turns macOS Voice Control on or off with the Accessibility shortcut (⌥⌘F5), which macOS
+/// handles itself in every app once Voice Control is ticked in Accessibility → Shortcut.
+fn voice_control(enigo: &mut Enigo) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = enigo;
+        crate::dictation_mac::voice_control()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = enigo;
+        Ok(())
+    }
 }
 
 /// macOS starts dictation with its custom shortcut (Control + Option + D); Windows uses Win+H.

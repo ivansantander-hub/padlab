@@ -25,7 +25,8 @@ unfiltered stick values and the real input rate.
 - **Mando**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
   Orca» (A Enter, B Esc, X macOS dictation, Y Claude Code voice on/off — it holds Space with key repeat, like
   holding it on the keyboard, and the pad rumbles once to start and twice to stop; LT+Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
-  Menu `/`, View Esc Esc; holding LT gives copy, paste, Ctrl+C, page up/down, tab and app
+  Menu `/`, View Esc Esc; holding LT gives macOS Voice Control on/off (LT+X, ⌥⌘F5 —
+  tick Voice Control in Accessibility → Shortcut), copy (LT+Menu), paste, Ctrl+C, page up/down, tab and app
   switching) and «Solo mouse». Right stick moves the mouse, left stick scrolls, RT clicks and
   drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission. For X,
   set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
