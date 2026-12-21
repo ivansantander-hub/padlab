@@ -12,7 +12,7 @@ use eframe::egui::{
 use crate::claude_hooks::Event as ClaudeEvent;
 use crate::switcher::{AppInfo, Entry, ICON, Picker, Target};
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
+    self, ACCENT, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
 };
 
 /// Room around the card for its shadow (the window is transparent).
@@ -367,6 +367,7 @@ fn draw_apps(
             Pos2::new(list.min.x, list.min.y + highlight_y - scroll),
             Vec2::new(list.width(), APP_ROW - 4.0),
         ),
+        !picker.in_entries && picker.armed(std::time::Instant::now()),
     );
     for (i, app) in picker.apps.iter().enumerate() {
         let y = list.min.y + top(i) - scroll;
@@ -504,6 +505,7 @@ fn draw_entries(ui: &egui::Ui, painter: &egui::Painter, list: Rect, picker: &Pic
             Pos2::new(list.min.x, list.min.y + highlight_y - scroll),
             Vec2::new(list.width(), ENTRY_ROW - 4.0),
         ),
+        picker.armed(std::time::Instant::now()),
     );
     for (row, top) in rows.iter().zip(&tops) {
         let y = list.min.y + top - scroll;
@@ -664,14 +666,21 @@ fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color
 fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     let has_inside = picker.selected_entries().is_some_and(|l| !l.is_empty());
     let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, "Mover")];
-    if picker.in_entries {
+    if picker.armed(std::time::Instant::now()) {
+        items = vec![("X", RED, "Otra vez para cerrar"), ("B", MUTED, "Cancelar")];
+    } else if picker.in_entries {
         items.push(("A", GREEN, "Ir"));
         items.push(("B", RED, "Atrás"));
         items.push(("Y", AMBER, "Ir a la app"));
     } else {
         items.push(("A", GREEN, if has_inside { "Entrar" } else { "Ir" }));
         items.push(("Y", AMBER, "Ir a la app"));
-        items.push(("B", RED, "Cerrar"));
+        items.push(("B", RED, "Salir"));
+    }
+    if !picker.armed(std::time::Instant::now())
+        && let Some((_, label)) = picker.closable()
+    {
+        items.push(("X", BLUE, label));
     }
     // Measure, then center the whole row.
     let widths: Vec<f32> = items
@@ -714,12 +723,14 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     }
 }
 
-fn focus(painter: &egui::Painter, rect: Rect) {
+/// The selection; red while X waits for its second press.
+fn focus(painter: &egui::Painter, rect: Rect, closing: bool) {
+    let color = if closing { RED } else { ACCENT };
     painter.rect(
         rect,
         CornerRadius::same(12),
-        ACCENT.gamma_multiply(0.22),
-        Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.9)),
+        color.gamma_multiply(0.22),
+        Stroke::new(1.0_f32, color.gamma_multiply(0.9)),
         StrokeKind::Inside,
     );
 }

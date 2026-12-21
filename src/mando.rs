@@ -680,10 +680,52 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
         report(&status, |s| {
             mark_claude(&mut list, &s.waiting);
             if let Some(p) = s.picker.as_mut() {
-                p.loading.remove(&app.pid);
-                p.entries.insert(app.pid, list);
+                p.set_entries(app.pid, list);
             }
         });
+    });
+}
+
+/// Closes what X picked in the switcher and updates the list, which stays open to close more.
+fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
+    crate::activity::action("Cerrar", crate::activity::SWITCHER_SAVING);
+    let status = Arc::clone(status);
+    thread::spawn(move || {
+        let mut result = crate::switcher::close(&choice);
+        let mut gone_app = None;
+        match (&result, &choice) {
+            (Ok(()), crate::switcher::Choice::App(pid)) => {
+                // Quitting is a request: an app with unsaved work asks first.
+                let deadline = Instant::now() + Duration::from_millis(1500);
+                while crate::switcher::running(*pid) && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if crate::switcher::running(*pid) {
+                    result = Err("La app pide confirmación antes de cerrarse".into());
+                } else {
+                    gone_app = Some(*pid);
+                }
+            }
+            // Let the app update its windows and tabs before reading them again.
+            (Ok(()), _) => thread::sleep(Duration::from_millis(500)),
+            _ => {}
+        }
+        report(&status, |s| {
+            match &result {
+                Ok(()) => {
+                    s.last = Some(("Cerrado".into(), Instant::now()));
+                    s.error = None;
+                }
+                Err(error) => s.error = Some(error.clone()),
+            }
+            let Some(p) = s.picker.as_mut() else { return };
+            if let Some(pid) = gone_app {
+                p.remove_app(pid);
+            } else if let (Ok(()), crate::switcher::Choice::Entry(target)) = (&result, &choice) {
+                p.entries.remove(&target.pid());
+            }
+        });
+        fetch_selected(&status);
     });
 }
 
@@ -999,10 +1041,35 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             // (or closes at the top), Y goes straight to the selected app, LB closes it.
             let a_pressed = pressed.contains(&Control::A);
             let b_pressed = pressed.contains(&Control::B);
+            let x_pressed = pressed.contains(&Control::X);
+            let mut to_close: Option<crate::switcher::Choice> = None;
             let mut close = pressed.contains(&Control::Lb);
             let mut chosen: Option<crate::switcher::Choice> = None;
             report(status, |s| {
                 let Some(p) = s.picker.as_mut() else { return };
+                if b_pressed && p.armed(now) {
+                    p.closing = None; // B only cancels the pending close
+                    return;
+                }
+                // X closes the selection, but only on a second press within a few seconds;
+                // anything else in between cancels it.
+                let other = moved != 0
+                    || a_pressed
+                    || b_pressed
+                    || pressed
+                        .iter()
+                        .any(|c| matches!(c, Control::Left | Control::Right | Control::Y));
+                if other {
+                    p.closing = None;
+                }
+                if x_pressed {
+                    if p.armed(now) {
+                        to_close = p.closable().map(|(choice, _)| choice);
+                        p.closing = None;
+                    } else if p.closable().is_some() {
+                        p.closing = Some(now);
+                    }
+                }
                 if moved != 0 {
                     p.step(moved);
                 }
@@ -1033,6 +1100,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     }
                 }
             });
+            if let Some(choice) = to_close {
+                close_item(status, choice);
+            }
             fetch_selected(status);
             if close || chosen.is_some() {
                 picker_open = false;

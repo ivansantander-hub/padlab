@@ -47,7 +47,11 @@ unfiltered stick values and the real input rate.
   (`UserPromptSubmit` hook) or pick that terminal. Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
   Brave, Edge, Chrome, Arc and Safari (grouped by window), terminals and worktrees for Orca,
   windows for the rest — and, inside, A goes there; B goes back, and at the top closes; Y goes
-  straight to the selected app; LB closes. A quick tap on LB still sends its key. The first time a
+  straight to the selected app; LB closes. **X closes the selection** — the app (asked to quit, so
+  it can offer to save), a window (its close button), a browser tab or an Orca terminal — on a
+  second X within 3 seconds (the selection turns red; B or any move cancels); the panel stays open
+  to close more. Worktrees are not closed from here, and PadLab never closes itself.
+  A quick tap on LB still sends its key. The first time a
   browser's tabs are read macOS asks for Automation permission for that browser.
   `padlab --picker` opens the panel without the pad, to look at it.
   **Jump mode** (R3, both profiles; right click moved to L3): the d-pad jumps the cursor to the

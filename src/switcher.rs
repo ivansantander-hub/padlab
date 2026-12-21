@@ -43,6 +43,18 @@ pub enum Target {
     },
 }
 
+impl Target {
+    /// The app the target belongs to.
+    pub const fn pid(&self) -> i32 {
+        match self {
+            Target::Window { pid, .. }
+            | Target::Tab { pid, .. }
+            | Target::OrcaTerminal { pid, .. }
+            | Target::OrcaWorktree { pid, .. } => *pid,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub label: String,
@@ -76,7 +88,12 @@ pub struct Picker {
     pub zones: [usize; 3],
     /// Apps holding a Claude session that finished or needs you, by pid.
     pub claude: std::collections::HashMap<i32, crate::claude_hooks::Event>,
+    /// X was pressed once on the selection: a second X within [`CONFIRM`] closes it.
+    pub closing: Option<std::time::Instant>,
 }
+
+/// How long the first X waits for the second one.
+pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Where to go when the panel closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +166,62 @@ impl Picker {
         self.in_entries = false;
     }
 
+    /// What X would close, and how to say it: the selected entry (window, tab, terminal) or,
+    /// in the app list, the app. Worktrees are not closed from here (that would delete them).
+    pub fn closable(&self) -> Option<(Choice, &'static str)> {
+        let choice = self.choice()?;
+        let label = match &choice {
+            Choice::App(_) => "Cerrar la app",
+            Choice::Entry(Target::Window { .. }) => "Cerrar la ventana",
+            Choice::Entry(Target::Tab { .. }) => "Cerrar la pestaña",
+            Choice::Entry(Target::OrcaTerminal { .. }) => "Cerrar la terminal",
+            Choice::Entry(Target::OrcaWorktree { .. }) => return None,
+        };
+        Some((choice, label))
+    }
+
+    /// Whether the first X is waiting for the second.
+    pub fn armed(&self, now: std::time::Instant) -> bool {
+        self.closing
+            .is_some_and(|at| now.duration_since(at) < CONFIRM)
+    }
+
+    /// Takes an app that was closed out of the list, keeping the selection on the next one.
+    pub fn remove_app(&mut self, pid: i32) {
+        let Some(i) = self.apps.iter().position(|a| a.pid == pid) else {
+            return;
+        };
+        self.apps.remove(i);
+        self.entries.remove(&pid);
+        self.loading.remove(&pid);
+        self.claude.remove(&pid);
+        for zone in &mut self.zones {
+            if *zone > i {
+                *zone -= 1;
+            }
+        }
+        if self.app >= self.apps.len() {
+            self.app = self.apps.len().saturating_sub(1);
+        }
+        self.entry = 0;
+        self.in_entries = false;
+    }
+
+    /// New entries arrived for an app: keep the selection inside the list.
+    pub fn set_entries(&mut self, pid: i32, list: Vec<Entry>) {
+        let selected = self.selected_app().is_some_and(|a| a.pid == pid);
+        if selected && self.in_entries {
+            if list.is_empty() {
+                self.in_entries = false;
+                self.entry = 0;
+            } else {
+                self.entry = self.entry.min(list.len() - 1);
+            }
+        }
+        self.loading.remove(&pid);
+        self.entries.insert(pid, list);
+    }
+
     pub fn choice(&self) -> Option<Choice> {
         let app = self.selected_app()?;
         if self.in_entries
@@ -161,11 +234,21 @@ impl Picker {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{activate, app_name, apps, entries, frontmost, go};
+pub use mac::{activate, app_name, apps, close, entries, frontmost, go, running};
 
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost() -> Option<(i32, String)> {
     None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn running(_pid: i32) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn close(_choice: &Choice) -> Result<(), String> {
+    Err("cerrar desde el selector solo está disponible en macOS".into())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -313,7 +396,9 @@ mod mac {
     use objc2::{class, msg_send};
     use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
-    use super::{AppInfo, CHROMIUM, Entry, ICON, ORCA, SAFARI, Target, parse_orca, parse_tabs};
+    use super::{
+        AppInfo, CHROMIUM, Choice, Entry, ICON, ORCA, SAFARI, Target, parse_orca, parse_tabs,
+    };
 
     type CFTypeRef = *const c_void;
 
@@ -844,6 +929,86 @@ return out"#
         }
     }
 
+    /// Whether the app with this pid is still open.
+    pub fn running(pid: i32) -> bool {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSRunningApplication selectors; pointers checked.
+            unsafe {
+                let app: *mut AnyObject = msg_send![
+                    class!(NSRunningApplication),
+                    runningApplicationWithProcessIdentifier: pid
+                ];
+                app.as_ref().is_some_and(|app| {
+                    let gone: bool = msg_send![app, isTerminated];
+                    !gone
+                })
+            }
+        })
+    }
+
+    /// Closes an app (asking it to quit, so it can offer to save), a window (its close
+    /// button), a browser tab or an Orca terminal.
+    pub fn close(choice: &Choice) -> Result<(), String> {
+        match choice {
+            Choice::App(pid) => {
+                if u32::try_from(*pid).ok() == Some(std::process::id()) {
+                    return Err("PadLab no se cierra desde su propio selector".into());
+                }
+                autoreleasepool(|_| {
+                    // SAFETY: documented NSRunningApplication selectors; pointers checked.
+                    unsafe {
+                        let app: *mut AnyObject = msg_send![
+                            class!(NSRunningApplication),
+                            runningApplicationWithProcessIdentifier: *pid
+                        ];
+                        let app = app.as_ref().ok_or("esa app ya no está abierta")?;
+                        let asked: bool = msg_send![app, terminate];
+                        if asked {
+                            Ok(())
+                        } else {
+                            Err("la app no aceptó cerrarse".to_string())
+                        }
+                    }
+                })
+            }
+            Choice::Entry(Target::Window { pid, index, title }) => {
+                // SAFETY: creates the app element (+1, released by `Cf`).
+                let app = Cf(unsafe { AXUIElementCreateApplication(*pid) });
+                let list = standard_windows(&app);
+                let window = list
+                    .iter()
+                    .find(|w| !title.is_empty() && string_attribute(w.0, "AXTitle") == *title)
+                    .or_else(|| list.get(*index))
+                    .ok_or("esa ventana ya no existe")?;
+                let button = attribute(window.0, "AXCloseButton")
+                    .ok_or("esta ventana no tiene botón de cerrar")?;
+                if perform(button.0, "AXPress") == 0 {
+                    Ok(())
+                } else {
+                    Err("no se pudo cerrar la ventana".into())
+                }
+            }
+            Choice::Entry(Target::Tab {
+                bundle,
+                window,
+                tab,
+                ..
+            }) => {
+                let name = browser_name(bundle).ok_or("navegador desconocido")?;
+                osascript(&format!(
+                    "tell application \"{name}\" to close tab {tab} of window {window}"
+                ))
+                .map(|_| ())
+            }
+            Choice::Entry(Target::OrcaTerminal { pid, handle }) => {
+                orca(*pid, &["terminal", "close", "--terminal", handle]).map(|_| ())
+            }
+            Choice::Entry(Target::OrcaWorktree { .. }) => {
+                Err("los worktrees no se cierran desde aquí".into())
+            }
+        }
+    }
+
     pub fn go(target: &Target) -> Result<(), String> {
         match target {
             Target::Window { pid, index, title } => {
@@ -936,6 +1101,56 @@ mod tests {
     }
 
     #[test]
+    fn closing_an_app_keeps_the_list_and_zones_in_place() {
+        let mut p = Picker::new(vec![app("A", 1), app("B", 2), app("C", 3), app("D", 4)]);
+        p.zones = [1, 2, 3];
+        p.app = 1;
+        assert_eq!(p.closable().map(|(c, _)| c), Some(Choice::App(2)));
+        p.remove_app(2);
+        assert_eq!(p.apps.iter().map(|a| a.pid).collect::<Vec<_>>(), [1, 3, 4]);
+        assert_eq!(p.zones, [1, 1, 2]);
+        assert_eq!(p.selected_app().map(|a| a.pid), Some(3));
+        p.app = 2;
+        p.remove_app(4);
+        assert_eq!(p.selected_app().map(|a| a.pid), Some(3));
+    }
+
+    #[test]
+    fn closing_needs_a_second_press_in_time() {
+        let mut p = Picker::new(vec![app("A", 1)]);
+        let now = std::time::Instant::now();
+        assert!(!p.armed(now));
+        p.closing = Some(now);
+        assert!(p.armed(now + std::time::Duration::from_secs(1)));
+        assert!(!p.armed(now + CONFIRM));
+    }
+
+    #[test]
+    fn worktrees_are_not_closed_and_lists_shrink_safely() {
+        let mut p = Picker::new(vec![app("Orca", 7)]);
+        p.app = 0;
+        let worktree = Entry {
+            label: "w".into(),
+            kind: "Worktree",
+            detail: String::new(),
+            current: false,
+            claude: None,
+            target: Target::OrcaWorktree {
+                pid: 7,
+                id: "x".into(),
+            },
+        };
+        p.entries.insert(7, vec![window(7, 0, true), worktree]);
+        p.in_entries = true;
+        p.entry = 1;
+        assert!(p.closable().is_none());
+        p.set_entries(7, vec![window(7, 0, true)]);
+        assert_eq!(p.entry, 0);
+        p.set_entries(7, Vec::new());
+        assert!(!p.in_entries);
+    }
+
+    #[test]
     fn picker_starts_on_previous_app_and_wraps() {
         let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2), app("Brave", 3)]);
         assert_eq!(p.choice(), Some(Choice::App(2)));
@@ -1010,5 +1225,44 @@ mod tests {
         assert_eq!(list[0].detail, "sandbox");
         assert_eq!(list[1].kind, "Worktree");
         assert_eq!(list[1].detail, "webapp");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod live {
+    /// Opens Calculator and a Finder window, closes the window and quits Calculator.
+    /// Run by hand: `cargo test live_close -- --ignored`.
+    #[test]
+    #[ignore = "opens and closes real apps"]
+    fn live_close() {
+        use super::{Choice, Target, apps, close, entries, running};
+        let _ = std::process::Command::new("open")
+            .args(["-a", "Calculator"])
+            .status();
+        let _ = std::process::Command::new("open")
+            .arg("/System/Applications/Utilities")
+            .status();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let list = apps();
+        let finder = list
+            .iter()
+            .find(|a| a.bundle == "com.apple.finder")
+            .expect("finder");
+        let window = entries(finder)
+            .into_iter()
+            .find(|e| matches!(&e.target, Target::Window { title, .. } if title == "Utilities" || title == "Utilidades"))
+            .expect("utilities window");
+        println!("closing window {:?}", window.label);
+        close(&Choice::Entry(window.target)).expect("close window");
+        let calc = list
+            .iter()
+            .find(|a| a.bundle == "com.apple.calculator")
+            .expect("calculator");
+        close(&Choice::App(calc.pid)).expect("quit");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!running(calc.pid));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let still = entries(finder).iter().any(|e| e.label == window.label);
+        assert!(!still, "window still open");
     }
 }
