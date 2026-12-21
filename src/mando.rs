@@ -73,6 +73,30 @@ const ARROWS: [Binding; 4] = [
     ),
 ];
 
+/// A printable key. On macOS it is sent as a raw ANSI key code: enigo's character lookup asks
+/// the input-source manager (TSM), which macOS only allows on the main thread, and the mando
+/// engine runs on its own thread (it crashed PadLab with a dispatch queue assertion).
+const fn ch(c: char) -> Key {
+    #[cfg(target_os = "macos")]
+    {
+        match c {
+            'c' => Key::Other(8),
+            'h' => Key::Other(4),
+            'v' => Key::Other(9),
+            '1' => Key::Other(18),
+            '/' => Key::Other(44),
+            '[' => Key::Other(33),
+            ']' => Key::Other(30),
+            '`' => Key::Other(50),
+            _ => Key::Unicode(c),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Key::Unicode(c)
+    }
+}
+
 pub const PROFILES: [Profile; 2] = [
     Profile {
         name: "Claude Code + Orca",
@@ -104,11 +128,7 @@ pub const PROFILES: [Profile; 2] = [
                 Act::Key(Key::Tab, &[Mod::Shift]),
             ),
             bind(Control::Rb, "Tab · autocompletar", Act::Key(Key::Tab, &[])),
-            bind(
-                Control::Menu,
-                "/ · comandos",
-                Act::Seq(&[Key::Unicode('/')]),
-            ),
+            bind(Control::Menu, "/ · comandos", Act::Seq(&[ch('/')])),
             bind(
                 Control::View,
                 "Esc Esc · volver a un mensaje",
@@ -122,37 +142,25 @@ pub const PROFILES: [Profile; 2] = [
             bind(Control::R3, "Clic derecho", Act::Click(MouseButton::Right)),
         ],
         layer: &[
-            bind(
-                Control::A,
-                "Pegar",
-                Act::Key(Key::Unicode('v'), &[Mod::Primary]),
-            ),
-            bind(
-                Control::X,
-                "Copiar",
-                Act::Key(Key::Unicode('c'), &[Mod::Primary]),
-            ),
+            bind(Control::A, "Pegar", Act::Key(ch('v'), &[Mod::Primary])),
+            bind(Control::X, "Copiar", Act::Key(ch('c'), &[Mod::Primary])),
             bind(
                 Control::B,
                 "Ctrl+C · cancelar",
-                Act::Key(Key::Unicode('c'), &[Mod::Ctrl]),
+                Act::Key(ch('c'), &[Mod::Ctrl]),
             ),
-            bind(
-                Control::Y,
-                "1 · aprobar (opción 1)",
-                Act::Seq(&[Key::Unicode('1')]),
-            ),
+            bind(Control::Y, "1 · aprobar (opción 1)", Act::Seq(&[ch('1')])),
             bind(Control::Up, "Página arriba", Act::Key(Key::PageUp, &[])),
             bind(Control::Down, "Página abajo", Act::Key(Key::PageDown, &[])),
             bind(
                 Control::Left,
                 "Pestaña anterior (Cmd+Shift+[)",
-                Act::Key(Key::Unicode('['), &[Mod::Primary, Mod::Shift]),
+                Act::Key(ch('['), &[Mod::Primary, Mod::Shift]),
             ),
             bind(
                 Control::Right,
                 "Pestaña siguiente (Cmd+Shift+])",
-                Act::Key(Key::Unicode(']'), &[Mod::Primary, Mod::Shift]),
+                Act::Key(ch(']'), &[Mod::Primary, Mod::Shift]),
             ),
             bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
             bind(Control::Lb, "Cambiar de ventana", Act::WindowCycle),
@@ -537,7 +545,7 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
         ),
         Act::WindowCycle => {
             if cfg!(target_os = "macos") {
-                chord(enigo, Key::Unicode('`'), &[Key::Meta])
+                chord(enigo, ch('`'), &[Key::Meta])
             } else {
                 chord(enigo, Key::Escape, &[Key::Alt])
             }
@@ -562,7 +570,7 @@ fn dictation(enigo: &mut Enigo) -> enigo::InputResult<()> {
     }
     #[cfg(target_os = "windows")]
     {
-        chord(enigo, Key::Unicode('h'), &[Key::Meta])
+        chord(enigo, ch('h'), &[Key::Meta])
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -867,16 +875,18 @@ mod tests {
             profile.action(Control::A, false).map(|b| b.act),
             Some(Act::Key(Key::Return, &[]))
         );
-        assert!(matches!(
+        assert_eq!(
             profile.action(Control::A, true).map(|b| b.act),
-            Some(Act::Key(Key::Unicode('v'), _))
-        ));
+            Some(Act::Key(ch('v'), &[Mod::Primary]))
+        );
         assert_eq!(
             profile.action(Control::Lb, true).map(|b| b.act),
             Some(Act::WindowCycle)
         );
         assert!(profile.action(Control::Home, false).is_none());
     }
+
+    const ONE: Key = ch('1');
 
     #[test]
     fn y_toggles_claude_voice_and_lt_y_approves() {
@@ -887,7 +897,7 @@ mod tests {
         );
         assert_eq!(
             profile.action(Control::Y, true).map(|b| b.act),
-            Some(Act::Seq(&[Key::Unicode('1')]))
+            Some(Act::Seq(&[ONE]))
         );
     }
 
