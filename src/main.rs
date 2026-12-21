@@ -7,10 +7,12 @@
 
 mod analysis;
 mod app;
+mod claude_hooks;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
 mod input;
 mod jump;
+mod keymap;
 mod mando;
 mod rumble;
 mod switcher;
@@ -109,13 +111,43 @@ fn main() -> ExitCode {
             println!("{} #{index}: {result:?}", app.name);
             ExitCode::SUCCESS
         }
+        // Claude Code hooks call this; it hands the event to the running app and never fails.
+        Some("notify") => {
+            claude_hooks::notify(std::env::args().nth(2).as_deref().unwrap_or(""));
+            ExitCode::SUCCESS
+        }
+        Some("hooks") => {
+            let result =
+                match std::env::args().nth(2).as_deref() {
+                    Some("install") => claude_hooks::install()
+                        .map(|n| format!("installed in {n} configuration(s)")),
+                    Some("uninstall") => claude_hooks::uninstall()
+                        .map(|n| format!("removed from {n} configuration(s)")),
+                    _ => {
+                        let (ready, total) = claude_hooks::status();
+                        Ok(format!(
+                            "{ready} of {total} Claude Code configuration(s) vibrate the pad"
+                        ))
+                    }
+                };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("probe") => {
             input::probe(std::time::Duration::from_secs(6));
             ExitCode::SUCCESS
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon"
+                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
             );
             ExitCode::SUCCESS
         }

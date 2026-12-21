@@ -1,6 +1,6 @@
 [package]
 name = "padlab"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Cross-platform gamepad tester: live input, stick precision (circularity, drift, resolution, rate) and rumble patterns."
 license = "MIT"
@@ -18,10 +18,13 @@ eframe = { version = "0.32", default-features = false, features = ["default_font
 enigo = "0.5"
 gilrs = "0.11"
 rusb = { version = "0.9", features = ["vendored"] }
-serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-core-haptics = "0.3"
 objc2-foundation = "0.3"
 objc2-game-controller = "0.3"
+raw-window-handle = "0.6"
+tray-icon = "0.21"

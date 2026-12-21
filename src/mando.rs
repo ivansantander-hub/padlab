@@ -13,214 +13,10 @@ use enigo::{
 use gilrs::{Axis, Button, EventType};
 
 use crate::input::{Control, raw_gilrs};
-
-/// Modifiers by role, translated per platform (Primary is ⌘ on macOS and Ctrl elsewhere).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mod {
-    Primary,
-    Shift,
-    Ctrl,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Act {
-    Key(Key, &'static [Mod]),
-    /// Keys pressed one after the other.
-    Seq(&'static [Key]),
-    Dictation,
-    /// macOS Voice Control (spoken commands) on or off, through the Accessibility shortcut ⌥⌘F5.
-    VoiceControl,
-    /// Claude Code voice: one press starts "holding" Space, the next press lets go. Claude detects a
-    /// held key by its auto-repeat, so while it is on the key is re-sent at the OS repeat rate.
-    VoiceToggle,
-    AppSwitch,
-    WindowCycle,
-    Click(MouseButton),
-    /// Jump mode on or off: the d-pad jumps the cursor between clickable elements, A clicks.
-    JumpMode,
-}
-
-#[derive(Clone, Copy)]
-pub struct Binding {
-    pub control: Control,
-    pub label: &'static str,
-    pub act: Act,
-}
-
-pub struct Profile {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub base: &'static [Binding],
-    pub layer: &'static [Binding],
-}
-
-const fn bind(control: Control, label: &'static str, act: Act) -> Binding {
-    Binding {
-        control,
-        label,
-        act,
-    }
-}
-
-const ARROWS: [Binding; 4] = [
-    bind(Control::Up, "Flecha arriba", Act::Key(Key::UpArrow, &[])),
-    bind(Control::Down, "Flecha abajo", Act::Key(Key::DownArrow, &[])),
-    bind(
-        Control::Left,
-        "Flecha izquierda",
-        Act::Key(Key::LeftArrow, &[]),
-    ),
-    bind(
-        Control::Right,
-        "Flecha derecha",
-        Act::Key(Key::RightArrow, &[]),
-    ),
-];
-
-/// A printable key. On macOS it is sent as a raw ANSI key code: enigo's character lookup asks
-/// the input-source manager (TSM), which macOS only allows on the main thread, and the mando
-/// engine runs on its own thread (it crashed PadLab with a dispatch queue assertion).
-const fn ch(c: char) -> Key {
-    #[cfg(target_os = "macos")]
-    {
-        match c {
-            'c' => Key::Other(8),
-            'h' => Key::Other(4),
-            'v' => Key::Other(9),
-            '1' => Key::Other(18),
-            '/' => Key::Other(44),
-            '[' => Key::Other(33),
-            ']' => Key::Other(30),
-            '`' => Key::Other(50),
-            _ => Key::Unicode(c),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Key::Unicode(c)
-    }
-}
-
-pub const PROFILES: [Profile; 2] = [
-    Profile {
-        name: "Claude Code + Orca",
-        description: "Teclas de Claude Code en la terminal; mouse y atajos del sistema para moverte por Orca.",
-        base: &[
-            bind(
-                Control::A,
-                "Enter · enviar o aceptar",
-                Act::Key(Key::Return, &[]),
-            ),
-            bind(
-                Control::B,
-                "Esc · interrumpir o cancelar",
-                Act::Key(Key::Escape, &[]),
-            ),
-            bind(Control::X, "Dictado por voz", Act::Dictation),
-            bind(
-                Control::Y,
-                "Voz de Claude: escuchar / parar",
-                Act::VoiceToggle,
-            ),
-            ARROWS[0],
-            ARROWS[1],
-            ARROWS[2],
-            ARROWS[3],
-            bind(
-                Control::Lb,
-                "Shift+Tab · mantener: cambiar app, ventana o pestaña",
-                Act::Key(Key::Tab, &[Mod::Shift]),
-            ),
-            bind(Control::Rb, "Tab · autocompletar", Act::Key(Key::Tab, &[])),
-            bind(Control::Menu, "/ · comandos", Act::Seq(&[ch('/')])),
-            bind(
-                Control::View,
-                "Esc Esc · volver a un mensaje",
-                Act::Seq(&[Key::Escape, Key::Escape]),
-            ),
-            bind(
-                Control::Rt,
-                "Clic (mantén para arrastrar)",
-                Act::Click(MouseButton::Left),
-            ),
-            bind(
-                Control::R3,
-                "Modo salto: la cruceta salta entre botones y enlaces",
-                Act::JumpMode,
-            ),
-            bind(Control::L3, "Clic derecho", Act::Click(MouseButton::Right)),
-        ],
-        layer: &[
-            bind(Control::A, "Pegar", Act::Key(ch('v'), &[Mod::Primary])),
-            bind(
-                Control::X,
-                "Órdenes por voz (Control por voz)",
-                Act::VoiceControl,
-            ),
-            bind(Control::Menu, "Copiar", Act::Key(ch('c'), &[Mod::Primary])),
-            bind(
-                Control::B,
-                "Ctrl+C · cancelar",
-                Act::Key(ch('c'), &[Mod::Ctrl]),
-            ),
-            bind(Control::Y, "1 · aprobar (opción 1)", Act::Seq(&[ch('1')])),
-            bind(Control::Up, "Página arriba", Act::Key(Key::PageUp, &[])),
-            bind(Control::Down, "Página abajo", Act::Key(Key::PageDown, &[])),
-            bind(
-                Control::Left,
-                "Pestaña anterior (Cmd+Shift+[)",
-                Act::Key(ch('['), &[Mod::Primary, Mod::Shift]),
-            ),
-            bind(
-                Control::Right,
-                "Pestaña siguiente (Cmd+Shift+])",
-                Act::Key(ch(']'), &[Mod::Primary, Mod::Shift]),
-            ),
-            bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
-            bind(Control::Lb, "Cambiar de ventana", Act::WindowCycle),
-        ],
-    },
-    Profile {
-        name: "Solo mouse",
-        description: "El control como mouse: stick derecho para mover, A clic, B clic derecho, stick izquierdo para scroll.",
-        base: &[
-            bind(Control::A, "Clic", Act::Click(MouseButton::Left)),
-            bind(Control::B, "Clic derecho", Act::Click(MouseButton::Right)),
-            bind(
-                Control::Rt,
-                "Clic (mantén para arrastrar)",
-                Act::Click(MouseButton::Left),
-            ),
-            bind(Control::Y, "Enter", Act::Key(Key::Return, &[])),
-            bind(Control::X, "Esc", Act::Key(Key::Escape, &[])),
-            ARROWS[0],
-            ARROWS[1],
-            ARROWS[2],
-            ARROWS[3],
-            bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
-            bind(
-                Control::R3,
-                "Modo salto: la cruceta salta entre botones y enlaces",
-                Act::JumpMode,
-            ),
-        ],
-        layer: &[],
-    },
-];
+use crate::keymap::{Act, Click, Mod, Profile};
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
-
-impl Profile {
-    pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
-        let in_layer = if layer {
-            self.layer.iter().find(|b| b.control == control)
-        } else {
-            None
-        };
-        in_layer.or_else(|| self.base.iter().find(|b| b.control == control))
-    }
-}
 
 #[derive(Clone)]
 pub struct Config {
@@ -230,6 +26,10 @@ pub struct Config {
     pub mouse_speed: f32,
     /// Scroll lines per second at full stick.
     pub scroll_speed: f32,
+    /// Show what each button did in a small label at the top right of the screen.
+    pub hud: bool,
+    /// Vibrate when Claude Code finishes or needs an answer (sent by its hooks).
+    pub claude_haptics: bool,
 }
 
 impl Default for Config {
@@ -239,20 +39,27 @@ impl Default for Config {
             profile: 0,
             mouse_speed: 1400.0,
             scroll_speed: 18.0,
+            hud: true,
+            claude_haptics: true,
         }
     }
 }
 
+/// Where PadLab keeps its settings.
+pub fn settings_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let mut path = std::path::PathBuf::from(home);
+    if cfg!(target_os = "macos") {
+        path.push("Library/Application Support/PadLab");
+    } else {
+        path.push(".config/padlab");
+    }
+    Some(path)
+}
+
 impl Config {
     fn path() -> Option<std::path::PathBuf> {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-        let mut path = std::path::PathBuf::from(home);
-        if cfg!(target_os = "macos") {
-            path.push("Library/Application Support/PadLab");
-        } else {
-            path.push(".config/padlab");
-        }
-        Some(path.join("mando.json"))
+        settings_dir().map(|d| d.join("mando.json"))
     }
 
     /// The settings saved last time (Modo mando on/off, profile, speeds), else the defaults.
@@ -265,10 +72,14 @@ impl Config {
             if let Some(on) = v["enabled"].as_bool() {
                 config.enabled = on;
             }
-            if let Some(profile) = v["profile"].as_u64().and_then(|p| usize::try_from(p).ok())
-                && profile < PROFILES.len()
-            {
+            if let Some(profile) = v["profile"].as_u64().and_then(|p| usize::try_from(p).ok()) {
                 config.profile = profile;
+            }
+            if let Some(on) = v["hud"].as_bool() {
+                config.hud = on;
+            }
+            if let Some(on) = v["claude_haptics"].as_bool() {
+                config.claude_haptics = on;
             }
             if let Some(speed) = v["mouse_speed"].as_f64() {
                 config.mouse_speed = speed as f32;
@@ -291,6 +102,8 @@ impl Config {
             "profile": self.profile,
             "mouse_speed": self.mouse_speed,
             "scroll_speed": self.scroll_speed,
+            "hud": self.hud,
+            "claude_haptics": self.claude_haptics,
         });
         let _ = std::fs::write(path, value.to_string());
     }
@@ -313,25 +126,88 @@ pub struct Status {
     pub picker: Option<crate::switcher::Picker>,
     /// Jump mode is on.
     pub jump: bool,
+    /// Claude Code just finished or needs an answer; the app vibrates the pad for it.
+    pub claude: Option<crate::claude_hooks::Event>,
+    /// The last button pressed and what it did, for the on-screen label (button, action, when).
+    pub hud: Option<(&'static str, String, Instant)>,
     /// The element the cursor last jumped to (drawn as a frame until the cursor leaves it).
     pub jump_target: Option<crate::jump::Target>,
 }
 
+/// The button map shared with the engine; the app swaps in a new one after every edit.
+pub type SharedProfiles = Arc<Mutex<Arc<Vec<Profile>>>>;
+
 pub struct Mando {
     pub config: Arc<Mutex<Config>>,
     pub status: Arc<Mutex<Status>>,
+    pub profiles: SharedProfiles,
+    /// When `profiles.json` was last read or written, and when to look at it again.
+    profiles_seen: Mutex<(Option<std::time::SystemTime>, Instant)>,
 }
 
 impl Mando {
     pub fn start() -> Self {
         let config = Arc::new(Mutex::new(Config::load()));
         let status = Arc::new(Mutex::new(Status::default()));
-        let (c, s) = (Arc::clone(&config), Arc::clone(&status));
+        let profiles: SharedProfiles = Arc::new(Mutex::new(Arc::new(crate::keymap::load())));
+        let (c, s, p) = (
+            Arc::clone(&config),
+            Arc::clone(&status),
+            Arc::clone(&profiles),
+        );
         thread::Builder::new()
             .name("mando".into())
-            .spawn(move || run(&c, &s))
+            .spawn(move || run(&c, &s, &p))
             .ok();
-        Self { config, status }
+        let hooks_status = Arc::clone(&status);
+        crate::claude_hooks::listen(move |event| report(&hooks_status, |s| s.claude = Some(event)));
+        Self {
+            config,
+            status,
+            profiles,
+            profiles_seen: Mutex::new((profiles_mtime(), Instant::now())),
+        }
+    }
+
+    /// Picks up edits made to `profiles.json` by hand (checked at most once a second).
+    pub fn reload_if_changed(&self) {
+        let Ok(mut seen) = self.profiles_seen.lock() else {
+            return;
+        };
+        if seen.1.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        seen.1 = Instant::now();
+        let mtime = profiles_mtime();
+        if mtime == seen.0 {
+            return;
+        }
+        seen.0 = mtime;
+        let text = crate::keymap::file().and_then(|p| std::fs::read_to_string(p).ok());
+        if let Some(profiles) = text.as_deref().and_then(crate::keymap::parse)
+            && let Ok(mut shared) = self.profiles.lock()
+        {
+            *shared = Arc::new(profiles);
+        }
+    }
+
+    /// The current map (cheap: shares the list).
+    pub fn profiles(&self) -> Arc<Vec<Profile>> {
+        self.profiles
+            .lock()
+            .map(|p| Arc::clone(&p))
+            .unwrap_or_default()
+    }
+
+    /// Replaces the map, saves it and hands it to the engine.
+    pub fn set_profiles(&self, profiles: Vec<Profile>) {
+        crate::keymap::save(&profiles);
+        if let Ok(mut seen) = self.profiles_seen.lock() {
+            seen.0 = profiles_mtime();
+        }
+        if let Ok(mut shared) = self.profiles.lock() {
+            *shared = Arc::new(profiles);
+        }
     }
 
     /// Turns jump mode on without the pad (`--jump`, to look at it) and jumps left, then down.
@@ -352,6 +228,23 @@ impl Mando {
         });
     }
 
+    /// Shows the action label without the pad (`--hud`, to look at it).
+    pub fn preview_hud(&self) {
+        let status = Arc::clone(&self.status);
+        thread::spawn(move || {
+            for (button, action) in [
+                ("A", "Enter · enviar o aceptar"),
+                ("Y", "Voz de Claude: escuchando"),
+                ("RB", "Tab · autocompletar"),
+            ] {
+                thread::sleep(Duration::from_millis(1500));
+                report(&status, |s| {
+                    s.hud = Some((button, action.into(), Instant::now()))
+                });
+            }
+        });
+    }
+
     /// Opens the switcher panel without the pad (`--picker`, to look at it), selecting an entry.
     pub fn preview_picker(&self) {
         open_picker(&self.status);
@@ -367,6 +260,11 @@ impl Mando {
             });
         });
     }
+}
+
+fn profiles_mtime() -> Option<std::time::SystemTime> {
+    let path = crate::keymap::file()?;
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 /// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
@@ -568,6 +466,7 @@ fn modifier(m: Mod) -> Key {
         Mod::Primary => primary(),
         Mod::Shift => Key::Shift,
         Mod::Ctrl => Key::Control,
+        Mod::Alt => Key::Alt,
     }
 }
 
@@ -582,17 +481,48 @@ fn chord(enigo: &mut Enigo, key: Key, mods: &[Key]) -> enigo::InputResult<()> {
     result
 }
 
-fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), String> {
+fn named(name: &str) -> Result<Key, String> {
+    crate::keymap::to_key(name).ok_or_else(|| format!("Tecla desconocida: {name}"))
+}
+
+fn mouse_button(button: Click) -> MouseButton {
+    match button {
+        Click::Left => MouseButton::Left,
+        Click::Right => MouseButton::Right,
+        Click::Middle => MouseButton::Middle,
+    }
+}
+
+fn perform(enigo: &mut Enigo, act: &Act, direction: Direction) -> Result<(), String> {
     let result = match act {
-        Act::Click(button) => enigo.button(button, direction),
+        Act::Click { button } => enigo.button(mouse_button(*button), direction),
         _ if direction == Direction::Release => Ok(()),
-        Act::Key(key, mods) => {
+        Act::Key { key, mods } => {
             let mods: Vec<Key> = mods.iter().map(|m| modifier(*m)).collect();
-            chord(enigo, key, &mods)
+            chord(enigo, named(key)?, &mods)
         }
-        Act::Seq(keys) => keys
-            .iter()
-            .try_for_each(|k| enigo.key(*k, Direction::Click)),
+        Act::Seq { keys } => {
+            for k in keys {
+                enigo
+                    .key(named(k)?, Direction::Click)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        Act::Text { text, enter } => {
+            let typed = if text.is_empty() {
+                Ok(())
+            } else {
+                enigo.text(text)
+            };
+            typed.and_then(|()| {
+                if *enter {
+                    enigo.key(named("return").unwrap_or(Key::Return), Direction::Click)
+                } else {
+                    Ok(())
+                }
+            })
+        }
         Act::JumpMode => Ok(()),
         Act::AppSwitch => chord(
             enigo,
@@ -605,7 +535,7 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
         ),
         Act::WindowCycle => {
             if cfg!(target_os = "macos") {
-                chord(enigo, ch('`'), &[Key::Meta])
+                chord(enigo, named("`")?, &[Key::Meta])
             } else {
                 chord(enigo, Key::Escape, &[Key::Alt])
             }
@@ -642,7 +572,7 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        chord(enigo, ch('h'), &[Key::Meta]).map_err(|e| e.to_string())
+        chord(enigo, named("h")?, &[Key::Meta]).map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -727,7 +657,7 @@ fn report(status: &Mutex<Status>, update: impl FnOnce(&mut Status)) {
     }
 }
 
-fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
+fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedProfiles) {
     let mut gilrs = raw_gilrs();
     let mut enigo: Option<Enigo> = None;
     let mut held: HashSet<Control> = HashSet::new();
@@ -735,7 +665,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     let mut next_repeat: HashMap<Control, Instant> = HashMap::new();
     let mut combo_used = false;
     let (mut lt, mut rt) = (0.0_f32, 0.0_f32);
-    let mut rt_down = false;
+    let mut rt_down = false; // RT is holding a mouse button
+    let mut rt_held = false; // RT is past half
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
     let mut left_x = 0.0_f32;
@@ -838,6 +769,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                 }
                 rt_down = false;
             }
+            rt_held = false;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
                 picker_open = false;
@@ -888,7 +820,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             }
         }
         let Some(e) = enigo.as_mut() else { continue };
-        let profile = &PROFILES[cfg.profile.min(PROFILES.len() - 1)];
+        let map = profiles.lock().map(|p| Arc::clone(&p)).unwrap_or_default();
+        let Some(profile) = map.get(cfg.profile).or_else(|| map.first()) else {
+            continue;
+        };
         let layer = lt > 0.5;
         report(status, |s| s.layer = layer);
 
@@ -1009,7 +944,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
 
         // Claude voice toggle: starts or stops "holding" Space, then keeps the auto-repeat going.
         for control in &pressed {
-            if profile.action(*control, layer).map(|b| b.act) == Some(Act::VoiceToggle) {
+            if profile
+                .action(*control, layer)
+                .is_some_and(|b| b.act == Act::VoiceToggle)
+            {
                 let on = voice_next.is_none();
                 let result = e.key(
                     Key::Space,
@@ -1029,6 +967,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                         "Voz de Claude: detenida"
                     };
                     s.last = Some((label.to_string(), now));
+                    s.hud = Some((control.label(), label.to_string(), now));
                     s.error = result.err().map(|e| e.to_string());
                 });
             }
@@ -1040,8 +979,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
         }
 
         // Jump mode: R3 toggles it; while on, the d-pad jumps, A clicks and B leaves it.
-        let toggles_jump =
-            |c: &Control| profile.action(*c, layer).map(|b| b.act) == Some(Act::JumpMode);
+        let toggles_jump = |c: &Control| {
+            profile
+                .action(*c, layer)
+                .is_some_and(|b| b.act == Act::JumpMode)
+        };
         if pressed.iter().any(toggles_jump) {
             jump_mode = !jump_mode;
             let label = if jump_mode {
@@ -1053,6 +995,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                 s.jump = jump_mode;
                 s.jump_target = None;
                 s.last = Some((label.into(), now));
+                s.hud = Some(("R3", label.into(), now));
             });
             pressed.retain(|c| !toggles_jump(c));
         }
@@ -1128,10 +1071,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
 
         let mut fire = |control: Control, direction: Direction| {
             if let Some(binding) = profile.action(control, layer) {
-                let result = perform(e, binding.act, direction);
+                let result = perform(e, &binding.act, direction);
                 report(status, |s| match result {
                     Ok(()) if direction == Direction::Press => {
-                        s.last = Some((binding.label.to_string(), now));
+                        s.last = Some((binding.label.clone(), now));
+                        s.hud = Some((control.label(), binding.label.clone(), now));
                         s.error = None;
                     }
                     Ok(()) => {}
@@ -1141,7 +1085,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
         };
 
         for control in &pressed {
-            let voice = profile.action(*control, layer).map(|b| b.act) == Some(Act::VoiceToggle);
+            let voice = profile
+                .action(*control, layer)
+                .is_some_and(|b| b.act == Act::VoiceToggle);
             if voice
                 || *control == Control::Lt
                 || *control == Control::Rt
@@ -1162,10 +1108,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                 if !TOGGLE_PAIR.iter().any(|c| held.contains(c)) {
                     combo_used = false;
                 }
-            } else if matches!(
-                profile.action(*control, layer).map(|b| b.act),
-                Some(Act::Click(_))
-            ) {
+            } else if profile
+                .action(*control, layer)
+                .is_some_and(|b| matches!(b.act, Act::Click { .. }))
+            {
                 fire(*control, Direction::Release);
             }
         }
@@ -1183,23 +1129,24 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                 next_repeat.insert(control, now + Duration::from_millis(65));
             }
         }
-        // RT as a mouse button with drag.
+        // RT is analog: it fires when pressed past half (and a click is held, so it can drag).
         let rt_now = rt > 0.5;
-        if rt_now != rt_down
-            && matches!(
-                profile.action(Control::Rt, layer).map(|b| b.act),
-                Some(Act::Click(_))
-            )
-        {
-            fire(
-                Control::Rt,
-                if rt_now {
-                    Direction::Press
-                } else {
-                    Direction::Release
-                },
-            );
-            rt_down = rt_now;
+        if rt_now != rt_held {
+            let is_click = profile
+                .action(Control::Rt, layer)
+                .is_some_and(|b| matches!(b.act, Act::Click { .. }));
+            if rt_now || is_click {
+                fire(
+                    Control::Rt,
+                    if rt_now {
+                        Direction::Press
+                    } else {
+                        Direction::Release
+                    },
+                );
+            }
+            rt_down = rt_now && is_click;
+            rt_held = rt_now;
         }
         // Right stick moves the mouse, left stick scrolls.
         carry_x += curve(right.0, 0.14) * cfg.mouse_speed * dt;
@@ -1229,55 +1176,5 @@ mod tests {
         assert!((curve(1.0, 0.14) - 1.0).abs() < 1e-6);
         assert!((curve(-1.0, 0.14) + 1.0).abs() < 1e-6);
         assert!(curve(0.5, 0.14) < 0.5);
-    }
-
-    #[test]
-    fn layer_falls_back_to_the_base_binding() {
-        let profile = &PROFILES[0];
-        assert_eq!(
-            profile.action(Control::A, false).map(|b| b.act),
-            Some(Act::Key(Key::Return, &[]))
-        );
-        assert_eq!(
-            profile.action(Control::A, true).map(|b| b.act),
-            Some(Act::Key(ch('v'), &[Mod::Primary]))
-        );
-        assert_eq!(
-            profile.action(Control::Lb, true).map(|b| b.act),
-            Some(Act::WindowCycle)
-        );
-        assert!(profile.action(Control::Home, false).is_none());
-    }
-
-    const ONE: Key = ch('1');
-
-    #[test]
-    fn y_toggles_claude_voice_and_lt_y_approves() {
-        let profile = &PROFILES[0];
-        assert_eq!(
-            profile.action(Control::Y, false).map(|b| b.act),
-            Some(Act::VoiceToggle)
-        );
-        assert_eq!(
-            profile.action(Control::Y, true).map(|b| b.act),
-            Some(Act::Seq(&[ONE]))
-        );
-    }
-
-    #[test]
-    fn every_profile_binds_each_control_at_most_once_per_layer() {
-        for profile in &PROFILES {
-            for list in [profile.base, profile.layer] {
-                let mut seen = HashSet::new();
-                for binding in list {
-                    assert!(
-                        seen.insert(binding.control),
-                        "{} binds {:?} twice",
-                        profile.name,
-                        binding.control
-                    );
-                }
-            }
-        }
     }
 }

@@ -20,6 +20,8 @@ mod guided;
 mod mando_view;
 mod report;
 mod switcher_view;
+#[cfg(target_os = "macos")]
+mod tray;
 
 use guided::Guided;
 
@@ -141,6 +143,13 @@ struct TesterApp {
     toasts: Vec<Toast>,
     last_pad: Option<String>,
     mando: crate::mando::Mando,
+    /// The binding open in the map editor.
+    map_edit: Option<mando_view::MapEdit>,
+    /// Claude Code hook status (configurations ready, total) and when it was read.
+    hooks_checked: Option<(Instant, (usize, usize))>,
+    /// The menu bar icon; while it exists, closing the window hides it and the mando keeps going.
+    #[cfg(target_os = "macos")]
+    tray: Option<tray::Tray>,
     #[cfg(target_os = "macos")]
     _no_app_nap:
         objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
@@ -296,10 +305,24 @@ impl TesterApp {
                 if std::env::args().any(|a| a == "--picker") {
                     mando.preview_picker();
                 }
+                if std::env::args().any(|a| a == "--hud") {
+                    mando.preview_hud();
+                }
                 if std::env::args().any(|a| a == "--jump") {
                     mando.preview_jump();
                 }
                 mando
+            },
+            map_edit: None,
+            hooks_checked: None,
+            #[cfg(target_os = "macos")]
+            tray: {
+                tray::opaque_window(cc, BG);
+                let tray = tray::Tray::new(&cc.egui_ctx);
+                if tray.is_some() && std::env::args().any(|a| a == "--background") {
+                    tray::set_dock_icon(false);
+                }
+                tray
             },
             #[cfg(target_os = "macos")]
             _no_app_nap: {
@@ -370,6 +393,10 @@ impl TesterApp {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
+        // Typing in a field or editing a button must not trigger the app's own shortcuts.
+        if self.map_edit.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
         for (key, (tab, _)) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
             .into_iter()
@@ -1285,6 +1312,8 @@ impl eframe::App for TesterApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        self.menu_bar(ctx);
         self.update_input();
         if self.state.pad_name != self.last_pad {
             if let Some(name) = &self.state.pad_name {
@@ -1297,6 +1326,7 @@ impl eframe::App for TesterApp {
             self.last_pad = self.state.pad_name.clone();
         }
         self.shortcuts(ctx);
+        self.mando.reload_if_changed();
         let voice = self
             .mando
             .status
@@ -1311,6 +1341,36 @@ impl eframe::App for TesterApp {
                 &[seg(0.0, 0.07, 0.7, false), seg(0.14, 0.07, 0.7, false)]
             };
             let _ = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
+        }
+        let claude = self
+            .mando
+            .status
+            .lock()
+            .ok()
+            .and_then(|mut s| s.claude.take());
+        let haptics = self.mando.config.lock().is_ok_and(|c| c.claude_haptics);
+        if let Some(event) = claude.filter(|_| haptics) {
+            // Done: a soft tap then a firmer one. Needs you: three sharp taps.
+            let pulses: &[Segment] = match event {
+                crate::claude_hooks::Event::Done => {
+                    &[seg(0.0, 0.08, 0.45, false), seg(0.16, 0.16, 0.85, false)]
+                }
+                crate::claude_hooks::Event::NeedsInput => &[
+                    seg(0.0, 0.07, 0.95, false),
+                    seg(0.15, 0.07, 0.95, false),
+                    seg(0.30, 0.07, 0.95, false),
+                ],
+            };
+            let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
+            let what = match event {
+                crate::claude_hooks::Event::Done => "Claude terminó",
+                crate::claude_hooks::Event::NeedsInput => "Claude te necesita",
+            };
+            let text = match result {
+                Ok(()) => format!("{what}: vibración"),
+                Err(error) => format!("{what}: no se pudo vibrar ({error})"),
+            };
+            self.state.push_log(EventKind::Rumble, text);
         }
         let toggled = self
             .mando
@@ -1351,15 +1411,76 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
-        let (picker, jump, jump_target) = self
+        let (picker, jump, jump_target, hud) = self
             .mando
             .status
             .lock()
-            .map(|s| (s.picker.clone(), s.jump, s.jump_target))
+            .map(|s| (s.picker.clone(), s.jump, s.jump_target, s.hud.clone()))
             .unwrap_or_default();
         switcher_view::show(ctx, picker.as_ref());
         switcher_view::show_jump(ctx, jump, jump_target);
+        let hud_on = self.mando.config.lock().is_ok_and(|c| c.hud && c.enabled);
+        // The switcher already says what is going on; the label would only cover it.
+        if hud_on && picker.is_none() {
+            switcher_view::show_hud(ctx, hud.as_ref());
+        }
         ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl TesterApp {
+    fn show_window(ctx: &egui::Context, visible: bool) {
+        tray::set_dock_icon(visible);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
+        if visible {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    /// The menu bar icon: closing the window hides it (the mando keeps running), and the menu
+    /// switches the main settings or brings the window back.
+    fn menu_bar(&mut self, ctx: &egui::Context) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            Self::show_window(ctx, false);
+        }
+        let mut config = self
+            .mando
+            .config
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        let before = config.clone();
+        for command in tray.commands() {
+            match command {
+                tray::Command::Open => Self::show_window(ctx, true),
+                tray::Command::ToggleMando => config.enabled = !config.enabled,
+                tray::Command::ToggleHud => config.hud = !config.hud,
+                tray::Command::ToggleHaptics => config.claude_haptics = !config.claude_haptics,
+                tray::Command::ToggleLogin => {
+                    if let Err(error) = tray::set_login(!tray::login_enabled()) {
+                        self.toast(error, false);
+                    }
+                }
+                tray::Command::Quit => std::process::exit(0),
+            }
+        }
+        if config.enabled != before.enabled
+            || config.hud != before.hud
+            || config.claude_haptics != before.claude_haptics
+        {
+            config.save();
+            if let Ok(mut shared) = self.mando.config.lock() {
+                *shared = config.clone();
+            }
+        }
+        if let Some(tray) = self.tray.as_ref() {
+            tray.sync(&config, self.state.pad_name.as_deref());
+        }
     }
 }
 
@@ -1377,6 +1498,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_icon(std::sync::Arc::new(icon))
             .with_title("PadLab")
+            .with_visible(!std::env::args().any(|a| a == "--background"))
             .with_transparent(true)
             .with_inner_size([1320.0, 880.0])
             .with_min_inner_size([1180.0, 800.0]),

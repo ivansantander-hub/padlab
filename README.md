@@ -44,6 +44,29 @@ unfiltered stick values and the real input rate.
   of web and Electron apps (Orca, Teams, browsers), read from the front window's Accessibility tree
   — with a frame around it; A clicks, B or R3 leaves. The right stick still moves the cursor
   freely. `padlab --jump` turns it on without the pad.
+  **Editable button map**: click any row of the map to change what that button does — a key or
+  shortcut (pick modifiers and key, or capture it from the keyboard), a key sequence, a text to
+  type (optionally followed by Enter), a mouse click, app or window switching, jump mode, Claude
+  voice, macOS Dictation or Voice Control — and the label shown for it; «+ Añadir botón» binds a
+  free button, in either layer. Profiles can be duplicated, renamed, deleted and reset to the
+  factory map. Everything is saved to `~/Library/Application Support/PadLab/profiles.json`
+  (readable JSON; «Abrir JSON» opens it, and edits made by hand are picked up within a second). LT
+  stays the layer key, holding LB still opens the switcher and View + Menu still toggle the mode.
+  **On-screen label** (optional): each button shows what it did in a small label at the top right
+  of the screen for a second. `padlab --hud` shows it without the pad.
+  **Vibration from Claude Code** (optional): two taps when Claude finishes a turn, three when it
+  needs an answer (a permission or a question). «Conectar con Claude Code» — or
+  `padlab hooks install` — adds `padlab notify stop|notification` to the `Stop` and `Notification`
+  hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
+  the rest of the file and a one-time `settings.json.padlab-backup`; `padlab hooks uninstall`
+  removes them. The hook hands the event to the running app through a Unix socket and returns at
+  once; with PadLab closed it does nothing. The reminder Claude sends after a minute idle does not
+  vibrate (the end of the turn already did).
+- **Menu bar** (macOS): a pad icon with the mando, on-screen label and Claude vibration switches,
+  «Abrir PadLab», «Abrir al iniciar sesión» and «Salir». Closing the window keeps PadLab running
+  in the menu bar (no Dock icon) so the pad keeps working; «Abrir al iniciar sesión» adds a
+  LaunchAgent (`~/Library/LaunchAgents/local.padlab.login.plist`) that opens it in the background
+  (`--background`: menu bar only) when you log in.
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
 - Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:
@@ -64,6 +87,7 @@ cargo run --release -- probe                 # print raw axis ranges and the dec
 cargo run --release -- wake                  # send the init request once (macOS clones)
 ./scripts/macos-bundle.sh                    # install ~/Applications/PadLab.app
 ./scripts/macos-service.sh install           # wake clones on every plug-in, at login
+padlab hooks install                         # vibrate when Claude Code finishes or needs you
 cargo test                                   # analysis and rumble unit tests
 ```
 

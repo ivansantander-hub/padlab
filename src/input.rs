@@ -10,7 +10,8 @@ use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder};
 
 use crate::analysis::{RateMeter, StickAnalyzer, TriggerAnalyzer};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Control {
     A,
     B,

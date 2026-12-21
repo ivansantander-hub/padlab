@@ -41,6 +41,79 @@ fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
 
 /// Jump mode's on-screen cues: a badge at the top while it is on, and a frame around the element
 /// the cursor jumped to until the cursor leaves it.
+/// How long the action label stays on screen (the last part fades out).
+const HUD_TIME: f32 = 1.4;
+const HUD_FADE: f32 = 0.35;
+
+/// The small label at the top right that says what the last button did («A · Enter»).
+pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::time::Instant)>) {
+    let Some((button, action, at)) = hud else {
+        return;
+    };
+    let age = at.elapsed().as_secs_f32();
+    if age > HUD_TIME {
+        return;
+    }
+    let alpha = ((HUD_TIME - age) / HUD_FADE).clamp(0.0, 1.0);
+    let monitor = ctx
+        .input(|i| i.viewport().monitor_size)
+        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let action = elide(action, 46);
+    let text_w = ctx.fonts(|f| {
+        f.layout_no_wrap(action.clone(), theme::semibold(14.0), TEXT)
+            .size()
+            .x
+    });
+    let cap_w = ctx.fonts(|f| {
+        f.layout_no_wrap((*button).to_string(), theme::heavy(13.0), TEXT)
+            .size()
+            .x
+    }) + 18.0;
+    let size = Vec2::new(cap_w.max(30.0) + text_w + 40.0, 44.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("action-hud"),
+        overlay(
+            "PadLab · acción",
+            Pos2::new(monitor.x - size.x - 18.0, 40.0),
+            size,
+        ),
+        |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect(
+                        rect.shrink(1.0),
+                        egui::CornerRadius::same(12),
+                        PANEL.gamma_multiply(alpha),
+                        Stroke::new(1.0_f32, BORDER.gamma_multiply(alpha)),
+                        StrokeKind::Inside,
+                    );
+                    let cap = Rect::from_min_size(
+                        Pos2::new(rect.min.x + 10.0, rect.center().y - 13.0),
+                        Vec2::new(cap_w.max(30.0), 26.0),
+                    );
+                    painter.rect_filled(cap, 7.0, ACCENT.gamma_multiply(alpha));
+                    painter.text(
+                        cap.center(),
+                        Align2::CENTER_CENTER,
+                        *button,
+                        theme::heavy(13.0),
+                        Color32::WHITE.gamma_multiply(alpha),
+                    );
+                    painter.text(
+                        Pos2::new(cap.right() + 12.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &action,
+                        theme::semibold(14.0),
+                        TEXT.gamma_multiply(alpha),
+                    );
+                });
+        },
+    );
+}
+
 pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Target>) {
     if !on {
         return;
