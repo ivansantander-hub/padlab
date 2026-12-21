@@ -169,6 +169,7 @@ impl Mando {
             .name("mando".into())
             .spawn(move || run(&c, &s, &p))
             .ok();
+        crate::activity::start();
         let hooks_status = Arc::clone(&status);
         crate::claude_hooks::listen(move |event, origin| {
             report(&hooks_status, |s| on_claude(s, event, origin));
@@ -711,6 +712,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
                 .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
         });
     }
+    crate::activity::action("Switcher", crate::activity::SWITCHER_SAVING);
     let status = Arc::clone(status);
     thread::spawn(move || {
         let result = match &choice {
@@ -827,6 +829,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             next_usage_check = now + Duration::from_secs(1);
             if let Some((_, bundle)) = crate::switcher::frontmost() {
                 crate::usage::seen_in_front(&bundle);
+                crate::activity::front(&bundle);
             }
         }
         if now >= next_front_check {
@@ -850,6 +853,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if cfg.pause_media {
                     crate::media::voice(false);
                 }
+                crate::activity::voice(false);
                 report(status, |s| {
                     s.voice = false;
                     s.voice_changed = Some(false);
@@ -912,6 +916,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
         let Some(e) = enigo.as_mut() else { continue };
+        let moving = [right.0, right.1, left_x, left_y]
+            .iter()
+            .any(|v| v.abs() > 0.2)
+            || lt > 0.2
+            || rt > 0.2;
+        if !pressed.is_empty() || !released.is_empty() || moving {
+            crate::activity::hit(crate::activity::Device::Pad);
+        }
         let map = profiles.lock().map(|p| Arc::clone(&p)).unwrap_or_default();
         let Some(profile) = map.get(cfg.profile).or_else(|| map.first()) else {
             continue;
@@ -1053,6 +1065,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if cfg.pause_media {
                     crate::media::voice(on);
                 }
+                crate::activity::voice(on);
+                if on {
+                    crate::activity::action("Voz de Claude", 0.0);
+                }
                 report(status, |s| {
                     s.voice = on;
                     s.voice_changed = Some(on);
@@ -1105,6 +1121,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             if pressed.contains(&Control::A) {
                 let result = e.button(MouseButton::Left, Direction::Click);
+                crate::activity::action("Clic (modo salto)", 0.0);
                 report(status, |s| {
                     s.jump_target = None;
                     s.last = Some(("Clic".into(), now));
@@ -1167,6 +1184,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         let mut fire = |control: Control, direction: Direction| {
             if let Some(binding) = profile.action(control, layer) {
                 let result = perform(e, &binding.act, direction);
+                if result.is_ok() && direction == Direction::Press {
+                    crate::activity::action(&binding.label, crate::activity::saving(&binding.act));
+                }
                 report(status, |s| match result {
                     Ok(()) if direction == Direction::Press => {
                         s.last = Some((binding.label.clone(), now));

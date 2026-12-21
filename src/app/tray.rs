@@ -21,6 +21,7 @@ pub enum Command {
 pub struct Tray {
     _icon: TrayIcon,
     status: MenuItem,
+    usage: MenuItem,
     mando: CheckMenuItem,
     hud: CheckMenuItem,
     haptics: CheckMenuItem,
@@ -33,6 +34,7 @@ impl Tray {
     /// Puts the icon in the menu bar. Menu clicks wake the app (the window may be hidden).
     pub fn new(ctx: &egui::Context) -> Option<Self> {
         let status = MenuItem::new("PadLab", false, None);
+        let usage = MenuItem::new("Hoy: aún sin datos de uso", false, None);
         let mando = CheckMenuItem::new("Modo mando", true, false, None);
         let hud = CheckMenuItem::new("Mostrar cada acción en pantalla", true, false, None);
         let haptics = CheckMenuItem::new(
@@ -47,6 +49,7 @@ impl Tray {
         let menu = Menu::new();
         menu.append_items(&[
             &status,
+            &usage,
             &PredefinedMenuItem::separator(),
             &mando,
             &hud,
@@ -82,6 +85,7 @@ impl Tray {
         Some(Self {
             _icon: icon,
             status,
+            usage,
             mando,
             hud,
             haptics,
@@ -113,6 +117,11 @@ impl Tray {
         };
         if self.status.text() != status {
             self.status.set_text(status);
+        }
+        let usage = crate::activity::today_line()
+            .unwrap_or_else(|| "Hoy: aún sin datos de uso".to_string());
+        if self.usage.text() != usage {
+            self.usage.set_text(usage);
         }
         for (item, on) in [
             (&self.mando, config.enabled),

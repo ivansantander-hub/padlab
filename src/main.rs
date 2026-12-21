@@ -5,6 +5,7 @@
 //! - `wake`: send the init request third-party Xbox 360 pads need on macOS, once;
 //! - `daemon`: keep watching USB and wake every such pad when it is plugged in.
 
+mod activity;
 mod analysis;
 mod app;
 mod claude_hooks;
@@ -160,7 +161,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
+                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando|uso] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
             );
             ExitCode::SUCCESS
         }

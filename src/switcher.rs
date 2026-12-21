@@ -161,10 +161,15 @@ impl Picker {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{activate, apps, entries, frontmost, go};
+pub use mac::{activate, app_name, apps, entries, frontmost, go};
 
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost() -> Option<(i32, String)> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn app_name(_bundle: &str) -> Option<String> {
     None
 }
 
@@ -753,6 +758,24 @@ return out"#
                         .as_ref()
                         .map_or_else(String::new, ToString::to_string),
                 ))
+            }
+        })
+    }
+
+    /// The name of the app with this bundle id (its file name in Finder), if installed.
+    pub fn app_name(bundle: &str) -> Option<String> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSWorkspace / NSURL selectors; pointers checked.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let id = NSString::from_str(bundle);
+                let url: *mut AnyObject =
+                    msg_send![workspace.as_ref()?, URLForApplicationWithBundleIdentifier: &*id];
+                let path: *mut NSString = msg_send![url.as_ref()?, path];
+                let path = path.as_ref()?.to_string();
+                std::path::Path::new(&path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
             }
         })
     }

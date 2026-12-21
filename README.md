@@ -78,10 +78,24 @@ unfiltered stick values and the real input rate.
   in the menu bar (no Dock icon) so the pad keeps working; «Abrir al iniciar sesión» adds a
   LaunchAgent (`~/Library/LaunchAgents/local.padlab.login.plist`) that opens it in the background
   (`--background`: menu bar only) when you log in.
+- **Uso** tab: how much of the day goes through the keyboard, the trackpad, the mouse, the pad and
+  Claude's voice (today, week or month), and whether the pad is taking over. Only physical input
+  counts: a listen-only event tap (Input Monitoring) drops every event PadLab posts itself, so
+  what the pad types never shows up as keyboard; without the permission it falls back to macOS's
+  time since the last key or mouse event while the pad is quiet. Trackpad and mouse are told
+  apart by what is plugged in (and, with both, by trackpad touches). Time is active time: the
+  pause between two inputs belongs to the device used last, up to 3 minutes (longer is away, as
+  ActivityWatch counts it). It shows the split, **hand switches per hour** between keyboard and
+  pointer (each costs ~0.4 s, KLM homing) against a baseline set by the first 7 days with real use,
+  the time the pad saved (Keystroke-Level Model estimate), the pad's share this week against the
+  last, a 30-day trend with its 7-day average, the apps with the most use (flagging those still
+  driven mostly by the pointer) and the pad actions used most. Only counts and seconds per day and
+  app are kept, never which key, in `~/Library/Application Support/PadLab/activity.json`. The
+  menu bar shows today's line («Hoy: 17 % con control · 38 cambios de mano/h»).
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
 - Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:
-  `1`–`5` tabs, `R` reset, `Space` play rumble, `D` demo, `E` export report.
+  `1`–`6` tabs, `R` reset, `Space` play rumble, `D` demo, `E` export report.
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
@@ -93,7 +107,7 @@ unfiltered stick values and the real input rate.
 
 ```bash
 cargo run --release                          # the tester
-cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided|mando)
+cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided|mando|uso)
 cargo run --release -- probe                 # print raw axis ranges and the declared USB rate
 cargo run --release -- wake                  # send the init request once (macOS clones)
 ./scripts/macos-bundle.sh                    # install ~/Applications/PadLab.app

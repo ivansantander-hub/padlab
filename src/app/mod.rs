@@ -16,6 +16,7 @@ use crate::ui::{draw, widgets};
 
 const GUTTER: f32 = 16.0;
 
+mod activity_view;
 mod guided;
 mod mando_view;
 mod report;
@@ -32,14 +33,16 @@ enum Tab {
     Rumble,
     Guided,
     Mando,
+    Usage,
 }
 
-const TABS: [(Tab, &str); 5] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Live, "En vivo"),
     (Tab::Precision, "Precisión"),
     (Tab::Rumble, "Vibración"),
     (Tab::Guided, "Diagnóstico"),
     (Tab::Mando, "Mando"),
+    (Tab::Usage, "Uso"),
 ];
 
 struct Toast {
@@ -145,6 +148,10 @@ struct TesterApp {
     mando: crate::mando::Mando,
     /// The binding open in the map editor.
     map_edit: Option<mando_view::MapEdit>,
+    /// The «Uso» tab's period: today, week, month.
+    usage_period: usize,
+    /// App names by bundle id, for the «Uso» tab.
+    app_names: std::collections::HashMap<String, String>,
     /// Claude Code hook status (configurations ready, total) and when it was read.
     hooks_checked: Option<(Instant, (usize, usize))>,
     /// The menu bar icon; while it exists, closing the window hides it and the mando keeps going.
@@ -314,6 +321,8 @@ impl TesterApp {
                 mando
             },
             map_edit: None,
+            usage_period: 0,
+            app_names: std::collections::HashMap::new(),
             hooks_checked: None,
             #[cfg(target_os = "macos")]
             tray: {
@@ -398,9 +407,16 @@ impl TesterApp {
             return;
         }
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
-        for (key, (tab, _)) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
-            .into_iter()
-            .zip(TABS)
+        for (key, (tab, _)) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ]
+        .into_iter()
+        .zip(TABS)
         {
             if pressed(key) {
                 self.tab = tab;
@@ -427,7 +443,7 @@ impl TesterApp {
             [rect.left_top(), rect.right_top()],
             Stroke::new(1.0_f32, BORDER),
         );
-        let hints = "1–5 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
+        let hints = "1–6 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
         ui.painter().text(
             Pos2::new(rect.left() + 24.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -1411,6 +1427,7 @@ impl eframe::App for TesterApp {
                     Tab::Rumble => self.rumble_view(ui, area),
                     Tab::Guided => self.guided_view(ui, area),
                     Tab::Mando => self.mando_view(ui, area),
+                    Tab::Usage => self.activity_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
@@ -1469,7 +1486,10 @@ impl TesterApp {
                         self.toast(error, false);
                     }
                 }
-                tray::Command::Quit => std::process::exit(0),
+                tray::Command::Quit => {
+                    crate::activity::flush();
+                    std::process::exit(0);
+                }
             }
         }
         if config.enabled != before.enabled
@@ -1493,6 +1513,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "rumble" => Tab::Rumble,
         "guided" => Tab::Guided,
         "mando" => Tab::Mando,
+        "uso" | "usage" => Tab::Usage,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))
