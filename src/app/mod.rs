@@ -1350,15 +1350,16 @@ impl eframe::App for TesterApp {
             .and_then(|mut s| s.claude.take());
         let haptics = self.mando.config.lock().is_ok_and(|c| c.claude_haptics);
         if let Some(event) = claude.filter(|_| haptics) {
-            // Done: a soft tap then a firmer one. Needs you: three sharp taps.
+            // Full strength so it is felt with the pad resting in the hands. Done: two long
+            // pulses. Needs you: three shorter, quicker ones.
             let pulses: &[Segment] = match event {
                 crate::claude_hooks::Event::Done => {
-                    &[seg(0.0, 0.08, 0.45, false), seg(0.16, 0.16, 0.85, false)]
+                    &[seg(0.0, 0.25, 1.0, false), seg(0.40, 0.25, 1.0, false)]
                 }
                 crate::claude_hooks::Event::NeedsInput => &[
-                    seg(0.0, 0.07, 0.95, false),
-                    seg(0.15, 0.07, 0.95, false),
-                    seg(0.30, 0.07, 0.95, false),
+                    seg(0.0, 0.15, 1.0, false),
+                    seg(0.25, 0.15, 1.0, false),
+                    seg(0.50, 0.15, 1.0, false),
                 ],
             };
             let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);

@@ -54,7 +54,7 @@ unfiltered stick values and the real input rate.
   stays the layer key, holding LB still opens the switcher and View + Menu still toggle the mode.
   **On-screen label** (optional): each button shows what it did in a small label at the top right
   of the screen for a second. `padlab --hud` shows it without the pad.
-  **Vibration from Claude Code** (optional): two taps when Claude finishes a turn, three when it
+  **Vibration from Claude Code** (optional): two long full-strength pulses when Claude finishes a turn, three shorter ones when it
   needs an answer (a permission or a question). «Conectar con Claude Code» — or
   `padlab hooks install` — adds `padlab notify stop|notification` to the `Stop` and `Notification`
   hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
