@@ -4,9 +4,9 @@
 //! - Only physical input counts: what PadLab itself types or moves for the pad is filtered out,
 //!   so the pad never shows up as keyboard or mouse.
 //! - Nothing of what you type is kept: only how many keys and clicks, per day and per app.
-//! - Time is active time: the pause between two inputs belongs to the device used last, as long
-//!   as it is under [`AWAY`] (reading after a scroll is still «trackpad»). Longer than that, you
-//!   were away, as ActivityWatch counts it.
+//! - Time is active time: each input counts until the next one, but at most [`LINGER`] seconds,
+//!   so a brief touch of the trackpad while you read or sit in a call is a few seconds, not
+//!   minutes. Pauses longer than that belong to no device.
 //! - Hand switches: each move of the hand between the keyboard and a pointer (trackpad or mouse)
 //!   costs about 0.4 s (KLM's homing). Fewer per hour means the pad is saving work.
 //! - Time saved is an estimate with the Keystroke-Level Model: what the action would cost with
@@ -27,8 +27,8 @@ use crate::keymap::Act;
 
 /// PadLab's own bundle id: time in its window is not counted.
 const OWN_BUNDLE: &str = "local.padlab";
-/// Longer than this without any input means you were away, in seconds.
-pub const AWAY: f64 = 180.0;
+/// The most one input counts for, in seconds (the pause after it, up to the next input).
+pub const LINGER: f64 = 10.0;
 /// Days kept.
 const KEEP_DAYS: usize = 400;
 /// The first days with real use set the baseline the progress is measured against.
@@ -268,8 +268,8 @@ impl Tracker {
         }
         for (at, device) in events {
             if let Some((before, previous)) = self.last {
-                let gap = at - before;
-                if gap > 0.0 && gap <= AWAY {
+                let gap = (at - before).min(LINGER);
+                if gap > 0.0 {
                     day.seconds[previous.index()] += gap;
                     if !app.is_empty() {
                         day.apps.entry(app.to_string()).or_default()[previous.index()] += gap;
@@ -574,22 +574,22 @@ mod tests {
             "a",
             &mut day,
         );
-        // 20 s reading, then a key.
+        // 6 s reading, then a key.
         t.tick(
-            &pulses(&[(20.5, Device::Keyboard)]),
+            &pulses(&[(6.5, Device::Keyboard)]),
             false,
-            (20.0, 21.0),
+            (6.0, 7.0),
             "a",
             &mut day,
         );
-        assert!((day.seconds[Device::Trackpad.index()] - 20.0).abs() < 1e-9);
+        assert!((day.seconds[Device::Trackpad.index()] - 6.0).abs() < 1e-9);
         assert_eq!(day.seconds[Device::Keyboard.index()], 0.0);
-        assert!((day.apps["a"][Device::Trackpad.index()] - 20.0).abs() < 1e-9);
+        assert!((day.apps["a"][Device::Trackpad.index()] - 6.0).abs() < 1e-9);
         assert_eq!(day.switches, 1);
     }
 
     #[test]
-    fn a_long_pause_is_away() {
+    fn one_touch_counts_for_seconds_not_minutes() {
         let mut t = Tracker::default();
         let mut day = Day::default();
         t.tick(
@@ -600,14 +600,22 @@ mod tests {
             &mut day,
         );
         t.tick(
-            &pulses(&[(600.0, Device::Keyboard)]),
+            &pulses(&[(5.0, Device::Trackpad)]),
             false,
-            (599.0, 600.0),
+            (4.0, 5.0),
             "",
             &mut day,
         );
-        assert_eq!(day.total(), 0.0);
-        assert_eq!(day.switches, 0);
+        // Three minutes reading or in a call after one touch of the trackpad.
+        t.tick(
+            &pulses(&[(185.0, Device::Keyboard)]),
+            false,
+            (184.0, 185.0),
+            "",
+            &mut day,
+        );
+        assert!((day.seconds[Device::Trackpad.index()] - LINGER).abs() < 1e-9);
+        assert!((day.seconds[Device::Keyboard.index()] - 5.0).abs() < 1e-9);
     }
 
     #[test]

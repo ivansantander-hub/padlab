@@ -25,6 +25,11 @@ const LISTEN_ONLY: u32 = 1;
 const LEFT_DOWN: u32 = 1;
 const RIGHT_DOWN: u32 = 3;
 const MOVED: u32 = 5;
+/// `kCGMouseEventDeltaX` / `kCGMouseEventDeltaY`.
+const DELTA_X: u32 = 4;
+const DELTA_Y: u32 = 5;
+/// Smaller pointer moves (in pixels) are a resting hand, not use.
+const MIN_MOVE: i64 = 3;
 const LEFT_DRAGGED: u32 = 6;
 const RIGHT_DRAGGED: u32 = 7;
 const KEY_DOWN: u32 = 10;
@@ -121,7 +126,20 @@ extern "C" fn on_event(
             super::hit_at(pointer(now), now);
             super::click();
         }
-        MOVED | LEFT_DRAGGED | RIGHT_DRAGGED | OTHER_DRAGGED | SCROLL => {
+        MOVED => {
+            // A resting hand makes the pointer twitch a pixel or two: that is not use.
+            // SAFETY: a live event handed to the callback.
+            let (dx, dy) = unsafe {
+                (
+                    CGEventGetIntegerValueField(event, DELTA_X),
+                    CGEventGetIntegerValueField(event, DELTA_Y),
+                )
+            };
+            if dx.abs() + dy.abs() >= MIN_MOVE {
+                super::hit_at(pointer(now), now);
+            }
+        }
+        LEFT_DRAGGED | RIGHT_DRAGGED | OTHER_DRAGGED | SCROLL => {
             super::hit_at(pointer(now), now);
         }
         _ => {}
