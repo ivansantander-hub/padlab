@@ -9,6 +9,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
 
+use crate::claude_hooks::Event as ClaudeEvent;
 use crate::switcher::{AppInfo, Entry, ICON, Picker, Target};
 use crate::ui::theme::{
     self, ACCENT, AMBER, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
@@ -21,6 +22,8 @@ const PAD: f32 = 20.0;
 const HEADER: f32 = 76.0;
 const FOOTER: f32 = 56.0;
 const APP_ROW: f32 = 52.0;
+/// Extra space above a zone title in the app list.
+const ZONE_GAP: f32 = 14.0;
 const ENTRY_ROW: f32 = 50.0;
 const SECTION: f32 = 30.0;
 
@@ -345,8 +348,12 @@ fn draw_apps(
     list: Rect,
     picker: &Picker,
 ) {
-    let total = picker.apps.len() as f32 * APP_ROW;
-    let selected_y = picker.app as f32 * APP_ROW;
+    let top = |i: usize| -> f32 {
+        let titles = (1..=i).filter(|&j| zone_title(picker, j).is_some()).count();
+        i as f32 * APP_ROW + titles as f32 * ZONE_GAP
+    };
+    let total = top(picker.apps.len());
+    let selected_y = top(picker.app);
     let scroll = glide(
         ui,
         "apps-scroll",
@@ -362,7 +369,7 @@ fn draw_apps(
         ),
     );
     for (i, app) in picker.apps.iter().enumerate() {
-        let y = list.min.y + i as f32 * APP_ROW - scroll;
+        let y = list.min.y + top(i) - scroll;
         let row = Rect::from_min_size(
             Pos2::new(list.min.x, y),
             Vec2::new(list.width(), APP_ROW - 4.0),
@@ -383,13 +390,22 @@ fn draw_apps(
             theme::semibold(15.5),
             if selected { TEXT } else { MUTED },
         );
+        let mut after = name.max.x;
         if i == 0 {
-            pill(
+            after = pill(
                 &clip,
-                Pos2::new(name.max.x + 10.0, row.center().y),
+                Pos2::new(after + 10.0, row.center().y),
                 "en uso",
                 FAINT,
-            );
+            )
+            .max
+            .x;
+        }
+        if let Some(event) = picker.claude.get(&app.pid) {
+            let _ = claude_pill(&clip, Pos2::new(after + 8.0, row.center().y), *event);
+        }
+        if let Some(title) = zone_title(picker, i) {
+            zone_divider(&clip, row, title);
         }
         let loading = picker.loading.contains(&app.pid);
         let right = Pos2::new(row.max.x - 14.0, row.center().y);
@@ -557,6 +573,48 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
         let at = Pos2::new(row.max.x - 14.0, title.center().y);
         pill_right(painter, at, "actual", ACCENT);
     }
+    if let Some(event) = entry.claude {
+        let _ = claude_pill(
+            painter,
+            Pos2::new(title.max.x + 10.0, title.center().y),
+            event,
+        );
+    }
+}
+
+/// «Claude te espera» or «Claude terminó» next to an app or a terminal.
+fn claude_pill(painter: &egui::Painter, left_center: Pos2, event: ClaudeEvent) -> Rect {
+    match event {
+        ClaudeEvent::NeedsInput => pill(painter, left_center, "Claude te espera", AMBER),
+        _ => pill(painter, left_center, "Claude terminó", GREEN),
+    }
+}
+
+/// The title of the zone that starts at app row `i`, if one does: the frequent apps and the rest.
+fn zone_title(picker: &Picker, i: usize) -> Option<&'static str> {
+    let [_, frequent, rest] = picker.zones;
+    if i == frequent && frequent < rest {
+        Some("Frecuentes")
+    } else if i == rest && rest > 2 && i < picker.apps.len() {
+        Some("Otras")
+    } else {
+        None
+    }
+}
+
+/// A thin line above a row with the zone's name on it.
+fn zone_divider(painter: &egui::Painter, row: Rect, title: &str) {
+    let y = row.min.y - ZONE_GAP / 2.0 - 2.0;
+    let galley = painter.layout_no_wrap(title.to_uppercase(), theme::semibold(9.5), FAINT);
+    let x = row.min.x + 12.0;
+    painter.line_segment(
+        [
+            Pos2::new(x + galley.size().x + 8.0, y),
+            Pos2::new(row.max.x - 12.0, y),
+        ],
+        Stroke::new(1.0_f32, BORDER),
+    );
+    painter.galley(Pos2::new(x, y - galley.size().y / 2.0), galley, FAINT);
 }
 
 /// Little line icons for what an entry is: a tab, a window, a terminal or a worktree.
@@ -666,7 +724,7 @@ fn focus(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-fn pill(painter: &egui::Painter, left_center: Pos2, text: &str, color: Color32) {
+fn pill(painter: &egui::Painter, left_center: Pos2, text: &str, color: Color32) -> Rect {
     let galley = painter.layout_no_wrap(text.to_string(), theme::semibold(10.5), color);
     let rect = Rect::from_min_size(
         Pos2::new(left_center.x, left_center.y - 9.0),
@@ -679,6 +737,7 @@ fn pill(painter: &egui::Painter, left_center: Pos2, text: &str, color: Color32) 
         StrokeKind::Inside,
     );
     painter.galley(rect.center() - galley.size() / 2.0, galley, color);
+    rect
 }
 
 fn pill_right(painter: &egui::Painter, right_center: Pos2, text: &str, color: Color32) {
@@ -687,7 +746,7 @@ fn pill_right(painter: &egui::Painter, right_center: Pos2, text: &str, color: Co
         .size()
         .x
         + 14.0;
-    pill(
+    let _ = pill(
         painter,
         Pos2::new(right_center.x - width, right_center.y),
         text,
@@ -780,6 +839,7 @@ mod tests {
             kind: "Pestaña",
             detail: String::new(),
             current: false,
+            claude: None,
             target: Target::Tab {
                 pid: 1,
                 bundle: String::new(),

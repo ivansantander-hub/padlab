@@ -9,6 +9,8 @@ pub struct AppInfo {
     pub name: String,
     pub pid: i32,
     pub bundle: String,
+    /// Where the app's bundle is (`/Applications/Orca.app`), to recognize its helper processes.
+    pub path: String,
     /// The app's icon, premultiplied RGBA, `ICON` pixels square.
     pub icon: Option<std::sync::Arc<Vec<u8>>>,
 }
@@ -50,6 +52,8 @@ pub struct Entry {
     pub detail: String,
     /// This entry is what the app is showing right now.
     pub current: bool,
+    /// A Claude session in this entry finished or needs you.
+    pub claude: Option<crate::claude_hooks::Event>,
     pub target: Target,
 }
 
@@ -68,6 +72,10 @@ pub struct Picker {
     pub entry: usize,
     /// The selection is in the right column (entries) instead of the app list.
     pub in_entries: bool,
+    /// Where zones 2 (previous app), 3 (frequent) and 4 (the rest) start in `apps`.
+    pub zones: [usize; 3],
+    /// Apps holding a Claude session that finished or needs you, by pid.
+    pub claude: std::collections::HashMap<i32, crate::claude_hooks::Event>,
 }
 
 /// Where to go when the panel closes.
@@ -125,10 +133,12 @@ impl Picker {
             return false;
         };
         let current = list.iter().position(|e| e.current);
-        let entry = match current {
-            Some(i) if front => (i + 1) % list.len(),
-            Some(i) => i,
-            None => 0,
+        let claude = list.iter().position(|e| e.claude.is_some());
+        let entry = match (claude, current) {
+            (Some(i), _) => i,
+            (None, Some(i)) if front => (i + 1) % list.len(),
+            (None, Some(i)) => i,
+            (None, None) => 0,
         };
         self.entry = entry;
         self.in_entries = true;
@@ -151,7 +161,12 @@ impl Picker {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{activate, apps, entries, go};
+pub use mac::{activate, apps, entries, frontmost, go};
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost() -> Option<(i32, String)> {
+    None
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn apps() -> Vec<AppInfo> {
@@ -202,6 +217,7 @@ fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
                 kind: "Pestaña",
                 detail: site(url),
                 current: active && window == 1,
+                claude: None,
                 target: Target::Tab {
                     pid,
                     bundle: bundle.to_string(),
@@ -248,6 +264,7 @@ fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
                 kind: "Terminal",
                 detail: folder(t["worktreePath"].as_str().unwrap_or("")),
                 current: false,
+                claude: None,
                 target: Target::OrcaTerminal {
                     pid,
                     handle: handle.to_string(),
@@ -270,6 +287,7 @@ fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
                 kind: "Worktree",
                 detail: folder(path),
                 current: false,
+                claude: None,
                 target: Target::OrcaWorktree {
                     pid,
                     id: id.to_string(),
@@ -543,10 +561,16 @@ mod mac {
                         continue;
                     }
                     let name: *mut NSString = msg_send![app, localizedName];
+                    let url: *mut AnyObject = msg_send![app, bundleURL];
+                    let path: *mut NSString = match url.as_ref() {
+                        Some(url) => msg_send![url, path],
+                        None => std::ptr::null_mut(),
+                    };
                     out.push(AppInfo {
                         name: name.as_ref().map_or_else(String::new, ToString::to_string),
                         pid,
                         bundle,
+                        path: path.as_ref().map_or_else(String::new, ToString::to_string),
                         icon: icon(app),
                     });
                 }
@@ -597,6 +621,7 @@ mod mac {
                         String::new()
                     },
                     current: index == 0,
+                    claude: None,
                     target: Target::Window {
                         pid: app.pid,
                         index,
@@ -710,6 +735,26 @@ return out"#
             }
         }
         windows(app)
+    }
+
+    /// The app in front: pid and bundle id.
+    pub fn frontmost() -> Option<(i32, String)> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSWorkspace selectors; pointers checked.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let app: *mut AnyObject = msg_send![workspace.as_ref()?, frontmostApplication];
+                let app = app.as_ref()?;
+                let pid: i32 = msg_send![app, processIdentifier];
+                let bundle: *mut NSString = msg_send![app, bundleIdentifier];
+                Some((
+                    pid,
+                    bundle
+                        .as_ref()
+                        .map_or_else(String::new, ToString::to_string),
+                ))
+            }
+        })
     }
 
     fn frontmost_pid() -> Option<i32> {
@@ -836,6 +881,7 @@ mod tests {
             name: name.into(),
             pid,
             bundle: String::new(),
+            path: String::new(),
             icon: None,
         }
     }
@@ -846,12 +892,24 @@ mod tests {
             kind: "Ventana",
             detail: String::new(),
             current,
+            claude: None,
             target: Target::Window {
                 pid,
                 index,
                 title: format!("w{index}"),
             },
         }
+    }
+
+    #[test]
+    fn entering_picks_the_entry_where_claude_waits() {
+        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2)]);
+        let mut waiting = window(2, 1, false);
+        waiting.claude = Some(crate::claude_hooks::Event::NeedsInput);
+        p.entries
+            .insert(2, vec![window(2, 0, true), waiting.clone()]);
+        assert!(p.enter());
+        assert_eq!(p.choice(), Some(Choice::Entry(waiting.target)));
     }
 
     #[test]

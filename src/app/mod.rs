@@ -1361,11 +1361,13 @@ impl eframe::App for TesterApp {
                     seg(0.25, 0.15, 1.0, false),
                     seg(0.50, 0.15, 1.0, false),
                 ],
+                crate::claude_hooks::Event::Resumed => &[],
             };
             let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
             let what = match event {
                 crate::claude_hooks::Event::Done => "Claude terminó",
                 crate::claude_hooks::Event::NeedsInput => "Claude te necesita",
+                crate::claude_hooks::Event::Resumed => "Claude sigue",
             };
             let text = match result {
                 Ok(()) => format!("{what}: vibración"),

@@ -128,6 +128,9 @@ pub struct Status {
     pub jump: bool,
     /// Claude Code just finished or needs an answer; the app vibrates the pad for it.
     pub claude: Option<crate::claude_hooks::Event>,
+    /// Claude sessions that finished or need you and have not been answered yet; the switcher
+    /// marks their app (and their Orca terminal).
+    pub waiting: Vec<crate::claude_hooks::Waiting>,
     /// The last button pressed and what it did, for the on-screen label (button, action, when).
     pub hud: Option<(&'static str, String, Instant)>,
     /// The element the cursor last jumped to (drawn as a frame until the cursor leaves it).
@@ -160,7 +163,9 @@ impl Mando {
             .spawn(move || run(&c, &s, &p))
             .ok();
         let hooks_status = Arc::clone(&status);
-        crate::claude_hooks::listen(move |event| report(&hooks_status, |s| s.claude = Some(event)));
+        crate::claude_hooks::listen(move |event, origin| {
+            report(&hooks_status, |s| on_claude(s, event, origin));
+        });
         Self {
             config,
             status,
@@ -246,10 +251,12 @@ impl Mando {
     }
 
     /// Opens the switcher panel without the pad (`--picker`, to look at it), selecting an entry.
+    /// It opens after two seconds, so hook events sent right after launch are already in.
     pub fn preview_picker(&self) {
-        open_picker(&self.status);
         let status = Arc::clone(&self.status);
         thread::spawn(move || {
+            thread::sleep(Duration::from_secs(2));
+            open_picker(&status);
             thread::sleep(Duration::from_millis(1500));
             report(&status, |s| {
                 if let Some(p) = s.picker.as_mut() {
@@ -584,8 +591,51 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
 /// How long LB must be held to open the switcher instead of sending its tap action.
 const PICKER_HOLD: Duration = Duration::from_millis(250);
 
+/// How long a Claude mark lasts when nobody answers it.
+const WAITING_FOR: Duration = Duration::from_secs(12 * 3600);
+
+fn on_claude(
+    s: &mut Status,
+    event: crate::claude_hooks::Event,
+    origin: crate::claude_hooks::Origin,
+) {
+    use crate::claude_hooks::{Event, Waiting};
+    // One mark per session (or per terminal, for hooks that do not say their session).
+    s.waiting.retain(|w| {
+        let same_session = !origin.session.is_empty() && w.origin.session == origin.session;
+        let same_terminal = origin.terminal.is_some() && w.origin.terminal == origin.terminal;
+        !(same_session || same_terminal)
+    });
+    s.waiting.retain(|w| w.at.elapsed() < WAITING_FOR);
+    if event != Event::Resumed {
+        s.waiting.push(Waiting {
+            event,
+            origin,
+            at: Instant::now(),
+        });
+        s.claude = Some(event);
+    }
+}
+
 fn open_picker(status: &Arc<Mutex<Status>>) {
-    let picker = crate::switcher::Picker::new(crate::switcher::apps());
+    let front = crate::switcher::frontmost().map(|(pid, _)| pid);
+    let (apps, zones) = crate::usage::arrange(crate::switcher::apps(), front);
+    let mut picker = crate::switcher::Picker::new(apps);
+    picker.zones = zones;
+    if let Ok(s) = status.lock() {
+        for app in &picker.apps {
+            // The most urgent mark wins: needing you over having finished.
+            let event = s
+                .waiting
+                .iter()
+                .filter(|w| w.origin.in_app(app.pid, &app.path))
+                .map(|w| w.event)
+                .max_by_key(|e| *e == crate::claude_hooks::Event::NeedsInput);
+            if let Some(event) = event {
+                picker.claude.insert(app.pid, event);
+            }
+        }
+    }
     let apps = picker.apps.clone();
     report(status, |s| s.picker = Some(picker));
     // Everything is read at once (each app on its own thread) so the list can show what each
@@ -618,8 +668,9 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     }
     let status = Arc::clone(status);
     thread::spawn(move || {
-        let list = crate::switcher::entries(&app);
+        let mut list = crate::switcher::entries(&app);
         report(&status, |s| {
+            mark_claude(&mut list, &s.waiting);
             if let Some(p) = s.picker.as_mut() {
                 p.loading.remove(&app.pid);
                 p.entries.insert(app.pid, list);
@@ -628,7 +679,31 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     });
 }
 
+/// Marks the Orca terminals where Claude finished or needs you and puts them first (the rest
+/// keep their order).
+fn mark_claude(list: &mut [crate::switcher::Entry], waiting: &[crate::claude_hooks::Waiting]) {
+    for entry in list.iter_mut() {
+        if let crate::switcher::Target::OrcaTerminal { handle, .. } = &entry.target {
+            entry.claude = waiting
+                .iter()
+                .find(|w| w.origin.terminal.as_deref() == Some(handle.as_str()))
+                .map(|w| w.event);
+        }
+    }
+    list.sort_by_key(|e| e.claude.is_none());
+}
+
 fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
+    if let crate::switcher::Choice::Entry(crate::switcher::Target::OrcaTerminal {
+        handle, ..
+    }) = &choice
+    {
+        // Going to the terminal counts as having seen it.
+        report(status, |s| {
+            s.waiting
+                .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
+        });
+    }
     let status = Arc::clone(status);
     thread::spawn(move || {
         let result = match &choice {
@@ -676,6 +751,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
     let mut game = false;
     let mut next_front_check = Instant::now();
+    let mut next_usage_check = Instant::now();
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
     let mut picker_open = false;
@@ -739,6 +815,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 report(status, |s| s.toggled = Some(enabled));
             }
             continue;
+        }
+        if now >= next_usage_check {
+            next_usage_check = now + Duration::from_secs(1);
+            if let Some((_, bundle)) = crate::switcher::frontmost() {
+                crate::usage::seen_in_front(&bundle);
+            }
         }
         if now >= next_front_check {
             next_front_check = now + Duration::from_millis(300);

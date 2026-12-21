@@ -4,6 +4,10 @@
 //! `padlab notify <event>` there. That command hands the event to the running PadLab through a
 //! Unix socket next to its settings, and the app plays a pattern on the pad. When PadLab is not
 //! running the command just exits, so Claude Code never waits on it.
+//!
+//! The command also says where Claude is running — its chain of parent processes, which ends in
+//! the app holding the terminal (Terminal, iTerm, VS Code, Orca…) — so the switcher can mark that
+//! app, and, inside Orca, the exact terminal. `UserPromptSubmit` clears the mark when you answer.
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +21,8 @@ pub enum Event {
     Done,
     /// Claude is waiting for you (a permission or a question).
     NeedsInput,
+    /// You sent Claude a message: it is no longer waiting.
+    Resumed,
 }
 
 impl Event {
@@ -24,6 +30,7 @@ impl Event {
         match word.trim() {
             "done" | "stop" => Some(Event::Done),
             "input" | "notification" => Some(Event::NeedsInput),
+            "resumed" | "prompt" => Some(Event::Resumed),
             _ => None,
         }
     }
@@ -32,8 +39,124 @@ impl Event {
         match self {
             Event::Done => "done",
             Event::NeedsInput => "input",
+            Event::Resumed => "resumed",
         }
     }
+}
+
+/// Where a Claude session runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// Claude Code's session id, to replace or clear that session's mark.
+    pub session: String,
+    /// The hook's parent processes, nearest first.
+    pub pids: Vec<i32>,
+    /// Their executable paths; one of them sits inside the host app's bundle.
+    pub paths: Vec<String>,
+    /// Orca's handle of the terminal, when Claude runs in Orca.
+    pub terminal: Option<String>,
+}
+
+impl Origin {
+    /// Whether this session runs inside the app at `bundle_path` (or with that pid).
+    pub fn in_app(&self, pid: i32, bundle_path: &str) -> bool {
+        if self.pids.contains(&pid) {
+            return true;
+        }
+        if bundle_path.is_empty() {
+            return false;
+        }
+        let prefix = format!("{}/", bundle_path.trim_end_matches('/'));
+        self.paths.iter().any(|p| p.starts_with(&prefix))
+    }
+}
+
+/// A Claude session that finished or needs you, and since when.
+#[derive(Clone, Debug)]
+pub struct Waiting {
+    pub event: Event,
+    pub origin: Origin,
+    pub at: std::time::Instant,
+}
+
+/// The parent chain of this process from one `ps` listing (pids and executable paths).
+fn ancestors() -> (Vec<i32>, Vec<String>) {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .output()
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let table: std::collections::HashMap<i32, (i32, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let pid = parts.next()?.parse().ok()?;
+            let ppid = parts.next()?.parse().ok()?;
+            let rest = parts.collect::<Vec<_>>().join(" ");
+            Some((pid, (ppid, rest)))
+        })
+        .collect();
+    chain(&table, i32::try_from(std::process::id()).unwrap_or(0))
+}
+
+fn chain(
+    table: &std::collections::HashMap<i32, (i32, String)>,
+    start: i32,
+) -> (Vec<i32>, Vec<String>) {
+    let (mut pids, mut paths) = (Vec::new(), Vec::new());
+    let mut pid = table.get(&start).map_or(0, |e| e.0);
+    while pid > 1 && pids.len() < 64 && !pids.contains(&pid) {
+        let Some((ppid, path)) = table.get(&pid) else {
+            break;
+        };
+        pids.push(pid);
+        paths.push(path.clone());
+        pid = *ppid;
+    }
+    (pids, paths)
+}
+
+/// The message the hook sends: one JSON object.
+fn message(event: Event, origin: &Origin) -> String {
+    json!({
+        "event": event.word(),
+        "session": origin.session,
+        "pids": origin.pids,
+        "paths": origin.paths,
+        "terminal": origin.terminal,
+    })
+    .to_string()
+}
+
+/// Reads a message (JSON, or a bare word from older hooks).
+fn read_message(text: &str) -> Option<(Event, Origin)> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Event::parse(text).map(|e| (e, Origin::default()));
+    };
+    let event = Event::parse(v["event"].as_str()?)?;
+    let origin = Origin {
+        session: v["session"].as_str().unwrap_or_default().to_string(),
+        pids: v["pids"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| i32::try_from(p.as_i64()?).ok())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        paths: v["paths"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| Some(p.as_str()?.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        terminal: v["terminal"].as_str().map(str::to_string),
+    };
+    Some((event, origin))
 }
 
 fn socket_path() -> Option<PathBuf> {
@@ -69,12 +192,24 @@ pub fn notify(hook: &str) {
     if let Some(path) = socket_path()
         && let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path)
     {
-        let _ = stream.write_all(event.word().as_bytes());
+        let (pids, paths) = ancestors();
+        let origin = Origin {
+            session: serde_json::from_str::<Value>(&payload)
+                .ok()
+                .and_then(|v| v["session_id"].as_str().map(str::to_string))
+                .unwrap_or_default(),
+            pids,
+            paths,
+            terminal: std::env::var("ORCA_TERMINAL_HANDLE")
+                .ok()
+                .filter(|h| !h.is_empty()),
+        };
+        let _ = stream.write_all(message(event, &origin).as_bytes());
     }
 }
 
 /// Listens for hook events on its own thread and calls `on_event` for each one.
-pub fn listen(on_event: impl Fn(Event) + Send + 'static) {
+pub fn listen(on_event: impl Fn(Event, Origin) + Send + 'static) {
     #[cfg(unix)]
     {
         let Some(path) = socket_path() else { return };
@@ -89,10 +224,10 @@ pub fn listen(on_event: impl Fn(Event) + Send + 'static) {
             .name("claude-hooks".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let mut word = String::new();
-                    let _ = stream.take(64).read_to_string(&mut word);
-                    if let Some(event) = Event::parse(&word) {
-                        on_event(event);
+                    let mut text = String::new();
+                    let _ = stream.take(1 << 16).read_to_string(&mut text);
+                    if let Some((event, origin)) = read_message(&text) {
+                        on_event(event, origin);
                     }
                 }
             })
@@ -140,24 +275,33 @@ fn is_ours(hook: &Value) -> bool {
     })
 }
 
-/// Whether a settings document already runs PadLab on both hooks.
+/// The Claude Code hooks PadLab listens to, and the word its command passes for each.
+const HOOKS: [(&str, &str); 3] = [
+    ("Stop", "stop"),
+    ("Notification", "notification"),
+    ("UserPromptSubmit", "prompt"),
+];
+
+/// Whether a settings document already runs PadLab on every hook.
 pub fn has_hooks(settings: &Value) -> bool {
-    ["Stop", "Notification"].iter().all(|event| {
+    HOOKS.iter().all(|(event, _)| {
         settings["hooks"][event]
             .as_array()
             .is_some_and(|list| list.iter().any(is_ours))
     })
 }
 
-/// Adds (or refreshes) PadLab's entries on `Stop` and `Notification`, keeping everything else.
-pub fn with_hooks(mut settings: Value, stop: &str, notification: &str) -> Value {
+/// Adds (or refreshes) PadLab's entries on its hooks, keeping everything else. `command` gives
+/// the command for each hook word.
+pub fn with_hooks(mut settings: Value, command: impl Fn(&str) -> String) -> Value {
     if !settings.is_object() {
         settings = json!({});
     }
     if !settings["hooks"].is_object() {
         settings["hooks"] = json!({});
     }
-    for (event, cmd) in [("Stop", stop), ("Notification", notification)] {
+    for (event, word) in HOOKS {
+        let cmd = command(word);
         let list = &mut settings["hooks"][event];
         if !list.is_array() {
             *list = json!([]);
@@ -173,7 +317,7 @@ pub fn with_hooks(mut settings: Value, stop: &str, notification: &str) -> Value 
 /// Removes PadLab's entries (and the events left empty).
 pub fn without_hooks(mut settings: Value) -> Value {
     if let Some(hooks) = settings["hooks"].as_object_mut() {
-        for event in ["Stop", "Notification"] {
+        for (event, _) in HOOKS {
             if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
                 list.retain(|h| !is_ours(h));
                 if list.is_empty() {
@@ -220,13 +364,13 @@ pub fn status() -> (usize, usize) {
 
 /// Installs the hooks in every Claude Code configuration; returns how many were changed.
 pub fn install() -> Result<usize, String> {
-    let (Some(stop), Some(notification)) = (command("stop"), command("notification")) else {
+    if command("stop").is_none() {
         return Err("No se encontró la ruta de PadLab.".into());
-    };
+    }
     let mut changed = 0;
     for dir in config_dirs() {
         let settings = read_settings(&dir)?;
-        let updated = with_hooks(settings.clone(), &stop, &notification);
+        let updated = with_hooks(settings.clone(), |word| command(word).unwrap_or_default());
         if updated != settings {
             write_settings(&dir, &updated)?;
             changed += 1;
@@ -259,16 +403,9 @@ mod tests {
             "theme": "dark",
             "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "orca-hook" }] }] }
         });
-        let once = with_hooks(
-            original.clone(),
-            "\"/x/padlab\" notify stop",
-            "\"/x/padlab\" notify notification",
-        );
-        let twice = with_hooks(
-            once.clone(),
-            "\"/x/padlab\" notify stop",
-            "\"/x/padlab\" notify notification",
-        );
+        let cmd = |word: &str| format!("\"/x/padlab\" notify {word}");
+        let once = with_hooks(original.clone(), cmd);
+        let twice = with_hooks(once.clone(), cmd);
         assert_eq!(once, twice);
         assert!(has_hooks(&once));
         assert!(!has_hooks(&original));
@@ -281,12 +418,8 @@ mod tests {
     fn keys_keep_their_order() {
         let text = r#"{"zeta":1,"alpha":2}"#;
         let value: Value = serde_json::from_str(text).unwrap_or_default();
-        let out = serde_json::to_string(&with_hooks(
-            value,
-            "padlab notify stop",
-            "padlab notify notification",
-        ))
-        .unwrap_or_default();
+        let out = serde_json::to_string(&with_hooks(value, |w| format!("padlab notify {w}")))
+            .unwrap_or_default();
         assert!(out.find("zeta") < out.find("alpha"));
     }
 
@@ -306,5 +439,55 @@ mod tests {
             None
         );
         assert_eq!(classify("other", ""), None);
+        assert_eq!(classify("prompt", "{}"), Some(Event::Resumed));
+    }
+
+    #[test]
+    fn messages_round_trip_and_old_words_still_work() {
+        let origin = Origin {
+            session: "s1".into(),
+            pids: vec![30, 20, 10],
+            paths: vec![
+                "claude".into(),
+                "/bin/zsh".into(),
+                "/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper"
+                    .into(),
+            ],
+            terminal: Some("term_1".into()),
+        };
+        let (event, back) = read_message(&message(Event::Done, &origin))
+            .unwrap_or((Event::Resumed, Origin::default()));
+        assert_eq!(event, Event::Done);
+        assert_eq!(back, origin);
+        assert_eq!(
+            read_message("input"),
+            Some((Event::NeedsInput, Origin::default()))
+        );
+        assert!(
+            origin.in_app(99, "/Applications/Orca.app"),
+            "a helper inside the bundle"
+        );
+        assert!(
+            !origin.in_app(99, "/Applications/Or"),
+            "not a mere prefix of the name"
+        );
+        assert!(origin.in_app(20, ""), "or a parent pid");
+    }
+
+    #[test]
+    fn walks_the_parent_chain() {
+        let table = [
+            (5, (4, "hook")),
+            (4, (3, "sh")),
+            (3, (1, "app")),
+            (1, (0, "launchd")),
+        ]
+        .into_iter()
+        .map(|(pid, (ppid, path))| (pid, (ppid, path.to_string())))
+        .collect();
+        assert_eq!(
+            chain(&table, 5),
+            (vec![4, 3], vec!["sh".to_string(), "app".to_string()])
+        );
     }
 }

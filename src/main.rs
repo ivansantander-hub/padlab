@@ -17,6 +17,7 @@ mod mando;
 mod rumble;
 mod switcher;
 mod ui;
+mod usage;
 mod wake;
 
 use std::process::ExitCode;

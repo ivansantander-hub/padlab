@@ -32,8 +32,15 @@ unfiltered stick values and the real input rate.
   set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
   Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut works in every app.
   **Switcher** (both profiles): hold LB until the panel shows; it then stays open on its own. It
-  lists the open apps with their icons, most recent first (it starts on the previous one, like
-  ⌘Tab), and what each holds. Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
+  lists the open apps with their icons and what each holds, in four zones: the app in front; the
+  previous one (selected, so hold and release LB to jump back, like ⌘Tab); «Frecuentes», up to six
+  apps ranked by frecency — each time an app comes to the front it gains a point and points halve
+  every week (`~/Library/Application Support/PadLab/usage.json`) — re-ranked at most once an hour
+  so their places stay put; and «Otras», most recently used first. An app where a Claude Code
+  session finished or waits for you shows «Claude terminó» / «Claude te espera» (found through the
+  hook's parent processes, so it works in any terminal app); in Orca the exact terminal is marked,
+  listed first and selected on entering. The mark goes away when you write to Claude again
+  (`UserPromptSubmit` hook) or pick that terminal. Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
   Brave, Edge, Chrome, Arc and Safari (grouped by window), terminals and worktrees for Orca,
   windows for the rest — and, inside, A goes there; B goes back, and at the top closes; Y goes
   straight to the selected app; LB closes. A quick tap on LB still sends its key. The first time a
@@ -56,8 +63,8 @@ unfiltered stick values and the real input rate.
   of the screen for a second. `padlab --hud` shows it without the pad.
   **Vibration from Claude Code** (optional): two long full-strength pulses when Claude finishes a turn, three shorter ones when it
   needs an answer (a permission or a question). «Conectar con Claude Code» — or
-  `padlab hooks install` — adds `padlab notify stop|notification` to the `Stop` and `Notification`
-  hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
+  `padlab hooks install` — adds `padlab notify stop|notification|prompt` to the `Stop`,
+  `Notification` and `UserPromptSubmit` hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
   the rest of the file and a one-time `settings.json.padlab-backup`; `padlab hooks uninstall`
   removes them. The hook hands the event to the running app through a Unix socket and returns at
   once; with PadLab closed it does nothing. The reminder Claude sends after a minute idle does not
