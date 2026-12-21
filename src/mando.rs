@@ -36,6 +36,8 @@ pub enum Act {
     AppSwitch,
     WindowCycle,
     Click(MouseButton),
+    /// Jump mode on or off: the d-pad jumps the cursor between clickable elements, A clicks.
+    JumpMode,
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +143,12 @@ pub const PROFILES: [Profile; 2] = [
                 "Clic (mantén para arrastrar)",
                 Act::Click(MouseButton::Left),
             ),
-            bind(Control::R3, "Clic derecho", Act::Click(MouseButton::Right)),
+            bind(
+                Control::R3,
+                "Modo salto: la cruceta salta entre botones y enlaces",
+                Act::JumpMode,
+            ),
+            bind(Control::L3, "Clic derecho", Act::Click(MouseButton::Right)),
         ],
         layer: &[
             bind(Control::A, "Pegar", Act::Key(ch('v'), &[Mod::Primary])),
@@ -191,6 +198,11 @@ pub const PROFILES: [Profile; 2] = [
             ARROWS[2],
             ARROWS[3],
             bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
+            bind(
+                Control::R3,
+                "Modo salto: la cruceta salta entre botones y enlaces",
+                Act::JumpMode,
+            ),
         ],
         layer: &[],
     },
@@ -299,6 +311,10 @@ pub struct Status {
     pub game: bool,
     /// The LB switcher panel, while it is open.
     pub picker: Option<crate::switcher::Picker>,
+    /// Jump mode is on.
+    pub jump: bool,
+    /// The element the cursor last jumped to (drawn as a frame until the cursor leaves it).
+    pub jump_target: Option<crate::jump::Target>,
 }
 
 pub struct Mando {
@@ -316,6 +332,24 @@ impl Mando {
             .spawn(move || run(&c, &s))
             .ok();
         Self { config, status }
+    }
+
+    /// Turns jump mode on without the pad (`--jump`, to look at it) and jumps left, then down.
+    pub fn preview_jump(&self) {
+        report(&self.status, |s| s.jump = true);
+        let status = Arc::clone(&self.status);
+        thread::spawn(move || {
+            for dir in [crate::jump::Dir::Left, crate::jump::Dir::Down] {
+                thread::sleep(Duration::from_millis(1500));
+                let from = crate::jump::cursor();
+                let found = crate::jump::next(&crate::jump::targets(), from, dir);
+                if let Some(target) = found {
+                    let (x, y) = target.center();
+                    crate::jump::warp(x, y);
+                }
+                report(&status, |s| s.jump_target = found);
+            }
+        });
     }
 
     /// Opens the switcher panel without the pad (`--picker`, to look at it), selecting an entry.
@@ -558,6 +592,7 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
         Act::Seq(keys) => keys
             .iter()
             .try_for_each(|k| enigo.key(*k, Direction::Click)),
+        Act::JumpMode => Ok(()),
         Act::AppSwitch => chord(
             enigo,
             Key::Tab,
@@ -696,6 +731,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
     let mut picker_open = false;
+    let mut jump_mode = false;
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -786,6 +822,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                 report(status, |s| s.picker = None);
             }
             lb_down = None;
+            if jump_mode {
+                jump_mode = false;
+                report(status, |s| {
+                    s.jump = false;
+                    s.jump_target = None;
+                });
+            }
             continue;
         }
         if enigo.is_none() {
@@ -915,6 +958,93 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             let _ = e.key(Key::Space, Direction::Press);
             voice_next =
                 Some(next.max(now - Duration::from_millis(30)) + Duration::from_millis(30));
+        }
+
+        // Jump mode: R3 toggles it; while on, the d-pad jumps, A clicks and B leaves it.
+        let toggles_jump =
+            |c: &Control| profile.action(*c, layer).map(|b| b.act) == Some(Act::JumpMode);
+        if pressed.iter().any(toggles_jump) {
+            jump_mode = !jump_mode;
+            let label = if jump_mode {
+                "Modo salto: cruceta para saltar, A clic, B salir"
+            } else {
+                "Modo salto apagado"
+            };
+            report(status, |s| {
+                s.jump = jump_mode;
+                s.jump_target = None;
+                s.last = Some((label.into(), now));
+            });
+            pressed.retain(|c| !toggles_jump(c));
+        }
+        if jump_mode && !layer {
+            if pressed.contains(&Control::B) {
+                jump_mode = false;
+                report(status, |s| {
+                    s.jump = false;
+                    s.jump_target = None;
+                    s.last = Some(("Modo salto apagado".into(), now));
+                });
+            }
+            if pressed.contains(&Control::A) {
+                let result = e.button(MouseButton::Left, Direction::Click);
+                report(status, |s| {
+                    s.jump_target = None;
+                    s.last = Some(("Clic".into(), now));
+                    s.error = result.err().map(|e| e.to_string());
+                });
+            }
+            let mut dirs: Vec<Control> = pressed
+                .iter()
+                .copied()
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Control::Up | Control::Down | Control::Left | Control::Right
+                    )
+                })
+                .collect();
+            for control in [Control::Up, Control::Down, Control::Left, Control::Right] {
+                let repeating = held_since
+                    .get(&control)
+                    .filter(|_| held.contains(&control))
+                    .is_some_and(|since| now.duration_since(*since) >= Duration::from_millis(380));
+                if repeating && next_repeat.get(&control).is_none_or(|t| now >= *t) {
+                    dirs.push(control);
+                    next_repeat.insert(control, now + Duration::from_millis(160));
+                }
+            }
+            if let Some(control) = dirs.first() {
+                let dir = match control {
+                    Control::Up => crate::jump::Dir::Up,
+                    Control::Down => crate::jump::Dir::Down,
+                    Control::Left => crate::jump::Dir::Left,
+                    _ => crate::jump::Dir::Right,
+                };
+                let from = crate::jump::cursor();
+                let found = crate::jump::next(&crate::jump::targets(), from, dir);
+                if let Some(target) = found {
+                    let (x, y) = target.center();
+                    crate::jump::warp(x, y);
+                }
+                report(status, |s| {
+                    s.jump_target = found;
+                    if found.is_none() {
+                        s.last = Some(("Nada más en esa dirección".into(), now));
+                    }
+                });
+            }
+            let consumed = [
+                Control::A,
+                Control::B,
+                Control::Up,
+                Control::Down,
+                Control::Left,
+                Control::Right,
+            ];
+            pressed.retain(|c| !consumed.contains(c));
+            released.retain(|c| !consumed.contains(c));
+            held.retain(|c| !consumed.contains(c));
         }
 
         let mut fire = |control: Control, direction: Direction| {

@@ -1,6 +1,6 @@
 [package]
 name = "padlab"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 description = "Cross-platform gamepad tester: live input, stick precision (circularity, drift, resolution, rate) and rumble patterns."
 license = "MIT"

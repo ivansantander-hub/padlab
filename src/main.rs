@@ -10,6 +10,7 @@ mod app;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
 mod input;
+mod jump;
 mod mando;
 mod rumble;
 mod switcher;
@@ -74,6 +75,15 @@ fn main() -> ExitCode {
                         if e.current { " ●" } else { "" }
                     );
                 }
+            }
+            ExitCode::SUCCESS
+        }
+        Some("jump") => {
+            let t = std::time::Instant::now();
+            let list = jump::targets();
+            println!("{} targets in {:?}", list.len(), t.elapsed());
+            for target in list.iter().take(5) {
+                println!("    {target:?}");
             }
             ExitCode::SUCCESS
         }

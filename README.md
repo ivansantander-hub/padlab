@@ -37,6 +37,11 @@ unfiltered stick values and the real input rate.
   back, releasing LB (or A) goes there and B cancels. A quick tap on LB still sends its key. The
   first time a browser's tabs are read macOS asks for Automation permission for that browser.
   `padlab --picker` opens the panel without the pad, to look at it.
+  **Jump mode** (R3, both profiles; right click moved to L3): the d-pad jumps the cursor to the
+  nearest clickable element in that direction — buttons, links, fields, tabs and the clickable rows
+  of web and Electron apps (Orca, Teams, browsers), read from the front window's Accessibility tree
+  — with a frame around it; A clicks, B or R3 leaves. The right stick still moves the cursor
+  freely. `padlab --jump` turns it on without the pad.
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
 - Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:

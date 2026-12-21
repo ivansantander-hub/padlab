@@ -296,6 +296,9 @@ impl TesterApp {
                 if std::env::args().any(|a| a == "--picker") {
                     mando.preview_picker();
                 }
+                if std::env::args().any(|a| a == "--jump") {
+                    mando.preview_jump();
+                }
                 mando
             },
             #[cfg(target_os = "macos")]
@@ -1275,6 +1278,12 @@ impl TesterApp {
 }
 
 impl eframe::App for TesterApp {
+    /// Transparent, so the floating overlays (switcher, jump frame) show only what they draw; the
+    /// main window is opaque and paints its own background.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update_input();
         if self.state.pad_name != self.last_pad {
@@ -1342,8 +1351,14 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
-        let picker = self.mando.status.lock().ok().and_then(|s| s.picker.clone());
+        let (picker, jump, jump_target) = self
+            .mando
+            .status
+            .lock()
+            .map(|s| (s.picker.clone(), s.jump, s.jump_target))
+            .unwrap_or_default();
         switcher_view::show(ctx, picker.as_ref());
+        switcher_view::show_jump(ctx, jump, jump_target);
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 }

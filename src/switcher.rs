@@ -653,15 +653,67 @@ return out"#
         windows(app)
     }
 
-    /// Brings an app to the front (through Accessibility, which works from a background app).
+    fn frontmost_pid() -> Option<i32> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSWorkspace selectors; pointers checked.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let app: *mut AnyObject = msg_send![workspace.as_ref()?, frontmostApplication];
+                let pid: i32 = msg_send![app.as_ref()?, processIdentifier];
+                Some(pid)
+            }
+        })
+    }
+
+    /// Waits up to `ms` for `pid` to be the frontmost app.
+    fn became_front(pid: i32, ms: u64) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        loop {
+            if frontmost_pid() == Some(pid) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    /// Brings an app to the front. Some apps (Brave) accept Accessibility's `AXFrontmost` and
+    /// ignore it, so each way is checked before trying the next: Accessibility, AppKit, `open`.
     pub fn activate(pid: i32) -> Result<(), String> {
         // SAFETY: creates the app element (+1, released by `Cf`).
         let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
-        match set_bool(app.0, "AXFrontmost", true) {
-            0 => Ok(()),
-            code => Err(format!(
-                "macOS no dejó traer la app al frente (error {code})"
-            )),
+        set_bool(app.0, "AXFrontmost", true);
+        if became_front(pid, 200) {
+            return Ok(());
+        }
+        let bundle = autoreleasepool(|_| {
+            // SAFETY: documented NSRunningApplication selectors; pointers checked.
+            unsafe {
+                let app: *mut AnyObject = msg_send![
+                    class!(NSRunningApplication),
+                    runningApplicationWithProcessIdentifier: pid
+                ];
+                let app = app.as_ref()?;
+                // NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps.
+                let _: bool = msg_send![app, activateWithOptions: 3_usize];
+                let bundle: *mut NSString = msg_send![app, bundleIdentifier];
+                bundle.as_ref().map(ToString::to_string)
+            }
+        });
+        if became_front(pid, 250) {
+            return Ok(());
+        }
+        let bundle = bundle.ok_or("la app ya no está abierta")?;
+        Command::new("/usr/bin/open")
+            .args(["-b", &bundle])
+            .status()
+            .map_err(|e| e.to_string())?;
+        if became_front(pid, 1500) {
+            Ok(())
+        } else {
+            Err("macOS no dejó traer la app al frente".into())
         }
     }
 

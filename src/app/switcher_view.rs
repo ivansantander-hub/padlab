@@ -11,6 +11,102 @@ const ROW: f32 = 34.0;
 const APPS_WIDTH: f32 = 270.0;
 const PAD: f32 = 18.0;
 
+/// A floating, click-through, never-focused window.
+fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_position(position)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_mouse_passthrough(true)
+        .with_active(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+}
+
+/// Jump mode's on-screen cues: a badge at the top while it is on, and a frame around the element
+/// the cursor jumped to until the cursor leaves it.
+pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Target>) {
+    if !on {
+        return;
+    }
+    let monitor = ctx
+        .input(|i| i.viewport().monitor_size)
+        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let badge = Vec2::new(430.0, 40.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("jump-badge"),
+        overlay(
+            "PadLab · modo salto",
+            Pos2::new((monitor.x - badge.x) / 2.0, 34.0),
+            badge,
+        ),
+        |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(badge, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect(
+                        rect.shrink(1.0),
+                        egui::CornerRadius::same(20),
+                        PANEL,
+                        Stroke::new(1.0_f32, ACCENT),
+                        StrokeKind::Inside,
+                    );
+                    painter.circle_filled(
+                        Pos2::new(rect.min.x + 22.0, rect.center().y),
+                        4.5,
+                        ACCENT,
+                    );
+                    painter.text(
+                        Pos2::new(rect.min.x + 36.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Modo salto · cruceta salta · A clic · B o R3 salir",
+                        theme::semibold(13.0),
+                        TEXT,
+                    );
+                });
+        },
+    );
+    let cursor = crate::jump::cursor();
+    let Some(t) = target.filter(|t| {
+        cursor.0 >= t.x - 2.0
+            && cursor.0 <= t.x + t.w + 2.0
+            && cursor.1 >= t.y - 2.0
+            && cursor.1 <= t.y + t.h + 2.0
+    }) else {
+        return;
+    };
+    let margin = 5.0;
+    #[expect(clippy::cast_possible_truncation, reason = "screen points fit in f32")]
+    let (position, size) = (
+        Pos2::new(t.x as f32 - margin, t.y as f32 - margin),
+        Vec2::new(t.w as f32 + margin * 2.0, t.h as f32 + margin * 2.0),
+    );
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("jump-frame"),
+        overlay("PadLab · elemento", position, size),
+        |ctx, _| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let rect = Rect::from_min_size(Pos2::ZERO, size);
+                    ui.painter().rect_stroke(
+                        rect.shrink(1.5),
+                        egui::CornerRadius::same(8),
+                        Stroke::new(3.0_f32, ACCENT),
+                        StrokeKind::Inside,
+                    );
+                });
+        },
+    );
+}
+
 /// Shows the panel while the picker is open (call every frame).
 pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
     let Some(picker) = picker else { return };
