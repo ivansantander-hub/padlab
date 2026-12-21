@@ -19,6 +19,7 @@ const GUTTER: f32 = 16.0;
 mod guided;
 mod mando_view;
 mod report;
+mod switcher_view;
 
 use guided::Guided;
 
@@ -290,7 +291,13 @@ impl TesterApp {
             guided: Guided::default(),
             toasts: Vec::new(),
             last_pad: None,
-            mando: crate::mando::Mando::start(),
+            mando: {
+                let mando = crate::mando::Mando::start();
+                if std::env::args().any(|a| a == "--picker") {
+                    mando.preview_picker();
+                }
+                mando
+            },
             #[cfg(target_os = "macos")]
             _no_app_nap: {
                 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
@@ -1335,6 +1342,8 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
+        let picker = self.mando.status.lock().ok().and_then(|s| s.picker.clone());
+        switcher_view::show(ctx, picker.as_ref());
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 }

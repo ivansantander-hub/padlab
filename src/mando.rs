@@ -126,7 +126,7 @@ pub const PROFILES: [Profile; 2] = [
             ARROWS[3],
             bind(
                 Control::Lb,
-                "Shift+Tab · cambiar de modo",
+                "Shift+Tab · mantener: cambiar app, ventana o pestaña",
                 Act::Key(Key::Tab, &[Mod::Shift]),
             ),
             bind(Control::Rb, "Tab · autocompletar", Act::Key(Key::Tab, &[])),
@@ -297,6 +297,8 @@ pub struct Status {
     pub toggled: Option<bool>,
     /// A game is the frontmost app, so the pad is left to the game and sends nothing.
     pub game: bool,
+    /// The LB switcher panel, while it is open.
+    pub picker: Option<crate::switcher::Picker>,
 }
 
 pub struct Mando {
@@ -314,6 +316,21 @@ impl Mando {
             .spawn(move || run(&c, &s))
             .ok();
         Self { config, status }
+    }
+
+    /// Opens the switcher panel without the pad (`--picker`, to look at it), selecting an entry.
+    pub fn preview_picker(&self) {
+        open_picker(&self.status);
+        let status = Arc::clone(&self.status);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            report(&status, |s| {
+                if let Some(p) = s.picker.as_mut() {
+                    p.enter();
+                    p.step(1);
+                }
+            });
+        });
     }
 }
 
@@ -598,6 +615,55 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
     }
 }
 
+/// How long LB must be held to open the switcher instead of sending its tap action.
+const PICKER_HOLD: Duration = Duration::from_millis(250);
+
+fn open_picker(status: &Arc<Mutex<Status>>) {
+    let picker = crate::switcher::Picker::new(crate::switcher::apps());
+    report(status, |s| s.picker = Some(picker));
+    fetch_selected(status);
+}
+
+/// Loads the selected app's entries on a worker thread (AppleScript and the Orca CLI are slow).
+fn fetch_selected(status: &Arc<Mutex<Status>>) {
+    let app = status.lock().ok().and_then(|mut s| {
+        let p = s.picker.as_mut()?;
+        let app = p.selected_app()?.clone();
+        if p.entries.contains_key(&app.pid) || !p.loading.insert(app.pid) {
+            return None;
+        }
+        Some(app)
+    });
+    let Some(app) = app else { return };
+    let status = Arc::clone(status);
+    thread::spawn(move || {
+        let list = crate::switcher::entries(&app);
+        report(&status, |s| {
+            if let Some(p) = s.picker.as_mut() {
+                p.loading.remove(&app.pid);
+                p.entries.insert(app.pid, list);
+            }
+        });
+    });
+}
+
+fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
+    let status = Arc::clone(status);
+    thread::spawn(move || {
+        let result = match &choice {
+            crate::switcher::Choice::App(pid) => crate::switcher::activate(*pid),
+            crate::switcher::Choice::Entry(target) => crate::switcher::go(target),
+        };
+        report(&status, |s| match result {
+            Ok(()) => {
+                s.last = Some(("Cambiado".into(), Instant::now()));
+                s.error = None;
+            }
+            Err(error) => s.error = Some(error),
+        });
+    });
+}
+
 /// Deadzone + squared curve: precise near the center, fast at the edge.
 fn curve(value: f32, deadzone: f32) -> f32 {
     let magnitude = ((value.abs() - deadzone) / (1.0 - deadzone)).clamp(0.0, 1.0);
@@ -610,7 +676,7 @@ fn report(status: &Mutex<Status>, update: impl FnOnce(&mut Status)) {
     }
 }
 
-fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
+fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     let mut gilrs = raw_gilrs();
     let mut enigo: Option<Enigo> = None;
     let mut held: HashSet<Control> = HashSet::new();
@@ -627,6 +693,9 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
     let mut game = false;
     let mut next_front_check = Instant::now();
+    // LB: a tap fires its binding on release; holding it opens the switcher.
+    let mut lb_down: Option<Instant> = None;
+    let mut picker_open = false;
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -712,6 +781,11 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
                 rt_down = false;
             }
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
+            if picker_open {
+                picker_open = false;
+                report(status, |s| s.picker = None);
+            }
+            lb_down = None;
             continue;
         }
         if enigo.is_none() {
@@ -752,6 +826,64 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
         let profile = &PROFILES[cfg.profile.min(PROFILES.len() - 1)];
         let layer = lt > 0.5;
         report(status, |s| s.layer = layer);
+
+        if pressed.contains(&Control::Lb) && !layer {
+            lb_down = Some(now);
+        }
+        if !picker_open
+            && held.contains(&Control::Lb)
+            && lb_down.is_some_and(|since| now.duration_since(since) >= PICKER_HOLD)
+        {
+            lb_down = None;
+            picker_open = true;
+            open_picker(status);
+        }
+        if picker_open {
+            let mut moved = 0;
+            for control in &pressed {
+                match control {
+                    Control::Up => moved -= 1,
+                    Control::Down => moved += 1,
+                    _ => {}
+                }
+            }
+            for control in [Control::Up, Control::Down] {
+                let Some(since) = held_since.get(&control).filter(|_| held.contains(&control))
+                else {
+                    continue;
+                };
+                if now.duration_since(*since) >= Duration::from_millis(380)
+                    && next_repeat.get(&control).is_none_or(|t| now >= *t)
+                {
+                    moved += if control == Control::Up { -1 } else { 1 };
+                    next_repeat.insert(control, now + Duration::from_millis(90));
+                }
+            }
+            let cancel = pressed.contains(&Control::B);
+            let confirm = pressed.contains(&Control::A) || released.contains(&Control::Lb);
+            report(status, |s| {
+                if let Some(p) = s.picker.as_mut() {
+                    if moved != 0 {
+                        p.step(moved);
+                    }
+                    if pressed.contains(&Control::Right) {
+                        p.enter();
+                    }
+                    if pressed.contains(&Control::Left) {
+                        p.back();
+                    }
+                }
+            });
+            fetch_selected(status);
+            if cancel || confirm {
+                picker_open = false;
+                let picker = status.lock().ok().and_then(|mut s| s.picker.take());
+                if confirm && let Some(choice) = picker.and_then(|p| p.choice()) {
+                    go_to(status, choice);
+                }
+            }
+            continue;
+        }
 
         // Claude voice toggle: starts or stops "holding" Space, then keeps the auto-repeat going.
         for control in &pressed {
@@ -805,13 +937,16 @@ fn run(config: &Mutex<Config>, status: &Mutex<Status>) {
                 || *control == Control::Lt
                 || *control == Control::Rt
                 || TOGGLE_PAIR.contains(control)
+                || (*control == Control::Lb && lb_down.is_some())
             {
                 continue;
             }
             fire(*control, Direction::Press);
         }
         for control in &released {
-            if TOGGLE_PAIR.contains(control) {
+            if *control == Control::Lb && lb_down.take().is_some() {
+                fire(*control, Direction::Press);
+            } else if TOGGLE_PAIR.contains(control) {
                 if !combo_used {
                     fire(*control, Direction::Press);
                 }

@@ -12,6 +12,7 @@ mod dictation_mac;
 mod input;
 mod mando;
 mod rumble;
+mod switcher;
 mod ui;
 mod wake;
 
@@ -48,6 +49,51 @@ fn main() -> ExitCode {
         Some("dictate") => {
             std::thread::sleep(std::time::Duration::from_secs(1));
             println!("dictation: {:?}", dictation_mac::toggle());
+            ExitCode::SUCCESS
+        }
+        Some("switcher") => {
+            let t = std::time::Instant::now();
+            let apps = switcher::apps();
+            println!("{} apps in {:?}", apps.len(), t.elapsed());
+            for app in apps.iter().take(8) {
+                let t = std::time::Instant::now();
+                let list = switcher::entries(app);
+                println!(
+                    "{} ({}) — {} entries in {:?}",
+                    app.name,
+                    app.bundle,
+                    list.len(),
+                    t.elapsed()
+                );
+                for e in list.iter().take(6) {
+                    println!(
+                        "    {} {} · {}{}",
+                        e.kind,
+                        e.label,
+                        e.detail,
+                        if e.current { " ●" } else { "" }
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Some("go") => {
+            let args: Vec<String> = std::env::args().collect();
+            let app_query = args.get(2).map(String::as_str).unwrap_or("");
+            let index: usize = args.get(3).and_then(|i| i.parse().ok()).unwrap_or(0);
+            let Some(app) = switcher::apps()
+                .into_iter()
+                .find(|a| a.name.contains(app_query))
+            else {
+                println!("no app matches {app_query}");
+                return ExitCode::FAILURE;
+            };
+            let list = switcher::entries(&app);
+            let result = match list.get(index) {
+                Some(entry) => switcher::go(&entry.target),
+                None => switcher::activate(app.pid),
+            };
+            println!("{} #{index}: {result:?}", app.name);
             ExitCode::SUCCESS
         }
         Some("probe") => {

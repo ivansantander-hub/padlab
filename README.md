@@ -31,6 +31,12 @@ unfiltered stick values and the real input rate.
   drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission. For X,
   set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
   Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut works in every app.
+  **Switcher** (both profiles): hold LB to open a floating panel with the open apps, most recent
+  first (it starts on the previous one, like ⌘Tab); d-pad ↑↓ picks, → enters the app's windows —
+  browser tabs for Brave, Edge, Chrome, Arc and Safari, terminals and worktrees for Orca — ← goes
+  back, releasing LB (or A) goes there and B cancels. A quick tap on LB still sends its key. The
+  first time a browser's tabs are read macOS asks for Automation permission for that browser.
+  `padlab --picker` opens the panel without the pad, to look at it.
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
 - Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:

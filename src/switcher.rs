@@ -1,0 +1,821 @@
+//! The LB switcher: open apps (most recent first) and, inside each, what can be switched to —
+//! windows, browser tabs, Orca terminals and worktrees.
+//!
+//! Listing apps is fast (it runs when the panel opens); an app's entries can take a few hundred
+//! milliseconds (AppleScript, the Orca CLI), so they are fetched on a worker thread.
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppInfo {
+    pub name: String,
+    pub pid: i32,
+    pub bundle: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The window at this index of the app's Accessibility window list.
+    Window {
+        pid: i32,
+        index: usize,
+        title: String,
+    },
+    /// A Chromium or Safari tab, 1-based like AppleScript.
+    Tab {
+        pid: i32,
+        bundle: String,
+        window: usize,
+        tab: usize,
+    },
+    OrcaTerminal {
+        pid: i32,
+        handle: String,
+    },
+    OrcaWorktree {
+        pid: i32,
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub label: String,
+    /// A short tag shown before the label: «Ventana», «Pestaña», «Terminal», «Worktree».
+    pub kind: &'static str,
+    /// Extra context shown in a fainter color (the tab's site, the terminal's workspace…).
+    pub detail: String,
+    /// This entry is what the app is showing right now.
+    pub current: bool,
+    pub target: Target,
+}
+
+/// What the LB panel shows and where its selection is. Lives in the mando status so the UI can
+/// draw it; the mando thread moves the selection and the fetch threads fill `entries`.
+#[derive(Clone, Debug, Default)]
+pub struct Picker {
+    pub apps: Vec<AppInfo>,
+    /// Selected app.
+    pub app: usize,
+    /// Loaded entries per app pid.
+    pub entries: std::collections::HashMap<i32, Vec<Entry>>,
+    /// Apps whose entries are being fetched.
+    pub loading: std::collections::HashSet<i32>,
+    /// Selected entry inside the selected app.
+    pub entry: usize,
+    /// The selection is in the right column (entries) instead of the app list.
+    pub in_entries: bool,
+}
+
+/// Where to go when the panel closes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    App(i32),
+    Entry(Target),
+}
+
+impl Picker {
+    /// Starts on the previous app (the second most recent), like ⌘Tab, so a quick hold and
+    /// release of LB jumps back and forth between two apps.
+    pub fn new(apps: Vec<AppInfo>) -> Self {
+        let app = usize::from(apps.len() > 1);
+        Self {
+            apps,
+            app,
+            ..Self::default()
+        }
+    }
+
+    pub fn selected_app(&self) -> Option<&AppInfo> {
+        self.apps.get(self.app)
+    }
+
+    pub fn selected_entries(&self) -> Option<&Vec<Entry>> {
+        self.selected_app().and_then(|a| self.entries.get(&a.pid))
+    }
+
+    /// Moves the selection up (-1) or down (+1) in the focused column, wrapping around.
+    pub fn step(&mut self, delta: i32) {
+        let wrap = |index: usize, len: usize| -> usize {
+            if len == 0 {
+                return 0;
+            }
+            let len = i64::try_from(len).unwrap_or(i64::MAX);
+            let next = (i64::try_from(index).unwrap_or(0) + i64::from(delta)).rem_euclid(len);
+            usize::try_from(next).unwrap_or(0)
+        };
+        if self.in_entries {
+            let len = self.selected_entries().map_or(0, Vec::len);
+            self.entry = wrap(self.entry, len);
+        } else {
+            self.app = wrap(self.app, self.apps.len());
+            self.entry = 0;
+        }
+    }
+
+    /// Moves into the entries of the selected app (when they are loaded and not empty). In the
+    /// app that is already in front its current entry is what you see, so the next one is picked.
+    pub fn enter(&mut self) {
+        let front = self.app == 0;
+        let Some(list) = self.selected_entries().filter(|l| !l.is_empty()) else {
+            return;
+        };
+        let current = list.iter().position(|e| e.current);
+        let entry = match current {
+            Some(i) if front => (i + 1) % list.len(),
+            Some(i) => i,
+            None => 0,
+        };
+        self.entry = entry;
+        self.in_entries = true;
+    }
+
+    pub fn back(&mut self) {
+        self.in_entries = false;
+    }
+
+    pub fn choice(&self) -> Option<Choice> {
+        let app = self.selected_app()?;
+        if self.in_entries
+            && let Some(entry) = self.selected_entries().and_then(|l| l.get(self.entry))
+        {
+            return Some(Choice::Entry(entry.target.clone()));
+        }
+        Some(Choice::App(app.pid))
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::{activate, apps, entries, go};
+
+#[cfg(not(target_os = "macos"))]
+pub fn apps() -> Vec<AppInfo> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn entries(_app: &AppInfo) -> Vec<Entry> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn activate(_pid: i32) -> Result<(), String> {
+    Err("el selector solo está disponible en macOS".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn go(_target: &Target) -> Result<(), String> {
+    Err("el selector solo está disponible en macOS".into())
+}
+
+/// Bundle id → AppleScript name of the browsers whose tabs are listed.
+const CHROMIUM: &[(&str, &str)] = &[
+    ("com.brave.Browser", "Brave Browser"),
+    ("com.microsoft.edgemac", "Microsoft Edge"),
+    ("com.google.Chrome", "Google Chrome"),
+    ("company.thebrowser.Browser", "Arc"),
+];
+const SAFARI: &str = "com.apple.Safari";
+const ORCA: &str = "com.stablyai.orca";
+
+/// Parses the `window<TAB>tab<TAB>active<TAB>title<TAB>url` lines the tab scripts print.
+fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(5, '\t');
+            let window = parts.next()?.trim().parse().ok()?;
+            let tab = parts.next()?.trim().parse().ok()?;
+            let active = parts.next()?.trim() == "1";
+            let title = parts.next()?.trim().to_string();
+            let url = parts.next().unwrap_or("").trim();
+            Some(Entry {
+                label: if title.is_empty() {
+                    url.to_string()
+                } else {
+                    title
+                },
+                kind: "Pestaña",
+                detail: site(url),
+                current: active && window == 1,
+                target: Target::Tab {
+                    pid,
+                    bundle: bundle.to_string(),
+                    window,
+                    tab,
+                },
+            })
+        })
+        .collect()
+}
+
+/// `https://www.example.com/a/b` → `example.com`.
+fn site(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// The last path component, used to name an Orca workspace by its folder.
+fn folder(path: &str) -> String {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .to_string()
+}
+
+/// Orca's `terminal list` and `worktree list` JSON → entries: live terminals first, then the
+/// worktrees (archived ones left out).
+fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(terminals)
+        && let Some(list) = value["result"]["terminals"].as_array()
+    {
+        for t in list {
+            if t["orphaned"].as_bool() == Some(true) {
+                continue;
+            }
+            let Some(handle) = t["handle"].as_str() else {
+                continue;
+            };
+            out.push(Entry {
+                label: t["title"].as_str().unwrap_or("Terminal").to_string(),
+                kind: "Terminal",
+                detail: folder(t["worktreePath"].as_str().unwrap_or("")),
+                current: false,
+                target: Target::OrcaTerminal {
+                    pid,
+                    handle: handle.to_string(),
+                },
+            });
+        }
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(worktrees)
+        && let Some(list) = value["result"]["worktrees"].as_array()
+    {
+        for w in list {
+            if w["isArchived"].as_bool() == Some(true) {
+                continue;
+            }
+            let Some(id) = w["id"].as_str() else { continue };
+            let path = w["path"].as_str().unwrap_or("");
+            let name = w["displayName"].as_str().unwrap_or("").to_string();
+            out.push(Entry {
+                label: if name.is_empty() { folder(path) } else { name },
+                kind: "Worktree",
+                detail: folder(path),
+                current: false,
+                target: Target::OrcaWorktree {
+                    pid,
+                    id: id.to_string(),
+                },
+            });
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::{c_char, c_void};
+    use std::process::Command;
+
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSNumber, NSString};
+
+    use super::{AppInfo, CHROMIUM, Entry, ORCA, SAFARI, Target, parse_orca, parse_tabs};
+
+    type CFTypeRef = *const c_void;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+        fn AXUIElementCopyAttributeValue(
+            element: CFTypeRef,
+            attribute: CFTypeRef,
+            value: *mut CFTypeRef,
+        ) -> i32;
+        fn AXUIElementSetAttributeValue(
+            element: CFTypeRef,
+            attribute: CFTypeRef,
+            value: CFTypeRef,
+        ) -> i32;
+        fn AXUIElementPerformAction(element: CFTypeRef, action: CFTypeRef) -> i32;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: CFTypeRef);
+        fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+        fn CFGetTypeID(cf: CFTypeRef) -> usize;
+        fn CFArrayGetTypeID() -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(boolean: CFTypeRef) -> bool;
+        fn CFArrayGetCount(array: CFTypeRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFTypeRef, index: isize) -> CFTypeRef;
+        fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFNumberGetValue(number: CFTypeRef, kind: isize, out: *mut c_void) -> bool;
+        fn CFStringGetCString(
+            string: CFTypeRef,
+            buffer: *mut c_char,
+            size: isize,
+            encoding: u32,
+        ) -> bool;
+    }
+
+    const UTF8: u32 = 0x0800_0100;
+    const NUMBER_SINT64: isize = 4;
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 16;
+
+    /// An owned CoreFoundation reference, released on drop.
+    struct Cf(CFTypeRef);
+
+    impl Drop for Cf {
+        fn drop(&mut self) {
+            // SAFETY: every `Cf` holds a +1 reference from a Create/Copy/Retain call.
+            unsafe { CFRelease(self.0) }
+        }
+    }
+
+    fn cfstr(text: &str) -> objc2::rc::Retained<NSString> {
+        NSString::from_str(text)
+    }
+
+    fn attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
+        let name = cfstr(name);
+        let mut value: CFTypeRef = std::ptr::null();
+        // SAFETY: valid element and CFString (toll-free bridged); the value is +1 on success.
+        let status = unsafe {
+            AXUIElementCopyAttributeValue(
+                element,
+                objc2::rc::Retained::as_ptr(&name).cast(),
+                &mut value,
+            )
+        };
+        (status == 0 && !value.is_null()).then(|| Cf(value))
+    }
+
+    fn set_bool(element: CFTypeRef, name: &str, on: bool) -> i32 {
+        let name = cfstr(name);
+        let value = NSNumber::new_bool(on);
+        // SAFETY: an NSNumber bool is the CFBoolean singleton; both objects outlive the call.
+        unsafe {
+            AXUIElementSetAttributeValue(
+                element,
+                objc2::rc::Retained::as_ptr(&name).cast(),
+                objc2::rc::Retained::as_ptr(&value).cast(),
+            )
+        }
+    }
+
+    fn perform(element: CFTypeRef, action: &str) -> i32 {
+        let action = cfstr(action);
+        // SAFETY: valid element and CFString action name.
+        unsafe { AXUIElementPerformAction(element, objc2::rc::Retained::as_ptr(&action).cast()) }
+    }
+
+    fn array(value: &Cf) -> Vec<Cf> {
+        // SAFETY: the type is checked first; each item is retained so it outlives the array.
+        unsafe {
+            if CFGetTypeID(value.0) != CFArrayGetTypeID() {
+                return Vec::new();
+            }
+            (0..CFArrayGetCount(value.0))
+                .map(|i| Cf(CFRetain(CFArrayGetValueAtIndex(value.0, i))))
+                .collect()
+        }
+    }
+
+    fn string(value: CFTypeRef) -> String {
+        let mut buffer = vec![0 as c_char; 1024];
+        // SAFETY: the type is checked; the buffer size is passed so the copy cannot overflow.
+        let ok = unsafe {
+            !value.is_null()
+                && CFGetTypeID(value) == CFStringGetTypeID()
+                && CFStringGetCString(value, buffer.as_mut_ptr(), 1024, UTF8)
+        };
+        if !ok {
+            return String::new();
+        }
+        let bytes: Vec<u8> = buffer
+            .iter()
+            .take_while(|c| **c != 0)
+            .map(|c| c.to_ne_bytes()[0])
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn string_attribute(element: CFTypeRef, name: &str) -> String {
+        attribute(element, name).map_or_else(String::new, |v| string(v.0))
+    }
+
+    fn bool_attribute(element: CFTypeRef, name: &str) -> bool {
+        attribute(element, name).is_some_and(|v| {
+            // SAFETY: the type is checked before reading the boolean.
+            unsafe { CFGetTypeID(v.0) == CFBooleanGetTypeID() && CFBooleanGetValue(v.0) }
+        })
+    }
+
+    /// Owner pids of the on-screen windows, front to back (no Screen Recording needed for pids).
+    fn window_order() -> Vec<i32> {
+        // SAFETY: Copy call (+1, released by `Cf`); dictionary values are borrowed while it lives.
+        unsafe {
+            let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+            if list.is_null() {
+                return Vec::new();
+            }
+            let list = Cf(list);
+            let pid_key = cfstr("kCGWindowOwnerPID");
+            let layer_key = cfstr("kCGWindowLayer");
+            let mut order = Vec::new();
+            for i in 0..CFArrayGetCount(list.0) {
+                let dict = CFArrayGetValueAtIndex(list.0, i);
+                let read = |key: &NSString| -> Option<i64> {
+                    let n = CFDictionaryGetValue(dict, std::ptr::from_ref(key).cast());
+                    let mut out = 0_i64;
+                    (!n.is_null()
+                        && CFNumberGetValue(n, NUMBER_SINT64, std::ptr::from_mut(&mut out).cast()))
+                    .then_some(out)
+                };
+                if read(&layer_key) != Some(0) {
+                    continue;
+                }
+                if let Some(pid) = read(&pid_key).and_then(|p| i32::try_from(p).ok())
+                    && !order.contains(&pid)
+                {
+                    order.push(pid);
+                }
+            }
+            order
+        }
+    }
+
+    /// Regular apps (the ones in the Dock), most recently used first; PadLab itself left out.
+    pub fn apps() -> Vec<AppInfo> {
+        let own = std::process::id();
+        let mut list: Vec<AppInfo> = autoreleasepool(|_| {
+            // SAFETY: documented NSWorkspace / NSRunningApplication selectors; pointers checked.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let Some(workspace) = workspace.as_ref() else {
+                    return Vec::new();
+                };
+                let running: *mut AnyObject = msg_send![workspace, runningApplications];
+                let Some(running) = running.as_ref() else {
+                    return Vec::new();
+                };
+                let count: usize = msg_send![running, count];
+                let mut out = Vec::new();
+                for i in 0..count {
+                    let app: *mut AnyObject = msg_send![running, objectAtIndex: i];
+                    let Some(app) = app.as_ref() else { continue };
+                    let policy: isize = msg_send![app, activationPolicy];
+                    if policy != 0 {
+                        continue;
+                    }
+                    let pid: i32 = msg_send![app, processIdentifier];
+                    let bundle: *mut NSString = msg_send![app, bundleIdentifier];
+                    let bundle = bundle
+                        .as_ref()
+                        .map_or_else(String::new, ToString::to_string);
+                    if u32::try_from(pid).ok() == Some(own) || bundle == "local.padlab" {
+                        continue;
+                    }
+                    let name: *mut NSString = msg_send![app, localizedName];
+                    out.push(AppInfo {
+                        name: name.as_ref().map_or_else(String::new, ToString::to_string),
+                        pid,
+                        bundle,
+                    });
+                }
+                out
+            }
+        });
+        let order = window_order();
+        list.sort_by_key(|app| {
+            order
+                .iter()
+                .position(|p| *p == app.pid)
+                .unwrap_or(usize::MAX)
+        });
+        list
+    }
+
+    fn standard_windows(app: &Cf) -> Vec<Cf> {
+        attribute(app.0, "AXWindows")
+            .map(|w| array(&w))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| {
+                let role = string_attribute(w.0, "AXSubrole");
+                role.is_empty() || role == "AXStandardWindow"
+            })
+            .collect()
+    }
+
+    fn windows(app: &AppInfo) -> Vec<Entry> {
+        // SAFETY: creates the app element (+1, released by `Cf`).
+        let element = Cf(unsafe { AXUIElementCreateApplication(app.pid) });
+        standard_windows(&element)
+            .iter()
+            .enumerate()
+            .map(|(index, w)| {
+                let title = string_attribute(w.0, "AXTitle");
+                let minimized = bool_attribute(w.0, "AXMinimized");
+                Entry {
+                    label: if title.is_empty() {
+                        format!("Ventana {}", index + 1)
+                    } else {
+                        title.clone()
+                    },
+                    kind: "Ventana",
+                    detail: if minimized {
+                        "minimizada".into()
+                    } else {
+                        String::new()
+                    },
+                    current: index == 0,
+                    target: Target::Window {
+                        pid: app.pid,
+                        index,
+                        title,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    fn osascript(script: &str) -> Result<String, String> {
+        let out = Command::new("/usr/bin/osascript")
+            .args(["-e", script])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    /// Prints one `window<TAB>tab<TAB>active<TAB>title<TAB>url` line per tab. Lists are read in bulk
+    /// (one Apple event per window instead of one per tab), and the separator is built outside the
+    /// `tell` block because inside it `tab` means the browser's tab class, not the character.
+    fn tab_script(app_name: &str, safari: bool) -> String {
+        let (titles, active) = if safari {
+            ("name of tabs of w", "index of current tab of w")
+        } else {
+            ("title of tabs of w", "active tab index of w")
+        };
+        format!(
+            r#"set sep to character id 9
+set out to ""
+tell application "{app_name}"
+  set wi to 0
+  repeat with w in windows
+    set wi to wi + 1
+    set titles to {titles}
+    set urls to URL of tabs of w
+    set act to {active}
+    repeat with i from 1 to count of titles
+      set a to 0
+      if i = act then set a to 1
+      set out to out & wi & sep & i & sep & a & sep & (item i of titles) & sep & (item i of urls) & linefeed
+    end repeat
+  end repeat
+end tell
+return out"#
+        )
+    }
+
+    fn browser_name(bundle: &str) -> Option<&'static str> {
+        if bundle == SAFARI {
+            return Some("Safari");
+        }
+        CHROMIUM
+            .iter()
+            .find(|(id, _)| *id == bundle)
+            .map(|(_, n)| *n)
+    }
+
+    fn orca_cli(pid: i32) -> Option<std::path::PathBuf> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSRunningApplication selectors; pointers checked.
+            unsafe {
+                let app: *mut AnyObject = msg_send![
+                    class!(NSRunningApplication),
+                    runningApplicationWithProcessIdentifier: pid
+                ];
+                let app = app.as_ref()?;
+                let url: *mut AnyObject = msg_send![app, bundleURL];
+                let url = url.as_ref()?;
+                let path: *mut NSString = msg_send![url, path];
+                let path = path.as_ref()?.to_string();
+                Some(std::path::PathBuf::from(path).join("Contents/Resources/bin/orca"))
+            }
+        })
+    }
+
+    fn orca(pid: i32, args: &[&str]) -> Result<String, String> {
+        let cli = orca_cli(pid).ok_or("no encuentro la línea de comandos de Orca")?;
+        let out = Command::new(cli)
+            .args(args)
+            .current_dir(std::env::temp_dir())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    /// What can be switched to inside an app.
+    pub fn entries(app: &AppInfo) -> Vec<Entry> {
+        if let Some(name) = browser_name(&app.bundle)
+            && let Ok(text) = osascript(&tab_script(name, app.bundle == SAFARI))
+        {
+            let tabs = parse_tabs(app.pid, &app.bundle, &text);
+            if !tabs.is_empty() {
+                return tabs;
+            }
+        }
+        if app.bundle == ORCA {
+            let terminals = orca(app.pid, &["terminal", "list", "--json"]).unwrap_or_default();
+            let worktrees = orca(app.pid, &["worktree", "list", "--json"]).unwrap_or_default();
+            let list = parse_orca(app.pid, &terminals, &worktrees);
+            if !list.is_empty() {
+                return list;
+            }
+        }
+        windows(app)
+    }
+
+    /// Brings an app to the front (through Accessibility, which works from a background app).
+    pub fn activate(pid: i32) -> Result<(), String> {
+        // SAFETY: creates the app element (+1, released by `Cf`).
+        let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
+        match set_bool(app.0, "AXFrontmost", true) {
+            0 => Ok(()),
+            code => Err(format!(
+                "macOS no dejó traer la app al frente (error {code})"
+            )),
+        }
+    }
+
+    pub fn go(target: &Target) -> Result<(), String> {
+        match target {
+            Target::Window { pid, index, title } => {
+                // SAFETY: creates the app element (+1, released by `Cf`).
+                let app = Cf(unsafe { AXUIElementCreateApplication(*pid) });
+                let list = standard_windows(&app);
+                // Windows reorder as they are raised: find it by title, else by position.
+                let window = list
+                    .iter()
+                    .find(|w| !title.is_empty() && string_attribute(w.0, "AXTitle") == *title)
+                    .or_else(|| list.get(*index))
+                    .ok_or("esa ventana ya no existe")?;
+                if bool_attribute(window.0, "AXMinimized") {
+                    set_bool(window.0, "AXMinimized", false);
+                }
+                perform(window.0, "AXRaise");
+                set_bool(window.0, "AXMain", true);
+                activate(*pid)
+            }
+            Target::Tab {
+                pid,
+                bundle,
+                window,
+                tab,
+            } => {
+                let name = browser_name(bundle).ok_or("navegador desconocido")?;
+                let script = if bundle == SAFARI {
+                    format!(
+                        "tell application \"{name}\"\n  set current tab of window {window} to tab {tab} of window {window}\n  set index of window {window} to 1\nend tell"
+                    )
+                } else {
+                    format!(
+                        "tell application \"{name}\"\n  set active tab index of window {window} to {tab}\n  set index of window {window} to 1\nend tell"
+                    )
+                };
+                osascript(&script)?;
+                activate(*pid)
+            }
+            Target::OrcaTerminal { pid, handle } => {
+                orca(*pid, &["terminal", "switch", "--terminal", handle])?;
+                activate(*pid)
+            }
+            Target::OrcaWorktree { pid, id } => {
+                let selector = format!("id:{id}");
+                orca(*pid, &["worktree", "activate", "--worktree", &selector])?;
+                activate(*pid)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str, pid: i32) -> AppInfo {
+        AppInfo {
+            name: name.into(),
+            pid,
+            bundle: String::new(),
+        }
+    }
+
+    fn window(pid: i32, index: usize, current: bool) -> Entry {
+        Entry {
+            label: format!("w{index}"),
+            kind: "Ventana",
+            detail: String::new(),
+            current,
+            target: Target::Window {
+                pid,
+                index,
+                title: format!("w{index}"),
+            },
+        }
+    }
+
+    #[test]
+    fn picker_starts_on_previous_app_and_wraps() {
+        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2), app("Brave", 3)]);
+        assert_eq!(p.choice(), Some(Choice::App(2)));
+        p.step(1);
+        p.step(1);
+        assert_eq!(p.choice(), Some(Choice::App(1)), "wraps to the top");
+        p.step(-1);
+        assert_eq!(p.choice(), Some(Choice::App(3)), "wraps to the bottom");
+    }
+
+    #[test]
+    fn picker_enters_entries_only_when_loaded() {
+        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2)]);
+        p.enter();
+        assert!(!p.in_entries, "nothing loaded yet");
+        p.entries
+            .insert(2, vec![window(2, 0, true), window(2, 1, false)]);
+        p.enter();
+        assert!(p.in_entries);
+        assert_eq!(
+            p.choice(),
+            Some(Choice::Entry(window(2, 0, true).target)),
+            "another app opens on what it shows"
+        );
+        p.back();
+        p.step(-1);
+        p.entries
+            .insert(1, vec![window(1, 0, true), window(1, 1, false)]);
+        p.enter();
+        assert_eq!(
+            p.choice(),
+            Some(Choice::Entry(window(1, 1, false).target)),
+            "the front app opens on the next entry"
+        );
+    }
+
+    #[test]
+    fn parses_browser_tabs() {
+        let text = "1\t1\t0\tInbox\thttps://mail.google.com/x\n1\t2\t1\tPadLab\thttps://www.github.com/a\n2\t1\t1\t\thttps://example.org\n";
+        let tabs = parse_tabs(7, "com.brave.Browser", text);
+        assert_eq!(tabs.len(), 3);
+        assert_eq!(tabs[0].detail, "mail.google.com");
+        assert!(tabs[1].current);
+        assert_eq!(tabs[1].detail, "github.com");
+        assert!(
+            !tabs[2].current,
+            "only the front window's active tab is current"
+        );
+        assert_eq!(tabs[2].label, "https://example.org");
+        assert_eq!(
+            tabs[1].target,
+            Target::Tab {
+                pid: 7,
+                bundle: "com.brave.Browser".into(),
+                window: 1,
+                tab: 2
+            }
+        );
+    }
+
+    #[test]
+    fn parses_orca_terminals_then_worktrees() {
+        let terminals = r#"{"result":{"terminals":[
+            {"handle":"term_1","title":"claude","worktreePath":"/Users/x/orca/workspaces/sandbox","orphaned":false},
+            {"handle":"term_2","title":"old","worktreePath":"/a","orphaned":true}]}}"#;
+        let worktrees = r#"{"result":{"worktrees":[
+            {"id":"r::/Users/x/webapp","path":"/Users/x/webapp","displayName":"main","isArchived":false},
+            {"id":"r::/old","path":"/old","displayName":"old","isArchived":true}]}}"#;
+        let list = parse_orca(3, terminals, worktrees);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].kind, "Terminal");
+        assert_eq!(list[0].detail, "sandbox");
+        assert_eq!(list[1].kind, "Worktree");
+        assert_eq!(list[1].detail, "webapp");
+    }
+}
