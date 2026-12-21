@@ -7,6 +7,8 @@
 
 mod analysis;
 mod app;
+#[cfg(target_os = "macos")]
+mod dictation_mac;
 mod input;
 mod mando;
 mod rumble;

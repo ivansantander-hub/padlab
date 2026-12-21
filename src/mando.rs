@@ -8,8 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use enigo::{
-    Axis as ScrollAxis, Button as MouseButton, Direction, Enigo, Key, Keyboard, Mouse,
-    Settings,
+    Axis as ScrollAxis, Button as MouseButton, Direction, Enigo, Key, Keyboard, Mouse, Settings,
 };
 use gilrs::{Axis, Button, EventType};
 
@@ -252,7 +251,12 @@ impl Mando {
 
 /// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
 /// Modo mando stays quiet so a button does not act twice (in the game and as a key).
-const GAME_BUNDLES: &[&str] = &["com.epicgames.UnrealEditor", "com.epicgames.", "com.valvesoftware.", "com.feralinteractive."];
+const GAME_BUNDLES: &[&str] = &[
+    "com.epicgames.UnrealEditor",
+    "com.epicgames.",
+    "com.valvesoftware.",
+    "com.feralinteractive.",
+];
 
 /// Whether the frontmost app is a game that reads the pad on its own.
 fn game_in_front() -> bool {
@@ -345,7 +349,9 @@ fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputR
         unsafe {
             let probe = CGEventCreate(std::ptr::null());
             if probe.is_null() {
-                return Err(enigo::InputError::Simulate("no se pudo leer la posición del mouse"));
+                return Err(enigo::InputError::Simulate(
+                    "no se pudo leer la posición del mouse",
+                ));
             }
             let here = CGEventGetLocation(probe);
             CFRelease(probe);
@@ -493,6 +499,10 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
 fn dictation(enigo: &mut Enigo) -> enigo::InputResult<()> {
     #[cfg(target_os = "macos")]
     {
+        // macOS ignores a synthetic Fn double tap; the menu item works in almost every app.
+        if crate::dictation_mac::toggle() {
+            return Ok(());
+        }
         enigo.key(Key::Function, Direction::Click)?;
         thread::sleep(Duration::from_millis(90));
         enigo.key(Key::Function, Direction::Click)
