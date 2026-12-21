@@ -255,9 +255,9 @@ fn draw(ui: &mut egui::Ui, picker: &Picker) {
 
     // Hints.
     let hint = if picker.in_entries {
-        "↑↓ elegir   ‹ apps   suelta LB o A para ir   B cancelar"
+        "Stick derecho ↑↓ elegir · ‹ apps · suelta LB para ir · B cancelar"
     } else {
-        "↑↓ elegir app   › ventanas y pestañas   suelta LB o A para ir   B cancelar"
+        "Stick derecho ↑↓ elegir · › ventanas y pestañas · suelta LB para ir · B cancelar"
     };
     painter.text(
         Pos2::new(rect.center().x, rect.max.y - PAD - 6.0),

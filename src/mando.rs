@@ -731,6 +731,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
     let mut picker_open = false;
+    // The right stick as a d-pad while the switcher is open: the direction it is pushed, since
+    // when, and when it repeats next.
+    let mut stick_dir: Option<Control> = None;
+    let mut stick_next = Instant::now();
     let mut jump_mode = false;
 
     loop {
@@ -882,6 +886,37 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             open_picker(status);
         }
         if picker_open {
+            // Right stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
+            let magnitude = right.0.abs().max(right.1.abs());
+            let pushed = if magnitude < 0.3 {
+                None
+            } else if magnitude > 0.55 || stick_dir.is_some() {
+                Some(if right.1.abs() >= right.0.abs() {
+                    if right.1 > 0.0 {
+                        Control::Up
+                    } else {
+                        Control::Down
+                    }
+                } else if right.0 > 0.0 {
+                    Control::Right
+                } else {
+                    Control::Left
+                })
+            } else {
+                None
+            };
+            if pushed != stick_dir {
+                stick_dir = pushed;
+                if let Some(control) = pushed {
+                    pressed.push(control);
+                    stick_next = now + Duration::from_millis(380);
+                }
+            } else if let Some(control) = pushed.filter(|_| now >= stick_next)
+                && matches!(control, Control::Up | Control::Down)
+            {
+                pressed.push(control);
+                stick_next = now + Duration::from_millis(110);
+            }
             let mut moved = 0;
             for control in &pressed {
                 match control {
@@ -920,6 +955,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             fetch_selected(status);
             if cancel || confirm {
                 picker_open = false;
+                stick_dir = None;
                 let picker = status.lock().ok().and_then(|mut s| s.picker.take());
                 if confirm && let Some(choice) = picker.and_then(|p| p.choice()) {
                     go_to(status, choice);
