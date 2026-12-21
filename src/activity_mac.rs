@@ -334,3 +334,68 @@ mod tests {
         assert_eq!(pointers(&with_mouse), (true, true));
     }
 }
+
+#[repr(C)]
+struct PropertyAddress {
+    selector: u32,
+    scope: u32,
+    element: u32,
+}
+
+#[link(name = "CoreAudio", kind = "framework")]
+unsafe extern "C" {
+    fn AudioObjectGetPropertyData(
+        object: u32,
+        address: *const PropertyAddress,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+        data: *mut c_void,
+    ) -> i32;
+}
+
+const fn fourcc(code: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*code)
+}
+
+fn read_u32(object: u32, selector: u32) -> Option<u32> {
+    let address = PropertyAddress {
+        selector,
+        scope: fourcc(b"glob"),
+        element: 0,
+    };
+    let mut value = 0_u32;
+    let mut size = 4_u32;
+    // SAFETY: a u32 property read into a u32 of the stated size.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            &raw const address,
+            0,
+            std::ptr::null(),
+            &raw mut size,
+            (&raw mut value).cast(),
+        )
+    };
+    (status == 0).then_some(value)
+}
+
+/// Whether some app is recording from the default microphone right now (dictation, Claude's
+/// voice mode, a call…). Only that it is in use is read, never the sound.
+pub fn mic_in_use() -> bool {
+    const SYSTEM: u32 = 1;
+    read_u32(SYSTEM, fourcc(b"dIn "))
+        .filter(|device| *device != 0)
+        .and_then(|device| read_u32(device, fourcc(b"gone")))
+        .is_some_and(|running| running != 0)
+}
+
+#[cfg(test)]
+mod mic {
+    /// Run by hand while recording: `cargo test mic_reads -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the real microphone state"]
+    fn mic_reads() {
+        println!("mic in use: {}", super::mic_in_use());
+    }
+}

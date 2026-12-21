@@ -1256,6 +1256,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 let result = perform(e, &binding.act, direction);
                 if result.is_ok() && direction == Direction::Press {
                     crate::activity::action(&binding.label, crate::activity::saving(&binding.act));
+                    if binding.act == Act::Dictation {
+                        crate::activity::dictation();
+                    }
                 }
                 report(status, |s| match result {
                     Ok(()) if direction == Direction::Press => {

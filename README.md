@@ -89,7 +89,9 @@ unfiltered stick values and the real input rate.
   time since the last key or mouse event while the pad is quiet. Trackpad and mouse are told
   apart by what is plugged in (and, with both, by trackpad touches). Time is active time: the
   pause after an input belongs to its device for at most 10 seconds, so a brief touch while
-  reading or in a call counts for seconds, not minutes; pointer twitches under 3 px are ignored. It shows the split, **hand switches per hour** between keyboard and
+  reading or in a call counts for seconds, not minutes; pointer twitches under 3 px are ignored.
+  Voice is the time Claude's voice is on (Y) plus macOS Dictation started with X, which counts
+  while the microphone is in use (only whether it is in use is read, never the sound). It shows the split, **hand switches per hour** between keyboard and
   pointer (each costs ~0.4 s, KLM homing) against a baseline set by the first 7 days with real use,
   the time the pad saved (Keystroke-Level Model estimate), the pad's share this week against the
   last, a 30-day trend with its 7-day average, the apps with the most use (flagging those still

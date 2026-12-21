@@ -335,10 +335,59 @@ pub fn days_before(date: &str, days: i64) -> String {
         .unwrap_or_default()
 }
 
+/// A dictation started from the pad (X, macOS Dictation). macOS does not say when it ends, so
+/// it counts as voice while the microphone is in use: it ends when the mic stops after being
+/// heard, when X is pressed again, or if the mic never starts within [`DICTATION_START`].
+#[derive(Debug, Default)]
+pub struct Dictation {
+    started: Option<f64>,
+    heard: bool,
+}
+
+/// How long a dictation may take to open the microphone, in seconds.
+const DICTATION_START: f64 = 8.0;
+
+impl Dictation {
+    /// X was pressed: starts a dictation, or ends the one going on (X toggles it).
+    pub fn toggle(&mut self, now: f64) {
+        *self = if self.started.is_some() {
+            Self::default()
+        } else {
+            Self {
+                started: Some(now),
+                heard: false,
+            }
+        };
+    }
+
+    pub const fn active(&self) -> bool {
+        self.started.is_some()
+    }
+
+    /// Whether this tick is voice, given whether the microphone is in use.
+    pub fn step(&mut self, now: f64, mic: bool) -> bool {
+        let Some(started) = self.started else {
+            return false;
+        };
+        if mic {
+            self.heard = true;
+            return true;
+        }
+        if self.heard || now - started > DICTATION_START {
+            *self = Self::default();
+        }
+        false
+    }
+}
+
 // ---- Live state, fed by the input listener, the pad loop and the switcher ----
 
 static PULSES: LazyLock<Mutex<Pulses>> = LazyLock::new(Mutex::default);
 static VOICE: AtomicBool = AtomicBool::new(false);
+static DICTATION: Mutex<Dictation> = Mutex::new(Dictation {
+    started: None,
+    heard: false,
+});
 /// When the pad was last used (Unix seconds, as bits).
 static LAST_PAD: AtomicU64 = AtomicU64::new(0);
 
@@ -427,6 +476,13 @@ pub fn voice(on: bool) {
     VOICE.store(on, Ordering::Relaxed);
 }
 
+/// X toggled macOS Dictation.
+pub fn dictation() {
+    if let Ok(mut d) = DICTATION.lock() {
+        d.toggle(unix_now());
+    }
+}
+
 /// The app in front changed or was seen again.
 pub fn front(bundle: &str) {
     if let Ok(mut f) = FRONT.lock()
@@ -497,7 +553,11 @@ fn run() {
             .lock()
             .map(|mut p| std::mem::take(&mut *p))
             .unwrap_or_default();
-        let voice = VOICE.load(Ordering::Relaxed);
+        let dictating = DICTATION.lock().is_ok_and(|mut d| {
+            let mic = d.active() && capture::mic_in_use();
+            d.step(now, mic)
+        });
+        let voice = VOICE.load(Ordering::Relaxed) || dictating;
         let bundle = FRONT.lock().map(|f| f.clone()).unwrap_or_default();
         if let Ok(mut shared) = SHARED.lock() {
             if bundle == OWN_BUNDLE {
@@ -549,6 +609,9 @@ mod capture {
         false
     }
     pub fn request() {}
+    pub fn mic_in_use() -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -640,6 +703,27 @@ mod tests {
         }
         assert_eq!(day.switches, 2);
         assert!((day.seconds[Device::Pad.index()] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dictation_counts_while_the_mic_is_in_use() {
+        let mut d = Dictation::default();
+        assert!(!d.step(0.0, true), "no dictation, no voice");
+        d.toggle(0.0);
+        assert!(!d.step(1.0, false), "waiting for the mic");
+        assert!(d.step(2.0, true));
+        assert!(d.step(3.0, true));
+        assert!(!d.step(4.0, false), "the mic stopped: dictation is over");
+        assert!(!d.active());
+        // X again ends it even if the mic is still busy (a call).
+        d.toggle(10.0);
+        assert!(d.step(11.0, true));
+        d.toggle(12.0);
+        assert!(!d.step(13.0, true));
+        // The mic never opened.
+        d.toggle(20.0);
+        assert!(!d.step(20.0 + DICTATION_START + 1.0, false));
+        assert!(!d.active());
     }
 
     #[test]
