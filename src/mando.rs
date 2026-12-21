@@ -722,6 +722,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     let mut rt_down = false;
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
+    let mut left_x = 0.0_f32;
     let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, 0.0_f32);
     let mut last = Instant::now();
     let mut asked_permission = false;
@@ -731,7 +732,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
     let mut picker_open = false;
-    // The right stick as a d-pad while the switcher is open: the direction it is pushed, since
+    // The left stick as a d-pad while the switcher is open: the direction it is pushed, since
     // when, and when it repeats next.
     let mut stick_dir: Option<Control> = None;
     let mut stick_next = Instant::now();
@@ -768,6 +769,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
                     Axis::RightStickX => right.0 = value,
                     Axis::RightStickY => right.1 = value,
                     Axis::LeftStickY => left_y = value,
+                    Axis::LeftStickX => left_x = value,
                     Axis::LeftZ => lt = (value + 1.0) / 2.0,
                     Axis::RightZ => rt = (value + 1.0) / 2.0,
                     _ => {}
@@ -886,8 +888,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>) {
             open_picker(status);
         }
         if picker_open {
-            // Right stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
-            let magnitude = right.0.abs().max(right.1.abs());
+            // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
+            let stick = (left_x, left_y);
+            let magnitude = stick.0.abs().max(stick.1.abs());
             let pushed = if magnitude < 0.3 {
                 None
             } else if magnitude > 0.55 || stick_dir.is_some() {

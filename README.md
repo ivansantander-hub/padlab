@@ -32,8 +32,7 @@ unfiltered stick values and the real input rate.
   set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
   Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut works in every app.
   **Switcher** (both profiles): hold LB to open a floating panel with the open apps, most recent
-  first (it starts on the previous one, like ⌘Tab); the right stick (or the d-pad) ↑↓ picks, so
-  each hand does one thing, → enters the app's windows —
+  first (it starts on the previous one, like ⌘Tab); the left stick (or the d-pad) ↑↓ picks, → enters the app's windows —
   browser tabs for Brave, Edge, Chrome, Arc and Safari, terminals and worktrees for Orca — ← goes
   back, releasing LB (or A) goes there and B cancels. A quick tap on LB still sends its key. The
   first time a browser's tabs are read macOS asks for Automation permission for that browser.
