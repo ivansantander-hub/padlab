@@ -147,10 +147,6 @@ pub fn toggle() -> bool {
         return false;
     };
     for top in children(bar.0) {
-            eprintln!(" menu {:?} -> {} children", title(top.0), children(top.0).len());
-        }
-    }
-    for top in children(bar.0) {
         for menu in children(top.0) {
             for item in children(menu.0) {
                 if is_dictation_title(&title(item.0)) {
