@@ -550,27 +550,23 @@ fn perform(enigo: &mut Enigo, act: Act, direction: Direction) -> Result<(), Stri
                 chord(enigo, Key::Escape, &[Key::Alt])
             }
         }
-        Act::Dictation => dictation(enigo),
+        Act::Dictation => return dictation(enigo),
         Act::VoiceToggle => Ok(()), // handled by the run loop, which owns the held state
     };
     result.map_err(|e| e.to_string())
 }
 
-/// macOS starts dictation with a double press of Fn (the default shortcut); Windows uses Win+H.
-fn dictation(enigo: &mut Enigo) -> enigo::InputResult<()> {
+/// macOS starts dictation with its custom shortcut (Control + Option + D); Windows uses Win+H.
+fn dictation(enigo: &mut Enigo) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        // macOS ignores a synthetic Fn double tap; the menu item works in almost every app.
-        if crate::dictation_mac::toggle() {
-            return Ok(());
-        }
-        enigo.key(Key::Function, Direction::Click)?;
-        thread::sleep(Duration::from_millis(90));
-        enigo.key(Key::Function, Direction::Click)
+        // macOS ignores a synthetic Fn double tap; the custom Dictation shortcut works everywhere.
+        let _ = enigo;
+        crate::dictation_mac::toggle()
     }
     #[cfg(target_os = "windows")]
     {
-        chord(enigo, ch('h'), &[Key::Meta])
+        chord(enigo, ch('h'), &[Key::Meta]).map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {

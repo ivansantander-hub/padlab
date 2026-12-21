@@ -155,7 +155,7 @@ impl TesterApp {
                 ui.add_space(8.0);
                 widgets::faint_text(
                     ui,
-                    "X dicta con la voz usando el atajo de macOS «Fn dos veces».",
+                    "X dicta con la voz: pon el atajo del Dictado de macOS en ⌃⌥D (Ajustes → Teclado → Dictado → Atajo → Personalizar).",
                 );
             });
         });

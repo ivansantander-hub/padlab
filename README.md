@@ -27,7 +27,9 @@ unfiltered stick values and the real input rate.
   holding it on the keyboard, and the pad rumbles once to start and twice to stop; LT+Y option 1, d-pad arrows, LB Shift+Tab, RB Tab,
   Menu `/`, View Esc Esc; holding LT gives copy, paste, Ctrl+C, page up/down, tab and app
   switching) and «Solo mouse». Right stick moves the mouse, left stick scrolls, RT clicks and
-  drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission.
+  drags, View + Menu toggles it from the pad. macOS asks for the Accessibility permission. For X,
+  set the macOS Dictation shortcut to ⌃⌥D (System Settings → Keyboard → Dictation → Shortcut →
+  Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut works in every app.
 - A **health score** over what has been measured so far; hover it for the checklist (passed,
   failed, pending and what to do).
 - Press ripples, toasts, an empty state with a one-click demo, and keyboard shortcuts:
