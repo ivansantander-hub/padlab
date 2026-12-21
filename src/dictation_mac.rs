@@ -12,7 +12,7 @@ type CFTypeRef = *const c_void;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementCopyAttributeValue(
         element: CFTypeRef,
         attribute: CFTypeRef,
@@ -61,7 +61,7 @@ fn attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
             &mut value,
         )
     };
-    (status == 0 && !value.is_null()).then_some(Cf(value))
+    (status == 0 && !value.is_null()).then(|| Cf(value))
 }
 
 fn children(element: CFTypeRef) -> Vec<Cf> {
@@ -116,16 +116,40 @@ pub fn is_dictation_title(title: &str) -> bool {
     .any(|w| t.contains(w))
 }
 
+fn frontmost_pid() -> Option<i32> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    let class = AnyClass::get(c"NSWorkspace")?;
+    // SAFETY: documented NSWorkspace / NSRunningApplication selectors with matching return types.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class, sharedWorkspace];
+        if workspace.is_null() {
+            return None;
+        }
+        let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
+        if app.is_null() {
+            return None;
+        }
+        let pid: i32 = msg_send![app, processIdentifier];
+        Some(pid)
+    }
+}
+
 /// Presses the focused app's Dictation menu item. Returns false when the app has none.
 pub fn toggle() -> bool {
-    // SAFETY: creates the system-wide element (+1, released by `Cf`).
-    let system = Cf(unsafe { AXUIElementCreateSystemWide() });
-    let Some(app) = attribute(system.0, "AXFocusedApplication") else {
+    // The system-wide «focused application» often fails (kAXErrorCannotComplete); ask AppKit instead.
+    let Some(pid) = frontmost_pid() else {
         return false;
     };
+    // SAFETY: creates the app element (+1, released by `Cf`).
+    let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
     let Some(bar) = attribute(app.0, "AXMenuBar") else {
         return false;
     };
+    for top in children(bar.0) {
+            eprintln!(" menu {:?} -> {} children", title(top.0), children(top.0).len());
+        }
+    }
     for top in children(bar.0) {
         for menu in children(top.0) {
             for item in children(menu.0) {

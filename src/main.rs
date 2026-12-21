@@ -44,6 +44,12 @@ fn main() -> ExitCode {
             }
         },
         Some("daemon") => wake::daemon(),
+        #[cfg(target_os = "macos")]
+        Some("dictate") => {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            println!("dictation menu pressed: {}", dictation_mac::toggle());
+            ExitCode::SUCCESS
+        }
         Some("probe") => {
             input::probe(std::time::Duration::from_secs(6));
             ExitCode::SUCCESS
