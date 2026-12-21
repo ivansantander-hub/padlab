@@ -170,6 +170,8 @@ impl Mando {
             .spawn(move || run(&c, &s, &p))
             .ok();
         crate::activity::start();
+        // Reading the installed apps (and their icons) takes a moment: do it before LB needs them.
+        thread::spawn(|| drop(crate::switcher::installed()));
         let hooks_status = Arc::clone(&status);
         crate::claude_hooks::listen(move |event, origin| {
             report(&hooks_status, |s| on_claude(s, event, origin));
@@ -266,11 +268,20 @@ impl Mando {
             thread::sleep(Duration::from_secs(2));
             open_picker(&status);
             thread::sleep(Duration::from_millis(1500));
+            // `--picker-open` shows the apps that are not open, jumped to a letter.
+            let closed = std::env::args().any(|a| a == "--picker-open");
             report(&status, |s| {
                 if let Some(p) = s.picker.as_mut() {
-                    p.step(-1);
-                    p.enter();
-                    p.step(1);
+                    if closed {
+                        p.app = p.closed;
+                        for _ in 0..4 {
+                            p.jump(1);
+                        }
+                    } else {
+                        p.step(-1);
+                        p.enter();
+                        p.step(1);
+                    }
                 }
             });
         });
@@ -631,8 +642,15 @@ fn on_claude(
 fn open_picker(status: &Arc<Mutex<Status>>) {
     let front = crate::switcher::frontmost().map(|(pid, _)| pid);
     let (apps, zones) = crate::usage::arrange(crate::switcher::apps(), front);
+    let open: std::collections::HashSet<String> = apps.iter().map(|a| a.bundle.clone()).collect();
+    let closed: Vec<_> = crate::switcher::installed()
+        .into_iter()
+        .filter(|a| !open.contains(&a.bundle))
+        .collect();
+    let (used, rest) = crate::usage::split_closed(closed);
     let mut picker = crate::switcher::Picker::new(apps);
     picker.zones = zones;
+    picker.add_closed(used, rest);
     if let Ok(s) = status.lock() {
         for app in &picker.apps {
             // The most urgent mark wins: needing you over having finished.
@@ -647,7 +665,12 @@ fn open_picker(status: &Arc<Mutex<Status>>) {
             }
         }
     }
-    let apps = picker.apps.clone();
+    let apps: Vec<_> = picker
+        .apps
+        .iter()
+        .filter(|a| !a.is_closed())
+        .cloned()
+        .collect();
     report(status, |s| s.picker = Some(picker));
     // Everything is read at once (each app on its own thread) so the list can show what each
     // app holds, and entering is instant.
@@ -669,6 +692,9 @@ fn fetch_selected(status: &Arc<Mutex<Status>>) {
 
 /// Loads an app's entries on a worker thread (AppleScript and the Orca CLI are slow).
 fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
+    if app.is_closed() {
+        return; // nothing inside an app that is not open
+    }
     let claimed = status.lock().ok().is_some_and(|mut s| {
         s.picker
             .as_mut()
@@ -763,6 +789,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
         let result = match &choice {
             crate::switcher::Choice::App(pid) => crate::switcher::activate(*pid),
             crate::switcher::Choice::Entry(target) => crate::switcher::go(target),
+            crate::switcher::Choice::Open(path) => crate::switcher::open(path),
         };
         report(&status, |s| match result {
             Ok(()) => {
@@ -813,6 +840,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
     let mut picker_open = false;
+    // LT / RT past half while the switcher is open (to jump once per pull).
+    let (mut picker_lt, mut picker_rt) = (false, false);
     // The left stick as a d-pad while the switcher is open: the direction it is pushed, since
     // when, and when it repeats next.
     let mut stick_dir: Option<Control> = None;
@@ -990,6 +1019,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         {
             lb_down = None;
             picker_open = true;
+            (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
             open_picker(status);
         }
         if picker_open {
@@ -1050,6 +1080,16 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let a_pressed = pressed.contains(&Control::A);
             let b_pressed = pressed.contains(&Control::B);
             let x_pressed = pressed.contains(&Control::X);
+            // LT and RT jump by zone, and by letter among the apps that are not open.
+            let mut jump = 0;
+            let (lt_on, rt_on) = (lt > 0.5, rt > 0.5);
+            if lt_on && !picker_lt {
+                jump -= 1;
+            }
+            if rt_on && !picker_rt {
+                jump += 1;
+            }
+            (picker_lt, picker_rt) = (lt_on, rt_on);
             let mut to_close: Option<crate::switcher::Choice> = None;
             let mut close = pressed.contains(&Control::Lb);
             let mut chosen: Option<crate::switcher::Choice> = None;
@@ -1094,10 +1134,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         close = true;
                     }
                 }
+                if jump != 0 {
+                    p.closing = None;
+                    p.jump(jump);
+                }
                 if pressed.contains(&Control::Y) {
-                    chosen = p
-                        .selected_app()
-                        .map(|a| crate::switcher::Choice::App(a.pid));
+                    p.in_entries = false;
+                    chosen = p.choice();
                 } else if a_pressed {
                     let loading = p.selected_app().is_some_and(|a| p.loading.contains(&a.pid));
                     if p.in_entries {

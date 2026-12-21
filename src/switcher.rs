@@ -15,6 +15,14 @@ pub struct AppInfo {
     pub icon: Option<std::sync::Arc<Vec<u8>>>,
 }
 
+impl AppInfo {
+    /// An installed app that is not open: it has no process yet, only a negative stand-in pid
+    /// that keeps it apart from the others in the panel.
+    pub const fn is_closed(&self) -> bool {
+        self.pid < 0
+    }
+}
+
 /// Side of the app icons, in pixels (drawn at half that in points on a Retina screen).
 pub const ICON: usize = 64;
 
@@ -88,6 +96,10 @@ pub struct Picker {
     pub zones: [usize; 3],
     /// Apps holding a Claude session that finished or needs you, by pid.
     pub claude: std::collections::HashMap<i32, crate::claude_hooks::Event>,
+    /// Where the installed apps that are not open start in `apps`: first the ones you use,
+    /// then, from `alphabet`, all the others from A to Z.
+    pub closed: usize,
+    pub alphabet: usize,
     /// X was pressed once on the selection: a second X within [`CONFIRM`] closes it.
     pub closing: Option<std::time::Instant>,
 }
@@ -100,6 +112,8 @@ pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(3);
 pub enum Choice {
     App(i32),
     Entry(Target),
+    /// Open an app that is not running, by its bundle path.
+    Open(String),
 }
 
 impl Picker {
@@ -107,11 +121,69 @@ impl Picker {
     /// release of LB jumps back and forth between two apps.
     pub fn new(apps: Vec<AppInfo>) -> Self {
         let app = usize::from(apps.len() > 1);
+        let n = apps.len();
         Self {
             apps,
             app,
+            closed: n,
+            alphabet: n,
             ..Self::default()
         }
+    }
+
+    /// Adds the installed apps that are not open after the open ones: `used` (ranked by use)
+    /// and `rest` (A to Z).
+    pub fn add_closed(&mut self, used: Vec<AppInfo>, rest: Vec<AppInfo>) {
+        self.closed = self.apps.len();
+        self.alphabet = self.closed + used.len();
+        self.apps.extend(used);
+        self.apps.extend(rest);
+    }
+
+    /// Where LT and RT jump: the start of each zone and, among the apps listed A to Z, of each
+    /// letter.
+    fn stops(&self) -> Vec<usize> {
+        let mut stops = vec![0];
+        stops.extend(self.zones.iter().copied());
+        stops.push(self.closed);
+        stops.push(self.alphabet);
+        let mut last = None;
+        for (i, app) in self.apps.iter().enumerate().skip(self.alphabet) {
+            let letter = initial(&app.name);
+            if last != Some(letter) {
+                stops.push(i);
+                last = Some(letter);
+            }
+        }
+        stops.retain(|&i| i < self.apps.len());
+        stops.sort_unstable();
+        stops.dedup();
+        stops
+    }
+
+    /// LT (-1) or RT (+1): to the previous or next zone, or letter among the closed apps.
+    pub fn jump(&mut self, direction: i32) {
+        if self.apps.is_empty() {
+            return;
+        }
+        self.in_entries = false;
+        self.entry = 0;
+        let stops = self.stops();
+        let target = if direction > 0 {
+            stops.iter().copied().find(|&i| i > self.app)
+        } else {
+            stops.iter().rev().copied().find(|&i| i < self.app)
+        };
+        if let Some(i) = target {
+            self.app = i;
+        }
+    }
+
+    /// The letter that starts the selection's group, shown while jumping among closed apps.
+    pub fn letter(&self) -> Option<char> {
+        (self.app >= self.alphabet)
+            .then(|| self.selected_app().map(|a| initial(&a.name)))
+            .flatten()
     }
 
     pub fn selected_app(&self) -> Option<&AppInfo> {
@@ -171,6 +243,7 @@ impl Picker {
     pub fn closable(&self) -> Option<(Choice, &'static str)> {
         let choice = self.choice()?;
         let label = match &choice {
+            Choice::Open(_) => return None,
             Choice::App(_) => "Cerrar la app",
             Choice::Entry(Target::Window { .. }) => "Cerrar la ventana",
             Choice::Entry(Target::Tab { .. }) => "Cerrar la pestaña",
@@ -195,7 +268,11 @@ impl Picker {
         self.entries.remove(&pid);
         self.loading.remove(&pid);
         self.claude.remove(&pid);
-        for zone in &mut self.zones {
+        for zone in self
+            .zones
+            .iter_mut()
+            .chain([&mut self.closed, &mut self.alphabet])
+        {
             if *zone > i {
                 *zone -= 1;
             }
@@ -229,12 +306,45 @@ impl Picker {
         {
             return Some(Choice::Entry(entry.target.clone()));
         }
+        if app.is_closed() {
+            return Some(Choice::Open(app.path.clone()));
+        }
         Some(Choice::App(app.pid))
     }
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{activate, app_name, apps, close, entries, frontmost, go, running};
+pub use mac::{activate, app_name, apps, close, entries, frontmost, go, installed, open, running};
+
+/// The letter an app is filed under (accents and case folded: «Ópera» goes with O).
+pub fn initial(name: &str) -> char {
+    let c = name
+        .chars()
+        .next()
+        .unwrap_or('#')
+        .to_uppercase()
+        .next()
+        .unwrap_or('#');
+    match c {
+        'Á' | 'À' | 'Ä' | 'Â' => 'A',
+        'É' | 'È' | 'Ë' | 'Ê' => 'E',
+        'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+        'Ó' | 'Ò' | 'Ö' | 'Ô' => 'O',
+        'Ú' | 'Ù' | 'Ü' | 'Û' => 'U',
+        c if c.is_alphabetic() => c,
+        _ => '#',
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn installed() -> Vec<AppInfo> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open(_path: &str) -> Result<(), String> {
+    Err("abrir apps desde el selector solo está disponible en macOS".into())
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn frontmost() -> Option<(i32, String)> {
@@ -581,6 +691,13 @@ mod mac {
 
     /// The app's icon rendered to `ICON`² premultiplied RGBA.
     fn icon(app: &AnyObject) -> Option<std::sync::Arc<Vec<u8>>> {
+        // SAFETY: documented NSRunningApplication selector.
+        let image: *mut AnyObject = unsafe { msg_send![app, icon] };
+        // SAFETY: a valid NSImage or null.
+        draw_icon(unsafe { image.as_ref()? })
+    }
+
+    fn draw_icon(image: &AnyObject) -> Option<std::sync::Arc<Vec<u8>>> {
         const PREMULTIPLIED_LAST: u32 = 1;
         let side = ICON as f64;
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side));
@@ -588,8 +705,6 @@ mod mac {
         // SAFETY: documented AppKit/Quartz calls; the bitmap context writes into `pixels`, which is
         // exactly width × height × 4 bytes and outlives the context; created objects are released.
         unsafe {
-            let image: *mut AnyObject = msg_send![app, icon];
-            let image = image.as_ref()?;
             let mut proposed = rect;
             let cg: CFTypeRef = msg_send![
                 image,
@@ -675,6 +790,132 @@ mod mac {
                 .unwrap_or(usize::MAX)
         });
         list
+    }
+
+    /// Where apps are installed.
+    fn app_folders() -> Vec<std::path::PathBuf> {
+        let mut folders: Vec<std::path::PathBuf> = [
+            "/Applications",
+            "/Applications/Utilities",
+            "/System/Applications",
+            "/System/Applications/Utilities",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+        if let Some(home) = std::env::var_os("HOME") {
+            folders.push(std::path::PathBuf::from(home).join("Applications"));
+        }
+        folders
+    }
+
+    /// Reads one installed app: its bundle id, its name as Finder shows it and its icon.
+    fn read_app(path: &str, pid: i32) -> Option<AppInfo> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSBundle / NSFileManager / NSWorkspace selectors; pointers checked.
+            unsafe {
+                let ns_path = NSString::from_str(path);
+                let bundle: *mut AnyObject = msg_send![class!(NSBundle), bundleWithPath: &*ns_path];
+                let bundle = bundle.as_ref()?;
+                let id: *mut NSString = msg_send![bundle, bundleIdentifier];
+                let id = id.as_ref()?.to_string();
+                // Helpers that run without a window (URL handlers, agents) are not opened by hand.
+                for key in ["LSUIElement", "LSBackgroundOnly"] {
+                    let key = NSString::from_str(key);
+                    let value: *mut AnyObject =
+                        msg_send![bundle, objectForInfoDictionaryKey: &*key];
+                    if let Some(value) = value.as_ref() {
+                        let on: bool = msg_send![value, boolValue];
+                        if on {
+                            return None;
+                        }
+                    }
+                }
+                let files: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+                let name: *mut NSString = msg_send![files.as_ref()?, displayNameAtPath: &*ns_path];
+                let name = name.as_ref()?.to_string();
+                let name = name.strip_suffix(".app").unwrap_or(&name).to_string();
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let image: *mut AnyObject = msg_send![workspace.as_ref()?, iconForFile: &*ns_path];
+                Some(AppInfo {
+                    name,
+                    pid,
+                    bundle: id,
+                    path: path.to_string(),
+                    icon: image.as_ref().and_then(draw_icon),
+                })
+            }
+        })
+    }
+
+    /// Every installed app, A to Z, with stand-in negative pids. Read once (icons included,
+    /// which takes a moment) and refreshed in the background every ten minutes.
+    pub fn installed() -> Vec<AppInfo> {
+        use std::sync::{Mutex, atomic::AtomicBool, atomic::Ordering};
+        use std::time::{Duration, Instant};
+        static CACHE: Mutex<Option<(Instant, Vec<AppInfo>)>> = Mutex::new(None);
+        static SCANNING: AtomicBool = AtomicBool::new(false);
+        let scan = || {
+            let mut seen = std::collections::HashSet::new();
+            let mut paths: Vec<String> = app_folders()
+                .iter()
+                .filter_map(|dir| std::fs::read_dir(dir).ok())
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "app"))
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            paths.sort();
+            let mut list: Vec<AppInfo> = Vec::new();
+            for path in paths {
+                let pid = -1 - i32::try_from(list.len()).unwrap_or(i32::MAX - 1);
+                if let Some(app) = read_app(&path, pid)
+                    && app.bundle != "local.padlab"
+                    && seen.insert(app.bundle.clone())
+                {
+                    list.push(app);
+                }
+            }
+            list.sort_by_key(|a| a.name.to_lowercase());
+            list
+        };
+        let cached = CACHE.lock().ok().and_then(|c| c.clone());
+        match cached {
+            Some((at, list)) => {
+                if at.elapsed() > Duration::from_secs(600) && !SCANNING.swap(true, Ordering::SeqCst)
+                {
+                    std::thread::spawn(move || {
+                        let fresh = scan();
+                        if let Ok(mut c) = CACHE.lock() {
+                            *c = Some((Instant::now(), fresh));
+                        }
+                        SCANNING.store(false, Ordering::SeqCst);
+                    });
+                }
+                list
+            }
+            None => {
+                let list = scan();
+                if let Ok(mut c) = CACHE.lock() {
+                    *c = Some((Instant::now(), list.clone()));
+                }
+                list
+            }
+        }
+    }
+
+    /// Opens an app that is not running and waits briefly for it to come to the front.
+    pub fn open(path: &str) -> Result<(), String> {
+        let out = Command::new("/usr/bin/open")
+            .arg(path)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
     }
 
     fn standard_windows(app: &Cf) -> Vec<Cf> {
@@ -1006,6 +1247,7 @@ return out"#
             Choice::Entry(Target::OrcaWorktree { .. }) => {
                 Err("los worktrees no se cierran desde aquí".into())
             }
+            Choice::Open(_) => Err("esa app no está abierta".into()),
         }
     }
 
@@ -1113,6 +1355,53 @@ mod tests {
         p.app = 2;
         p.remove_app(4);
         assert_eq!(p.selected_app().map(|a| a.pid), Some(3));
+    }
+
+    fn closed(name: &str, pid: i32) -> AppInfo {
+        AppInfo {
+            path: format!("/Applications/{name}.app"),
+            ..app(name, pid)
+        }
+    }
+
+    #[test]
+    fn closed_apps_open_and_jump_by_letter() {
+        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2), app("Edge", 3)]);
+        p.zones = [1, 2, 2];
+        p.add_closed(
+            vec![closed("Notas", -1)],
+            vec![
+                closed("Ajedrez", -2),
+                closed("Álbum", -3),
+                closed("Calculadora", -4),
+                closed("Calendario", -5),
+                closed("Mapas", -6),
+            ],
+        );
+        assert_eq!((p.closed, p.alphabet), (3, 4));
+        p.app = 1;
+        p.jump(1); // next zone: «Otras» (starts at 2)
+        assert_eq!(p.app, 2);
+        p.jump(1); // the closed apps you use
+        assert_eq!(p.app, 3);
+        assert_eq!(
+            p.choice(),
+            Some(Choice::Open("/Applications/Notas.app".into()))
+        );
+        assert!(p.closable().is_none(), "a closed app cannot be closed");
+        assert!(!p.enter(), "nothing inside an app that is not open");
+        p.jump(1); // A (Álbum goes with Ajedrez)
+        assert_eq!((p.app, p.letter()), (4, Some('A')));
+        p.jump(1); // C
+        assert_eq!((p.app, p.letter()), (6, Some('C')));
+        p.jump(1); // M
+        assert_eq!(p.app, 8);
+        p.jump(1); // end: stays
+        assert_eq!(p.app, 8);
+        p.jump(-1);
+        assert_eq!(p.app, 6);
+        p.remove_app(2);
+        assert_eq!((p.closed, p.alphabet), (2, 3));
     }
 
     #[test]

@@ -309,7 +309,7 @@ impl TesterApp {
             last_pad: None,
             mando: {
                 let mando = crate::mando::Mando::start();
-                if std::env::args().any(|a| a == "--picker") {
+                if std::env::args().any(|a| a == "--picker" || a == "--picker-open") {
                     mando.preview_picker();
                 }
                 if std::env::args().any(|a| a == "--hud") {

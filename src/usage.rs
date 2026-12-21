@@ -133,6 +133,45 @@ impl Usage {
     }
 }
 
+/// At most this many closed apps are offered first, by use.
+pub const MAX_USED_CLOSED: usize = 8;
+
+impl Usage {
+    /// Splits the installed apps that are not open into the ones used lately (best first) and
+    /// the rest (they keep their A to Z order).
+    pub fn split_closed(&self, apps: Vec<AppInfo>, now: u64) -> (Vec<AppInfo>, Vec<AppInfo>) {
+        let mut scored: Vec<(f64, AppInfo)> = Vec::new();
+        let mut rest = Vec::new();
+        for app in apps {
+            let score = self.score(&app.bundle, now);
+            if score >= 0.5 {
+                scored.push((score, app));
+            } else {
+                rest.push(app);
+            }
+        }
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut used = Vec::new();
+        for (_, app) in scored {
+            if used.len() < MAX_USED_CLOSED {
+                used.push(app);
+            } else {
+                rest.push(app);
+            }
+        }
+        rest.sort_by_key(|a| a.name.to_lowercase());
+        (used, rest)
+    }
+}
+
+/// [`Usage::split_closed`] on the shared, saved usage.
+pub fn split_closed(apps: Vec<AppInfo>) -> (Vec<AppInfo>, Vec<AppInfo>) {
+    match SHARED.lock() {
+        Ok(shared) => shared.usage.split_closed(apps, now()),
+        Err(_) => (Vec::new(), apps),
+    }
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -51,6 +51,11 @@ unfiltered stick values and the real input rate.
   it can offer to save), a window (its close button), a browser tab or an Orca terminal — on a
   second X within 3 seconds (the selection turns red; B or any move cancels); the panel stays open
   to close more. Worktrees are not closed from here, and PadLab never closes itself.
+  Below the open apps come **the installed apps that are not open** («Para abrir»): first the
+  ones you used lately (by the same frecency), then all of them from A to Z (from `/Applications`,
+  `/System/Applications` and `~/Applications`, helpers without windows left out). A opens one;
+  LT and RT jump by zone and, among the A–Z list, by letter (shown big beside the list).
+  `padlab --picker-open` shows that part of the panel without the pad.
   A quick tap on LB still sends its key. The first time a
   browser's tabs are read macOS asks for Automation permission for that browser.
   `padlab --picker` opens the panel without the pad, to look at it.

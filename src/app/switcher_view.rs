@@ -270,24 +270,30 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
     let app = picker.selected_app();
     match app.filter(|_| picker.in_entries) {
         None => {
+            let opening = app.is_some_and(AppInfo::is_closed);
+            let (eyebrow, title, count) = if opening {
+                ("ABRIR", "Apps sin abrir", picker.apps.len() - picker.closed)
+            } else {
+                ("CAMBIAR A", "Apps abiertas", picker.closed)
+            };
             painter.text(
                 Pos2::new(left, rect.min.y + 22.0),
                 Align2::LEFT_CENTER,
-                "CAMBIAR A",
+                eyebrow,
                 theme::semibold(11.0),
                 FAINT,
             );
             painter.text(
                 Pos2::new(left, rect.min.y + 48.0),
                 Align2::LEFT_CENTER,
-                "Apps abiertas",
+                title,
                 theme::heavy(21.0),
                 TEXT,
             );
             painter.text(
                 Pos2::new(rect.max.x - PAD, rect.min.y + 48.0),
                 Align2::RIGHT_CENTER,
-                format!("{}", picker.apps.len()),
+                format!("{count}"),
                 theme::mono(13.0),
                 FAINT,
             );
@@ -353,6 +359,7 @@ fn draw_apps(
         i as f32 * APP_ROW + titles as f32 * ZONE_GAP
     };
     let total = top(picker.apps.len());
+
     let selected_y = top(picker.app);
     let scroll = glide(
         ui,
@@ -379,18 +386,41 @@ fn draw_apps(
             continue;
         }
         let selected = i == picker.app;
+        let closed = app.is_closed();
         let icon = Rect::from_center_size(
             Pos2::new(row.min.x + 28.0, row.center().y),
             Vec2::splat(32.0),
         );
         app_icon(&clip, root, icon, app);
+        if closed && !selected {
+            clip.rect_filled(icon, CornerRadius::same(8), PANEL.gamma_multiply(0.45));
+        }
         let name = clip.text(
             Pos2::new(icon.max.x + 14.0, row.center().y),
             Align2::LEFT_CENTER,
             elide(&app.name, 30),
             theme::semibold(15.5),
-            if selected { TEXT } else { MUTED },
+            match (selected, closed) {
+                (true, _) => TEXT,
+                (false, false) => MUTED,
+                (false, true) => FAINT,
+            },
         );
+        if closed {
+            if let Some(title) = zone_title(picker, i) {
+                zone_divider(&clip, row, title);
+            }
+            if selected {
+                let tag = clip.layout_no_wrap("abrir".into(), theme::semibold(10.5), GREEN);
+                pill(
+                    &clip,
+                    Pos2::new(row.max.x - 24.0 - tag.size().x, row.center().y),
+                    "abrir",
+                    GREEN,
+                );
+            }
+            continue;
+        }
         let mut after = name.max.x;
         if i == 0 {
             after = pill(
@@ -430,6 +460,27 @@ fn draw_apps(
             }
             _ => {}
         }
+    }
+    // Among the apps from A to Z, the letter of the selection shows big, as on a phone's index.
+    if let Some(letter) = picker.letter() {
+        let badge = Rect::from_min_size(
+            Pos2::new(list.max.x - 76.0, list.min.y + 8.0),
+            Vec2::splat(64.0),
+        );
+        painter.rect(
+            badge,
+            CornerRadius::same(16),
+            PANEL_HI,
+            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.9)),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            letter.to_string(),
+            theme::heavy(34.0),
+            TEXT,
+        );
     }
 }
 
@@ -595,9 +646,15 @@ fn claude_pill(painter: &egui::Painter, left_center: Pos2, event: ClaudeEvent) -
 /// The title of the zone that starts at app row `i`, if one does: the frequent apps and the rest.
 fn zone_title(picker: &Picker, i: usize) -> Option<&'static str> {
     let [_, frequent, rest] = picker.zones;
-    if i == frequent && frequent < rest {
+    if i >= picker.apps.len() {
+        None
+    } else if i == picker.closed && picker.closed < picker.alphabet {
+        Some("Para abrir · las que usas")
+    } else if i == picker.alphabet {
+        Some("Para abrir · todas, de la A a la Z")
+    } else if i == frequent && frequent < rest && frequent < picker.closed {
         Some("Frecuentes")
-    } else if i == rest && rest > 2 && i < picker.apps.len() {
+    } else if i == rest && rest > 2 && rest < picker.closed {
         Some("Otras")
     } else {
         None
@@ -666,7 +723,11 @@ fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color
 fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     let has_inside = picker.selected_entries().is_some_and(|l| !l.is_empty());
     let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, "Mover")];
-    if picker.armed(std::time::Instant::now()) {
+    let opening = !picker.in_entries && picker.selected_app().is_some_and(AppInfo::is_closed);
+    if opening {
+        items.push(("A", GREEN, "Abrir"));
+        items.push(("B", RED, "Salir"));
+    } else if picker.armed(std::time::Instant::now()) {
         items = vec![("X", RED, "Otra vez para cerrar"), ("B", MUTED, "Cancelar")];
     } else if picker.in_entries {
         items.push(("A", GREEN, "Ir"));
@@ -681,6 +742,9 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
         && let Some((_, label)) = picker.closable()
     {
         items.push(("X", BLUE, label));
+    }
+    if picker.closed < picker.apps.len() && !picker.in_entries {
+        items.push(("LT", MUTED, "RT saltar"));
     }
     // Measure, then center the whole row.
     let widths: Vec<f32> = items
@@ -791,7 +855,7 @@ fn app_icon(painter: &egui::Painter, root: &egui::Context, rect: Rect, app: &App
         );
         return;
     };
-    let id = egui::Id::new(("switcher-icon", app.pid));
+    let id = egui::Id::new(("switcher-icon", app.pid, &app.path));
     let texture = root
         .data_mut(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
