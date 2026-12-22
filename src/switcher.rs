@@ -509,6 +509,22 @@ pub enum TerminalApp {
 
 pub const ORCA: &str = "com.stablyai.orca";
 
+/// Whether an app is a terminal and nothing else. Orca is not here: it pastes pictures and files
+/// itself, and it also has a browser and an editor.
+#[cfg(target_os = "macos")]
+pub fn only_terminal(bundle: &str) -> bool {
+    const TERMINALS: [&str; 7] = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "com.github.wez.wezterm",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "dev.warp.Warp-Stable",
+    ];
+    TERMINALS.contains(&bundle)
+}
+
 /// Parses the `window<TAB>tab<TAB>active<TAB>title<TAB>url` lines the tab scripts print.
 fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
     text.lines()

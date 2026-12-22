@@ -698,9 +698,28 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PASTING: Duration = Duration::from_millis(1200);
 
+/// Whether this is what pastes in any app.
+fn pastes(act: &Act) -> bool {
+    matches!(act, Act::Key { key, mods } if key == "v" && mods[..] == [crate::keymap::Mod::Primary])
+}
+
+/// Pastes. Terminals only take text, so a picture or files copied go in as their paths.
+fn paste(enigo: &mut Enigo, act: &Act) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let front = crate::switcher::frontmost();
+        if front.is_some_and(|(_, bundle)| crate::switcher::only_terminal(&bundle))
+            && let Some(paths) = crate::clipboard::for_terminal()
+        {
+            return insert(enigo, &paths);
+        }
+    }
+    perform(enigo, act, Direction::Press)
+}
+
 /// Writes a text where the cursor is, in any app, and leaves the clipboard as it was.
 fn insert(enigo: &mut Enigo, text: &str) -> Result<(), String> {
-    // Apart from what is dictated next.
+    // Apart from what comes next.
     let text = format!("{text} ");
     #[cfg(target_os = "macos")]
     let kept = crate::clipboard::lend(&text);
@@ -924,7 +943,8 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             with_panel(&status, |p| p.note = Some(note.into()));
         }
         Task::Paste => {
-            let text = !crate::clipboard::text().trim().is_empty();
+            let text = !crate::clipboard::text().trim().is_empty()
+                || !crate::clipboard::files().is_empty();
             let shot = if text { None } else { crate::shot::copied() };
             report(&status, |s| {
                 let Some(panel) = s.panel.as_mut() else {
@@ -2159,6 +2179,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 let result = if claude {
                     Ok(())
+                } else if pastes(&act) && direction == Direction::Press {
+                    paste(e, &act)
                 } else {
                     perform(e, &act, direction)
                 };
@@ -2389,7 +2411,13 @@ mod tests {
         {
             let of = |b: &&crate::keymap::Binding| b.label_id.as_deref() == Some(name);
             let binding = profiles[0].layer.iter().find(of).expect("a shipped action");
-            assert_eq!(perform(&mut enigo, &binding.act, Direction::Press), Ok(()));
+            let done = if pastes(&binding.act) {
+                paste(&mut enigo, &binding.act)
+            } else {
+                perform(&mut enigo, &binding.act, Direction::Press)
+            };
+            assert_eq!(done, Ok(()));
+            assert_eq!(pastes(&binding.act), name == "paste");
             thread::sleep(Duration::from_millis(150));
         }
     }
