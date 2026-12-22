@@ -8,5 +8,5 @@
   "hooks_removed.one": "quitado de {count} configuración",
   "hooks_removed.other": "quitado de {count} configuraciones",
   "hooks_status": "{ready} de {total} configuraciones de Claude Code hacen vibrar el control",
-  "usage": "uso: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
+  "usage": "uso: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | sessions | show-session <pid> | notify <stop|notification|prompt|permission|agent-start|agent-stop>"
 }

@@ -7,7 +7,8 @@
 **A macOS app that tests your gamepad and turns it into a remote for your Mac and Claude Code.**
 
 Raw stick values, the real input rate and rumble — what browser testers can't measure — plus a
-controller mode with an app switcher, jump-to-click and Claude Code voice.
+controller mode with a panel that approves and answers all your Claude Code sessions, an app
+switcher, jump-to-click and Claude Code voice.
 
 [![CI](https://github.com/ivansantander-hub/padlab/actions/workflows/ci.yml/badge.svg)](https://github.com/ivansantander-hub/padlab/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
@@ -27,8 +28,10 @@ controller mode with an app switcher, jump-to-click and Claude Code voice.
 | 🎯 **Precision** | Raw values with no deadzone: rim coverage in 72 sectors, output shape, drift and a suggested deadzone, resolution per axis, trigger travel and the real input rate (Hz). |
 | 📳 **Rumble** | Eight patterns with live waveforms, motor and strength selection, triggers driving the motors. |
 | 🩺 **Diagnosis** | A guided test, one step at a time, ending in a verdict and a Markdown report. |
-| 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
+| 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, a panel to approve and answer every Claude Code session, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
 | 📊 **Usage** | How much of your day goes through keyboard, trackpad, mouse, pad and voice — counts only, never keys. |
+
+<p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="560"><br><sub>Claude panel · every session, answered from the couch</sub></p>
 
 <table>
 <tr>
@@ -51,6 +54,7 @@ controller mode with an app switcher, jump-to-click and Claude Code voice.
 | **Right stick · RT** | Mouse · click and drag |
 | **Left stick** | Scroll |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
+| **LB twice** | Claude panel: every Claude Code session, what it asks, and A approves, X rejects, Y answers by voice |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy, paste, Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off |
@@ -63,7 +67,7 @@ Every button is editable in the app and saved as readable JSON. Full guide:
 ```bash
 ./scripts/macos-bundle.sh            # build and install ~/Applications/PadLab.app
 ./scripts/macos-service.sh install   # wake Xbox 360 clones on every plug-in (macOS)
-padlab hooks install                 # vibrate when Claude Code finishes or needs you
+padlab hooks install                 # Claude panel, and vibration when Claude finishes or needs you
 ```
 
 Run from source:

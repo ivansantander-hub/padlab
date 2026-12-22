@@ -60,9 +60,45 @@ LT and RT jump by zone and, among the A–Z list, by letter (shown big beside th
 Left on the d-pad (or stick) among them opens a letter grid: move, A goes to that letter, B
 closes it.
 `padlab --picker-open` and `--picker-letters` show that part of the panel without the pad.
-A quick tap on LB still sends its key. The first time a
+A quick tap on LB still sends its key (a moment later: two taps open the Claude panel). The first time a
 browser's tabs are read macOS asks for Automation permission for that browser.
 `padlab --picker` opens the panel without the pad, to look at it.
+
+## Claude panel
+
+Tap LB twice in any app to see every Claude Code session open on this Mac — any terminal, any
+number, background sessions (`claude --bg`) included — and answer them without leaving what you
+are doing. Sessions waiting for you come first (the oldest on top), then the ones that finished,
+the ones working and the idle ones; a session's subagents are counted in its own row. The order
+does not change while the panel is open.
+
+| Button | Does |
+|---|---|
+| Stick / d-pad ↑↓ | Choose a session |
+| A | Approve; choose the option of a question; or go to the session when it asks nothing |
+| Hold A | Approve something risky (deletes, force pushes, `sudo`, deploys…) or too long to show in full |
+| X | Reject, and Claude goes on another way; in a multiple-choice question, mark an option |
+| ← → | Options of a question |
+| Y | Answer by voice: its terminal comes to the front and Claude's voice starts. Y stops, A sends and takes you back to the app you were in. A pending request is set aside (rejected) first |
+| RB | Next session that waits for you |
+| B / LB | Close |
+
+The question also stays in Claude's own terminal, and whichever answers first wins. A is ignored
+for a moment when a new request appears, so a press meant for the previous one never approves it.
+The risk check is a list of known commands, not a guarantee: read what you approve. When a session
+has waited a few seconds, a small notice says which one («LB LB» to answer).
+
+It works with Claude Code's hooks (connect them as described below), which carry each request and
+its answer through a Unix socket only your user can open; nothing leaves the Mac. With PadLab
+closed or the panel unused, Claude Code behaves as always. `claude -p` and the Agent SDK are left
+alone. Which sessions are open and busy comes from Claude Code's own `sessions` folder, which is
+not documented and could change. Going to a session shows its exact tab in Orca, Terminal and
+iTerm, and its window in other apps; a background session opens in a new tab with `claude attach`.
+
+`padlab sessions` lists them, `padlab show-session <pid>` goes to one, and `padlab --panel`
+(`--panel=risky|question|done|many|empty`) shows the panel with sample sessions.
+`scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
+terminal against real Claude Code sessions.
 
 ## Jump mode
 
@@ -88,15 +124,17 @@ stays the layer key, holding LB still opens the switcher and View + Menu still t
 Optional: each button shows what it did in a small label at the top right
 of the screen for a second. `padlab --hud` shows it without the pad.
 
-## Vibration from Claude Code
+## Connecting Claude Code
 
-Optional: two long full-strength pulses when Claude finishes a turn, three shorter ones when it
+Optional, for the Claude panel and the vibration: two long full-strength pulses when Claude finishes a turn, three shorter ones when it
 needs an answer (a permission or a question). «Conectar con Claude Code» — or
-`padlab hooks install` — adds `padlab notify stop|notification|prompt` to the `Stop`,
-`Notification` and `UserPromptSubmit` hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
+`padlab hooks install` — adds `padlab notify <event>` to the `Stop`, `Notification`,
+`UserPromptSubmit`, `PermissionRequest`, `SubagentStart` and `SubagentStop` hooks of every Claude Code configuration in the home folder (`~/.claude`, `~/.claude-*`), keeping
 the rest of the file and a one-time `settings.json.padlab-backup`; `padlab hooks uninstall`
 removes them. The hook hands the event to the running app through a Unix socket and returns at
-once; with PadLab closed it does nothing. The reminder Claude sends after a minute idle does not
+once — except `PermissionRequest`, which waits for an answer from the panel while Claude shows its
+own question; with PadLab closed it does nothing. After updating from an older version, connect
+again to add the new hooks. The reminder Claude sends after a minute idle does not
 vibrate (the end of the turn already did).
 
 ## Menu bar (macOS)

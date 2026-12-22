@@ -20,5 +20,6 @@
   "unknown_browser": "unknown browser",
   "worktrees_not_closed": "worktrees aren't closed from here",
   "app_not_open": "that app isn't open",
-  "app_no_longer_open": "the app is no longer open"
+  "app_no_longer_open": "the app is no longer open",
+  "session_without_window": "that session has no open window"
 }

@@ -20,6 +20,7 @@ mod jump;
 mod keymap;
 mod media;
 mod rumble;
+mod sessions;
 mod switcher;
 mod ui;
 mod usage;
@@ -133,6 +134,41 @@ fn main() -> ExitCode {
         Some("notify") => {
             claude_hooks::notify(std::env::args().nth(2).as_deref().unwrap_or(""));
             ExitCode::SUCCESS
+        }
+        // The Claude Code sessions the panel lists, and the app each one runs in.
+        Some("sessions") => {
+            let apps = switcher::apps();
+            for listed in sessions::registry() {
+                let origin = claude_hooks::origin_of(listed.pid);
+                let app = apps
+                    .iter()
+                    .find(|a| origin.in_app(a.pid, &a.bundle, &a.path));
+                println!(
+                    "{:<8} {:<10} {:<18} {}{}",
+                    listed.pid,
+                    format!("{:?}", listed.state),
+                    app.map_or("-", |a| a.name.as_str()),
+                    listed.cwd,
+                    if origin.terminal.is_some() {
+                        "  [Orca terminal]"
+                    } else {
+                        ""
+                    },
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        // Shows a session of the panel by its process id, as A does.
+        Some("show-session") => {
+            let pid = std::env::args().nth(2).and_then(|p| p.parse().ok());
+            match pid.map(controller::show_listed) {
+                Some(Ok(_)) => ExitCode::SUCCESS,
+                Some(Err(error)) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+                None => ExitCode::FAILURE,
+            }
         }
         Some("hooks") => {
             let result = match std::env::args().nth(2).as_deref() {

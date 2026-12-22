@@ -9,5 +9,6 @@
   "device_trackpad": "Trackpad",
   "device_voice": "Voz",
   "today_line": "Hoy: {percent} % con control",
-  "today_switches": " · {rate} cambios de mano/h"
+  "today_switches": " · {rate} cambios de mano/h",
+  "action_claude_answer": "Responder a Claude"
 }

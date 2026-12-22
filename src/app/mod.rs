@@ -19,6 +19,7 @@ const GUTTER: f32 = 16.0;
 mod activity_view;
 mod controller_view;
 mod guided;
+mod panel_view;
 mod report;
 mod switcher_view;
 #[cfg(target_os = "macos")]
@@ -388,6 +389,9 @@ impl TesterApp {
                     )
                 }) {
                     controller.preview_picker();
+                }
+                if let Some(flag) = std::env::args().find(|a| a.starts_with("--panel")) {
+                    controller.preview_panel(&flag);
                 }
                 if std::env::args().any(|a| a == "--hud") {
                     controller.preview_hud();
@@ -1547,13 +1551,13 @@ impl eframe::App for TesterApp {
                     seg(0.25, 0.15, 1.0, false),
                     seg(0.50, 0.15, 1.0, false),
                 ],
-                crate::claude_hooks::Event::Resumed => &[],
+                _ => &[],
             };
             let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
             let what = match event {
                 crate::claude_hooks::Event::Done => t!("app.claude_done"),
                 crate::claude_hooks::Event::NeedsInput => t!("app.claude_needs_you"),
-                crate::claude_hooks::Event::Resumed => t!("app.claude_resumed"),
+                _ => t!("app.claude_resumed"),
             };
             let text = match result {
                 Ok(()) => t!("app.log_claude_rumble", what = what),
@@ -1601,12 +1605,31 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
-        let (picker, jump, jump_target, hud) = self
+        let (picker, jump, jump_target, hud, claude) = self
             .controller
             .status
             .lock()
-            .map(|s| (s.picker.clone(), s.jump, s.jump_target, s.hud.clone()))
+            .map(|s| {
+                let claude = s
+                    .panel
+                    .clone()
+                    .map(|p| (p, s.board.clone(), s.error.clone()));
+                let notice = s.notice.clone();
+                let hud = s.hud.clone();
+                (
+                    s.picker.clone(),
+                    s.jump,
+                    s.jump_target,
+                    hud,
+                    (claude, notice),
+                )
+            })
             .unwrap_or_default();
+        let (panel, notice) = claude;
+        panel_view::show(ctx, panel.as_ref());
+        if panel.is_none() {
+            switcher_view::show_notice(ctx, notice.as_ref());
+        }
         switcher_view::show(ctx, picker.as_ref());
         switcher_view::show_jump(ctx, jump, jump_target);
         let hud_on = self
@@ -1615,7 +1638,7 @@ impl eframe::App for TesterApp {
             .lock()
             .is_ok_and(|c| c.hud && c.enabled);
         // The switcher already says what is going on; the label would only cover it.
-        if hud_on && picker.is_none() {
+        if hud_on && picker.is_none() && panel.is_none() {
             switcher_view::show_hud(ctx, hud.as_ref());
         }
         ctx.request_repaint_after(Duration::from_millis(16));

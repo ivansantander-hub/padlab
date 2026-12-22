@@ -15,5 +15,7 @@
   "jump_mode_off": "Modo salto apagado",
   "click": "Clic",
   "nothing_that_way": "Nada más en esa dirección",
-  "remove_session": "Eliminar sesión (Ctrl+X)"
+  "remove_session": "Eliminar sesión (Ctrl+X)",
+  "claude_waits": "{session} te necesita: doble LB para responder",
+  "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas"
 }

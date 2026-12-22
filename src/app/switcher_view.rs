@@ -28,7 +28,7 @@ const ENTRY_ROW: f32 = 50.0;
 const SECTION: f32 = 30.0;
 
 /// A floating, click-through, never-focused window.
-fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
+pub(super) fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)
@@ -48,33 +48,57 @@ fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
 const HUD_TIME: f32 = 1.4;
 const HUD_FADE: f32 = 0.35;
 
+/// How long the notice that a Claude session waits for you stays.
+const NOTICE_TIME: f32 = 5.0;
+
+/// The label that says a Claude session waits for you, or what comes next while answering it.
+pub fn show_notice(
+    ctx: &egui::Context,
+    notice: Option<&(&'static str, String, std::time::Instant)>,
+) {
+    if let Some((button, text, at)) = notice {
+        label(ctx, "claude-notice", button, text, *at, NOTICE_TIME);
+    }
+}
+
 /// The small label at the top right that says what the last button did («A · Enter»).
 pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::time::Instant)>) {
     let Some((button, action, at)) = hud else {
         return;
     };
+    label(ctx, "action-hud", button, action, *at, HUD_TIME);
+}
+
+fn label(
+    ctx: &egui::Context,
+    id: &str,
+    button: &str,
+    action: &str,
+    at: std::time::Instant,
+    time: f32,
+) {
     let age = at.elapsed().as_secs_f32();
-    if age > HUD_TIME {
+    if age > time {
         return;
     }
-    let alpha = ((HUD_TIME - age) / HUD_FADE).clamp(0.0, 1.0);
+    let alpha = ((time - age) / HUD_FADE).clamp(0.0, 1.0);
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let action = elide(action, 46);
+    let action = elide(action, 60);
     let text_w = ctx.fonts(|f| {
         f.layout_no_wrap(action.clone(), theme::semibold(14.0), TEXT)
             .size()
             .x
     });
     let cap_w = ctx.fonts(|f| {
-        f.layout_no_wrap((*button).to_string(), theme::heavy(13.0), TEXT)
+        f.layout_no_wrap(button.to_string(), theme::heavy(13.0), TEXT)
             .size()
             .x
     }) + 18.0;
     let size = Vec2::new(cap_w.max(30.0) + text_w + 40.0, 44.0);
     ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("action-hud"),
+        egui::ViewportId::from_hash_of(id),
         overlay(
             t!("switcher_view.window_title_action"),
             Pos2::new(monitor.x - size.x - 18.0, 40.0),
@@ -101,7 +125,7 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
                     painter.text(
                         cap.center(),
                         Align2::CENTER_CENTER,
-                        *button,
+                        button,
                         theme::heavy(13.0),
                         Color32::WHITE.gamma_multiply(alpha),
                     );
@@ -836,7 +860,11 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     if picker.closed < picker.apps.len() && !picker.in_entries && picker.index.is_none() {
         items.push(("LT", MUTED, t!("switcher_view.legend_jump")));
     }
-    // Measure, then center the whole row.
+    legend(painter, footer, &items);
+}
+
+/// Buttons and what they do, centered in the footer.
+pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Color32, &str)]) {
     let widths: Vec<f32> = items
         .iter()
         .map(|(_, _, label)| {
@@ -887,7 +915,7 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
 }
 
 /// The selection; red while X waits for its second press.
-fn focus(painter: &egui::Painter, rect: Rect, closing: bool) {
+pub(super) fn focus(painter: &egui::Painter, rect: Rect, closing: bool) {
     let color = if closing { RED } else { ACCENT };
     painter.rect(
         rect,
@@ -976,13 +1004,13 @@ fn app_icon(painter: &egui::Painter, root: &egui::Context, rect: Rect, app: &App
 }
 
 /// Smoothly follows `target` (for the focus highlight and the scroll).
-fn glide(ui: &egui::Ui, id: &str, target: f32) -> f32 {
+pub(super) fn glide(ui: &egui::Ui, id: &str, target: f32) -> f32 {
     ui.ctx()
         .animate_value_with_time(egui::Id::new(id), target, 0.11)
 }
 
 /// Scroll offset that keeps the selected row (with some context) in view.
-fn scroll_for(row_top: f32, row_height: f32, view: f32, total: f32) -> f32 {
+pub(super) fn scroll_for(row_top: f32, row_height: f32, view: f32, total: f32) -> f32 {
     let max = (total - view).max(0.0);
     let context = 60.0;
     let wanted = (row_top + row_height + context - view).max(0.0);
@@ -994,7 +1022,7 @@ fn scroll_for(row_top: f32, row_height: f32, view: f32, total: f32) -> f32 {
     wanted.min(max)
 }
 
-fn elide(text: &str, max: usize) -> String {
+pub(super) fn elide(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }

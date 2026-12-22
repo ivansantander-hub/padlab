@@ -497,9 +497,11 @@ pub fn front(bundle: &str) {
 
 /// Built-in pad actions, by the id stored in `activity.json`; older files stored their Spanish
 /// labels, which are read as the same action.
-const BUILT_IN_ACTIONS: [(&str, &str); 5] = [
+const BUILT_IN_ACTIONS: [(&str, &str); 6] = [
     ("close", "Cerrar"),
     ("switcher", "Switcher"),
+    // Newer than the English ids: no old label.
+    ("claude_answer", "claude_answer"),
     ("claude_voice", "Voz de Claude"),
     ("jump_click", "Clic (modo salto)"),
     ("remove_session", "Eliminar sesión (Ctrl+X)"),
@@ -523,6 +525,7 @@ pub fn action_name(stored: &str) -> &str {
         "close" => t!("activity.action_close"),
         "switcher" => t!("activity.action_switcher"),
         "claude_voice" => t!("activity.action_claude_voice"),
+        "claude_answer" => t!("activity.action_claude_answer"),
         "jump_click" => t!("activity.action_jump_click"),
         "remove_session" => t!("controller.remove_session"),
         id => crate::keymap::shipped_label(id).unwrap_or(stored),

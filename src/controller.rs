@@ -146,8 +146,26 @@ pub struct Status {
     pub waiting: Vec<crate::claude_hooks::Waiting>,
     /// The last button pressed and what it did, for the on-screen label (button, action, when).
     pub hud: Option<(&'static str, String, Instant)>,
+    /// Every Claude Code session open, and the panel that answers them while it is open.
+    pub board: crate::sessions::Board,
+    pub panel: Option<crate::sessions::Panel>,
+    /// The board holds samples (`--panel`): do not mix in the real sessions.
+    pub sample_board: bool,
+    /// A session just started waiting for you: what the on-screen notice says.
+    pub notice: Option<(&'static str, String, Instant)>,
+    /// A session's terminal is in front to answer it by voice.
+    speak: Option<Speak>,
     /// The element the cursor last jumped to (drawn as a frame until the cursor leaves it).
     pub jump_target: Option<crate::jump::Target>,
+}
+
+/// Answering a session by voice from the panel.
+#[derive(Clone, Copy)]
+struct Speak {
+    /// When its terminal is ready to listen.
+    at: Instant,
+    /// The app to come back to once the answer is sent.
+    back: Option<i32>,
 }
 
 /// The button map shared with the engine; the app swaps in a new one after every edit.
@@ -178,10 +196,7 @@ impl Controller {
         crate::activity::start();
         // Reading the installed apps (and their icons) takes a moment: do it before LB needs them.
         thread::spawn(|| drop(crate::switcher::installed()));
-        let hooks_status = Arc::clone(&status);
-        crate::claude_hooks::listen(move |event, origin| {
-            report(&hooks_status, |s| on_claude(s, event, origin));
-        });
+        watch_claude(&status);
         Self {
             config,
             status,
@@ -246,6 +261,25 @@ impl Controller {
                 }
                 report(&status, |s| s.jump_target = found);
             }
+        });
+    }
+
+    /// Opens the Claude panel with sample sessions (`--panel`, to look at it): `--panel=risky`,
+    /// `question`, `done`, `many` or `empty` choose what it shows.
+    pub fn preview_panel(&self, flag: &str) {
+        let kind = flag.split_once('=').map_or("", |(_, k)| k);
+        report(&self.status, |s| {
+            s.sample_board = true;
+            s.board = crate::sessions::samples(kind);
+            let mut panel = crate::sessions::Panel::open(&s.board, Instant::now());
+            panel.step(match kind {
+                "question" => 1,
+                "risky" => 2,
+                "done" => 3,
+                _ => 0,
+            });
+            panel.refresh(&s.board, Instant::now());
+            s.panel = Some(panel);
         });
     }
 
@@ -630,12 +664,214 @@ const PICKER_HOLD: Duration = Duration::from_millis(250);
 /// How long a Claude mark lasts when nobody answers it.
 const WAITING_FOR: Duration = Duration::from_secs(12 * 3600);
 
-fn on_claude(
-    s: &mut Status,
-    event: crate::claude_hooks::Event,
-    origin: crate::claude_hooks::Origin,
-) {
+/// How soon a second tap on LB must come to open the Claude panel.
+const DOUBLE_LB: Duration = Duration::from_millis(280);
+
+/// How long the panel remembers where to go back to while you speak.
+const SPEAKING_FOR: Duration = Duration::from_secs(180);
+
+/// Reads which Claude sessions are open and brings the board (and the marks) up to date.
+fn sync_sessions(status: &Mutex<Status>) {
+    let listed = crate::sessions::registry();
+    report(status, |s| {
+        if s.sample_board {
+            return;
+        }
+        let now = crate::sessions::unix_ms();
+        let answered = s.board.sync(&listed, crate::claude_hooks::alive, now);
+        s.waiting.retain(|w| {
+            w.event != crate::claude_hooks::Event::NeedsInput
+                || !answered.contains(&w.origin.session)
+        });
+        if let Some(panel) = s.panel.as_mut() {
+            panel.refresh(&s.board, Instant::now());
+        }
+    });
+}
+
+fn open_panel(status: &Mutex<Status>) {
+    sync_sessions(status);
+    report(status, |s| {
+        s.notice = None;
+        s.error = None;
+        s.panel = Some(crate::sessions::Panel::open(&s.board, Instant::now()));
+    });
+}
+
+/// Listens to Claude Code's hooks and keeps the board of sessions up to date.
+fn watch_claude(status: &Arc<Mutex<Status>>) {
+    let hooks_status = Arc::clone(status);
+    let gone_status = Arc::clone(status);
+    crate::claude_hooks::listen(
+        move |message| {
+            let mut s = hooks_status.lock().ok()?;
+            on_claude(&mut s, message)
+        },
+        move |request| {
+            report(&gone_status, |s| {
+                if !s.sample_board {
+                    s.board.gone(request);
+                }
+            });
+        },
+    );
+    let sync_status = Arc::clone(status);
+    thread::Builder::new()
+        .name("claude-sessions".into())
+        .spawn(move || {
+            sync_sessions(&sync_status);
+            loop {
+                thread::sleep(Duration::from_millis(700));
+                let watching = sync_status
+                    .lock()
+                    .is_ok_and(|s| s.panel.is_some() || s.board.waiting() > 0);
+                if watching {
+                    sync_sessions(&sync_status);
+                }
+            }
+        })
+        .ok();
+}
+
+/// What the pad did while the Claude panel is open. Returns how to leave it, if so.
+fn panel_input(
+    status: &Mutex<Status>,
+    pressed: &[Control],
+    a_down: bool,
+    moved: i32,
+) -> Option<crate::sessions::Leave> {
+    let now = Instant::now();
+    let on = |control: Control| pressed.contains(&control);
+    let mut guard = status.lock().ok()?;
+    let s = &mut *guard;
+    let panel = s.panel.as_mut()?;
+    let board = &mut s.board;
+    let waiting = board.waiting();
+    panel.refresh(board, now);
+    panel.step(moved);
+    if on(Control::Rb) {
+        panel.next_waiting(board);
+    }
+    panel.refresh(board, now);
+    if on(Control::Left) {
+        panel.move_option(board, -1);
+    }
+    if on(Control::Right) {
+        panel.move_option(board, 1);
+    }
+    let mut leave = None;
+    if on(Control::B) || on(Control::Lb) {
+        leave = Some(crate::sessions::Leave::Close);
+    } else if on(Control::A) {
+        leave = panel.accept(board, now);
+    } else if on(Control::X) {
+        panel.reject(board, now);
+    } else if on(Control::Y) {
+        leave = panel.speak(board);
+    }
+    panel.holding(board, a_down, now);
+    if leave.is_some() {
+        s.panel = None;
+    }
+    if s.board.waiting() < waiting {
+        crate::activity::action("claude_answer", crate::activity::SWITCHER_SAVING);
+        // What was answered here no longer needs a mark in the switcher.
+        let board = &s.board;
+        s.waiting.retain(|w| {
+            w.event != crate::claude_hooks::Event::NeedsInput
+                || board
+                    .get(&w.origin.session)
+                    .is_none_or(|b| b.state() == crate::sessions::State::Waiting)
+        });
+    }
+    leave
+}
+
+/// Shows a session's terminal, opening one for a background session that has none. Returns its
+/// app and how long Claude takes there to listen to the keys.
+fn show_session(session: &crate::sessions::Session) -> (Result<i32, String>, Duration) {
+    let soon = Duration::from_millis(450);
+    let mut origin = crate::claude_hooks::origin_of(session.pid);
+    origin.terminal = origin.terminal.or_else(|| session.origin.terminal.clone());
+    if let Some(job) = &session.job {
+        let Some(pid) = crate::claude_hooks::showing(&job.arguments()) else {
+            let opened = crate::switcher::open_session(job, origin.terminal.as_deref());
+            return (opened, Duration::from_millis(3000));
+        };
+        origin = crate::claude_hooks::origin_of(pid);
+    }
+    (
+        crate::switcher::go_to_session(&origin, &session.folder),
+        soon,
+    )
+}
+
+/// Shows the session with this process id (`padlab show-session`).
+pub fn show_listed(pid: i32) -> Result<i32, String> {
+    let mut board = crate::sessions::Board::default();
+    let alive = crate::claude_hooks::alive;
+    board.sync(
+        &crate::sessions::registry(),
+        alive,
+        crate::sessions::unix_ms(),
+    );
+    let session = board.sessions.iter().find(|s| s.pid == pid);
+    session.map_or_else(
+        || Err(t!("switcher.session_without_window").into()),
+        |s| show_session(s).0,
+    )
+}
+
+/// Brings a session's terminal to the front, to look at it or (`speak`) to answer by voice.
+fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
+    let back = crate::switcher::frontmost().map(|(pid, _)| pid);
+    let session = status.lock().ok().and_then(|s| s.board.get(id).cloned());
+    let Some(session) = session else { return };
+    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
+    let status = Arc::clone(status);
+    thread::spawn(move || {
+        let (result, ready) = show_session(&session);
+        report(&status, |s| match result {
+            Ok(pid) => {
+                s.waiting.retain(|w| w.origin.session != session.id);
+                s.last = Some((t!("controller.switched").into(), Instant::now()));
+                s.error = None;
+                if speak {
+                    let text = t!("controller.speak_to_claude").to_string();
+                    s.notice = Some(("Y", text, Instant::now()));
+                    s.speak = Some(Speak {
+                        // The terminal takes a moment to take the keys (and Claude to close the
+                        // dialog that was set aside).
+                        at: Instant::now() + ready,
+                        back: back.filter(|b| *b != pid),
+                    });
+                }
+            }
+            Err(error) => {
+                s.notice = Some(("!", error.clone(), Instant::now()));
+                s.error = Some(error);
+            }
+        });
+    });
+}
+
+fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u64> {
     use crate::claude_hooks::{Event, Waiting};
+    if s.sample_board {
+        return None;
+    }
+    let request = s.board.on_message(&message, crate::sessions::unix_ms());
+    if let Some(panel) = s.panel.as_mut() {
+        panel.refresh(&s.board, Instant::now());
+    }
+    let (event, origin) = (message.event, message.origin);
+    if matches!(
+        event,
+        Event::Permission | Event::AgentStarted | Event::AgentStopped
+    ) {
+        // `Notification` follows if nobody answers in a few seconds: that one vibrates.
+        return request;
+    }
     // One mark per session (or per terminal, for hooks that do not say their session).
     s.waiting.retain(|w| {
         let same_session = !origin.session.is_empty() && w.origin.session == origin.session;
@@ -644,6 +880,12 @@ fn on_claude(
     });
     s.waiting.retain(|w| w.at.elapsed() < WAITING_FOR);
     if event != Event::Resumed {
+        if event == Event::NeedsInput
+            && let Some(session) = s.board.get(&origin.session)
+        {
+            let text = t!("controller.claude_waits", session = session.folder);
+            s.notice = Some(("LB LB", text, Instant::now()));
+        }
         s.waiting.push(Waiting {
             event,
             origin,
@@ -651,6 +893,7 @@ fn on_claude(
         });
         s.claude = Some(event);
     }
+    None
 }
 
 fn open_picker(status: &Arc<Mutex<Status>>) {
@@ -671,7 +914,7 @@ fn open_picker(status: &Arc<Mutex<Status>>) {
             let event = s
                 .waiting
                 .iter()
-                .filter(|w| w.origin.in_app(app.pid, &app.path))
+                .filter(|w| w.origin.in_app(app.pid, &app.bundle, &app.path))
                 .map(|w| w.event)
                 .max_by_key(|e| *e == crate::claude_hooks::Event::NeedsInput);
             if let Some(event) = event {
@@ -853,7 +1096,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut next_usage_check = Instant::now();
     // LB: a tap fires its binding on release; holding it opens the switcher.
     let mut lb_down: Option<Instant> = None;
+    // A first tap waits a moment for a second one, which opens the Claude panel.
+    let mut lb_tap: Option<Instant> = None;
     let mut picker_open = false;
+    let mut panel_open = false;
+    // Answering a session by voice: the app to come back to, since when, and when to go back.
+    let mut speaking: Option<(Option<i32>, Instant)> = None;
+    let mut go_back: Option<(i32, Instant)> = None;
     // LT / RT past half while the switcher is open (to jump once per pull).
     let (mut picker_lt, mut picker_rt) = (false, false);
     // The left stick as a d-pad while the switcher is open: the direction it is pushed, since
@@ -964,7 +1213,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 picker_open = false;
                 report(status, |s| s.picker = None);
             }
+            if panel_open {
+                panel_open = false;
+                report(status, |s| s.panel = None);
+            }
             lb_down = None;
+            lb_tap = None;
+            speaking = None;
+            go_back = None;
             if jump_mode {
                 jump_mode = false;
                 report(status, |s| {
@@ -1021,10 +1277,22 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         let layer = lt > 0.5;
         report(status, |s| s.layer = layer);
 
-        if pressed.contains(&Control::Lb) && !layer {
-            lb_down = Some(now);
+        if panel_open && status.lock().is_ok_and(|s| s.panel.is_none()) {
+            panel_open = false;
+        }
+        if pressed.contains(&Control::Lb) && !layer && !panel_open && !picker_open {
+            let second = lb_tap.take().is_some();
+            if second && voice_next.is_none() {
+                panel_open = true;
+                speaking = None;
+                open_panel(status);
+                pressed.retain(|c| *c != Control::Lb);
+            } else {
+                lb_down = Some(now);
+            }
         }
         if !picker_open
+            && !panel_open
             && held.contains(&Control::Lb)
             && lb_down.is_some_and(|since| now.duration_since(since) >= PICKER_HOLD)
         {
@@ -1033,7 +1301,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
             open_picker(status);
         }
-        if picker_open {
+        if picker_open || panel_open {
             // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
             let stick = (left_x, left_y);
             let magnitude = stick.0.abs().max(stick.1.abs());
@@ -1085,6 +1353,19 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     moved += if control == Control::Up { -1 } else { 1 };
                     next_repeat.insert(control, now + Duration::from_millis(90));
                 }
+            }
+            if panel_open {
+                let leave = panel_input(status, &pressed, held.contains(&Control::A), moved);
+                if let Some(leave) = leave {
+                    panel_open = false;
+                    stick_dir = None;
+                    match leave {
+                        crate::sessions::Leave::Close => {}
+                        crate::sessions::Leave::Go(id) => go_to_session(status, &id, false),
+                        crate::sessions::Leave::Speak(id) => go_to_session(status, &id, true),
+                    }
+                }
+                continue;
             }
             // The panel stays open once shown: A enters an app (or goes, inside it), B goes back
             // (or closes at the top), Y goes straight to the selected app, LB closes it.
@@ -1195,11 +1476,38 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             continue;
         }
 
+        // Answering from the panel: its terminal is in front, so Claude's voice starts by itself.
+        let start = status.lock().ok().and_then(|mut s| {
+            let due = s.speak.is_some_and(|p| now >= p.at);
+            if due { s.speak.take() } else { None }
+        });
+        if let Some(start) = start {
+            speaking = Some((start.back, now));
+        }
+        let voice_start = (start.is_some() && voice_next.is_none()).then_some(Control::Y);
+        if speaking.is_some_and(|(_, since)| now.duration_since(since) > SPEAKING_FOR)
+            || pressed.contains(&Control::B)
+        {
+            speaking = None;
+        }
+        // Sent with A: back to where you were.
+        if voice_next.is_none()
+            && pressed.contains(&Control::A)
+            && let Some((Some(back), _)) = speaking.take()
+        {
+            go_back = Some((back, now + Duration::from_millis(500)));
+        }
+        if let Some((back, _)) = go_back.filter(|(_, at)| now >= *at) {
+            go_back = None;
+            thread::spawn(move || drop(crate::switcher::activate(back)));
+        }
+
         // Claude voice toggle: starts or stops "holding" Space, then keeps the auto-repeat going.
-        for control in &pressed {
-            if profile
-                .action(*control, layer)
-                .is_some_and(|b| b.act == Act::VoiceToggle)
+        for control in pressed.iter().chain(voice_start.iter()) {
+            if voice_start == Some(*control)
+                || profile
+                    .action(*control, layer)
+                    .is_some_and(|b| b.act == Act::VoiceToggle)
             {
                 let on = voice_next.is_none();
                 let result = e.key(
@@ -1359,6 +1667,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 });
             };
 
+        // A single LB acts once the double-tap window has passed, or before any other button.
+        if lb_tap.is_some_and(|at| {
+            now.duration_since(at) >= DOUBLE_LB || pressed.iter().any(|c| *c != Control::Lb)
+        }) {
+            lb_tap = None;
+            run(Control::Lb, Direction::Press, None);
+        }
         // A single X in Orca dictates once the double-press window has passed.
         if x_pending.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
             x_pending = None;
@@ -1404,7 +1719,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
         for control in &released {
             if *control == Control::Lb && lb_down.take().is_some() {
-                run(*control, Direction::Press, None);
+                lb_tap = Some(now);
             } else if TOGGLE_PAIR.contains(control) {
                 if !combo_used {
                     run(*control, Direction::Press, None);
@@ -1474,6 +1789,65 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers a real Claude Code session with the pad's buttons. It needs a session whose hooks
+    /// run this build with the same HOME, so `scripts/test-claude-panel.py` starts both.
+    #[test]
+    #[ignore = "needs Claude Code: run scripts/test-claude-panel.py"]
+    fn answers_a_real_claude_session() {
+        let status = Arc::new(Mutex::new(Status::default()));
+        watch_claude(&status);
+        let wait = |what: &str, ready: &dyn Fn(&Status) -> bool| {
+            let end = Instant::now() + Duration::from_secs(50);
+            while !status.lock().is_ok_and(|s| ready(&s)) {
+                assert!(Instant::now() < end, "timed out: {what}");
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let asks = |s: &Status| s.board.sessions.iter().any(|x| x.request().is_some());
+        let press = |controls: &[Control]| {
+            open_panel(&status);
+            // The registry lists every session on this computer: go to the one that asks here.
+            report(&status, |s| {
+                let mine = s.board.sessions.iter().find(|x| x.request().is_some());
+                let id = mine.map(|x| x.id.clone()).unwrap_or_default();
+                if let Some(p) = s.panel.as_mut() {
+                    p.selected = p.order.iter().position(|o| *o == id).unwrap_or(0);
+                    p.refresh(&s.board, Instant::now());
+                }
+            });
+            thread::sleep(Duration::from_millis(600));
+            for control in controls {
+                panel_input(&status, &[*control], false, 0);
+            }
+        };
+        for step in std::env::var("PADLAB_TEST_STEPS")
+            .unwrap_or_default()
+            .split(',')
+        {
+            wait(step, &asks);
+            match step {
+                "approve" => press(&[Control::A]),
+                "reject" => press(&[Control::X]),
+                "second_option" => press(&[Control::Right, Control::A]),
+                // The script answers in the terminal: the request must leave by itself.
+                "terminal" => {
+                    println!("ANSWER IN TERMINAL");
+                    wait("the request to leave", &|s| !asks(s));
+                }
+                other => panic!("unknown step {other}"),
+            }
+            assert!(status.lock().is_ok_and(|s| !asks(&s)), "{step}");
+            println!("STEP DONE {step}");
+        }
+        wait("the turn to finish", &|s| {
+            s.board
+                .sessions
+                .iter()
+                .any(|x| x.state() == crate::sessions::State::Done && !x.message.is_empty())
+        });
+        println!("FINISHED");
+    }
 
     #[test]
     fn curve_has_a_deadzone_and_reaches_full_speed() {

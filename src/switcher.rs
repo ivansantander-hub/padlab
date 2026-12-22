@@ -422,7 +422,10 @@ impl Picker {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{activate, app_name, apps, close, entries, frontmost, go, installed, open, running};
+pub use mac::{
+    activate, app_name, apps, close, entries, frontmost, go, go_to_session, installed, open,
+    open_session, running,
+};
 
 /// The letter an app is filed under (accents and case folded: «Ópera» goes with O).
 pub fn initial(name: &str) -> char {
@@ -491,6 +494,16 @@ pub fn activate(_pid: i32) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn go(_target: &Target) -> Result<(), String> {
+    Err(t!("switcher.macos_only").into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, String> {
+    Err(t!("switcher.macos_only").into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_session(_: &crate::sessions::Job, _: Option<&str>) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
 }
 
@@ -1353,6 +1366,128 @@ return out"#
                 Err(t!("switcher.worktrees_not_closed").into())
             }
             Choice::Open(_) => Err(t!("switcher.app_not_open").into()),
+        }
+    }
+
+    /// Brings the terminal a Claude session runs in to the front; returns its app's pid. Orca,
+    /// Terminal and iTerm show the exact tab; other apps, the window named after the folder.
+    pub fn go_to_session(
+        origin: &crate::claude_hooks::Origin,
+        folder: &str,
+    ) -> Result<i32, String> {
+        let app = apps()
+            .into_iter()
+            .find(|a| origin.in_app(a.pid, &a.bundle, &a.path))
+            .ok_or_else(|| t!("switcher.session_without_window"))?;
+        if app.bundle == ORCA
+            && let Some(handle) = &origin.terminal
+        {
+            let target = Target::OrcaTerminal {
+                pid: app.pid,
+                handle: handle.clone(),
+            };
+            if go(&target).is_ok() {
+                return Ok(app.pid);
+            }
+        }
+        let tty = origin
+            .pids
+            .first()
+            .and_then(|p| crate::claude_hooks::tty(*p));
+        if let Some(tty) = tty
+            && let Some(script) = tab_by_tty(&app.bundle, &tty)
+            && osascript(&script).is_ok_and(|out| out.trim() == "found")
+        {
+            activate(app.pid)?;
+            return Ok(app.pid);
+        }
+        let window = windows(&app)
+            .into_iter()
+            .find(|w| !folder.is_empty() && w.label.contains(folder));
+        match window {
+            Some(window) => go(&window.target)?,
+            None => activate(app.pid)?,
+        }
+        Ok(app.pid)
+    }
+
+    /// Opens a background session in a new terminal tab: in Orca when it was started there and
+    /// Orca is open (`terminal` is its handle), else in Terminal. Returns the app's pid.
+    pub fn open_session(job: &crate::sessions::Job, terminal: Option<&str>) -> Result<i32, String> {
+        let command = job.command();
+        if let Some(handle) = terminal
+            && let Some(app) = apps().into_iter().find(|a| a.bundle == ORCA)
+            && orca_tab(app.pid, handle, &job.cwd, &command).is_ok()
+        {
+            activate(app.pid)?;
+            return Ok(app.pid);
+        }
+        let quoted = command.replace('\\', "\\\\").replace('"', "\\\"");
+        osascript(&format!(
+            "tell application \"Terminal\"\n  activate\n  do script \"{quoted}\"\nend tell"
+        ))?;
+        let app = apps()
+            .into_iter()
+            .find(|a| a.bundle == "com.apple.Terminal")
+            .ok_or_else(|| t!("switcher.session_without_window"))?;
+        activate(app.pid)?;
+        Ok(app.pid)
+    }
+
+    /// A new Orca tab running `command`, in the worktree of the terminal `handle`.
+    fn orca_tab(pid: i32, handle: &str, cwd: &str, command: &str) -> Result<(), String> {
+        let list = orca(pid, &["terminal", "list", "--json"])?;
+        let list: serde_json::Value = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+        let worktree = list["result"]["terminals"]
+            .as_array()
+            .and_then(|l| l.iter().find(|t| t["handle"] == handle))
+            .and_then(|t| t["worktreeId"].as_str())
+            .map_or_else(|| format!("path:{cwd}"), |id| format!("id:{id}"));
+        let create = [
+            "terminal",
+            "create",
+            "--worktree",
+            &worktree,
+            "--command",
+            command,
+            "--focus",
+        ];
+        orca(pid, &create).map(drop)
+    }
+
+    /// Selects the tab with this terminal device, in the terminals that can be asked for it.
+    fn tab_by_tty(bundle: &str, tty: &str) -> Option<String> {
+        match bundle {
+            "com.apple.Terminal" => Some(format!(
+                r#"tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is "{tty}" then
+        set selected of t to true
+        set index of w to 1
+        return "found"
+      end if
+    end repeat
+  end repeat
+end tell"#
+            )),
+            "com.googlecode.iterm2" => Some(format!(
+                r#"tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        if tty of s is "{tty}" then
+          select w
+          select t
+          select s
+          return "found"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell"#
+            )),
+            _ => None,
         }
     }
 
