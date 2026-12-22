@@ -254,9 +254,9 @@ impl Controller {
         let status = Arc::clone(&self.status);
         thread::spawn(move || {
             for (button, action) in [
-                ("A", "Enter · enviar o aceptar"),
-                ("Y", "Voz de Claude: escuchando"),
-                ("RB", "Tab · autocompletar"),
+                ("A", t!("controller.preview_hud_enter")),
+                ("Y", t!("controller.claude_voice_listening")),
+                ("RB", t!("controller.preview_hud_tab")),
             ] {
                 thread::sleep(Duration::from_millis(1500));
                 report(&status, |s| {
@@ -404,9 +404,9 @@ fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputR
         unsafe {
             let probe = CGEventCreate(std::ptr::null());
             if probe.is_null() {
-                return Err(enigo::InputError::Simulate(
-                    "no se pudo leer la posición del mouse",
-                ));
+                return Err(enigo::InputError::Simulate(t!(
+                    "controller.mouse_position_failed"
+                )));
             }
             let here = CGEventGetLocation(probe);
             CFRelease(probe);
@@ -431,7 +431,9 @@ fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputR
             let kind = if dragging { LEFT_DRAGGED } else { MOUSE_MOVED };
             let event = CGEventCreateMouseEvent(std::ptr::null(), kind, dest, 0);
             if event.is_null() {
-                return Err(enigo::InputError::Simulate("no se pudo mover el mouse"));
+                return Err(enigo::InputError::Simulate(t!(
+                    "controller.mouse_move_failed"
+                )));
             }
             CGEventSetIntegerValueField(event, DELTA_X, i64::from(dx));
             CGEventSetIntegerValueField(event, DELTA_Y, i64::from(dy));
@@ -522,7 +524,7 @@ fn chord(enigo: &mut Enigo, key: Key, mods: &[Key]) -> enigo::InputResult<()> {
 }
 
 fn named(name: &str) -> Result<Key, String> {
-    crate::keymap::to_key(name).ok_or_else(|| format!("Tecla desconocida: {name}"))
+    crate::keymap::to_key(name).ok_or_else(|| t!("controller.unknown_key", name = name))
 }
 
 fn mouse_button(button: Click) -> MouseButton {
@@ -741,7 +743,7 @@ fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
                     thread::sleep(Duration::from_millis(100));
                 }
                 if crate::switcher::running(*pid) {
-                    result = Err("La app pide confirmación antes de cerrarse".into());
+                    result = Err(t!("controller.app_asks_before_closing").into());
                 } else {
                     gone_app = Some(*pid);
                 }
@@ -753,7 +755,7 @@ fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
         report(&status, |s| {
             match &result {
                 Ok(()) => {
-                    s.last = Some(("Cerrado".into(), Instant::now()));
+                    s.last = Some((t!("controller.closed").into(), Instant::now()));
                     s.error = None;
                 }
                 Err(error) => s.error = Some(error.clone()),
@@ -804,7 +806,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
         };
         report(&status, |s| match result {
             Ok(()) => {
-                s.last = Some(("Cambiado".into(), Instant::now()));
+                s.last = Some((t!("controller.switched").into(), Instant::now()));
                 s.error = None;
             }
             Err(error) => s.error = Some(error),
@@ -980,10 +982,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     request_accessibility();
                 }
                 report(status, |s| {
-                    s.error = Some(
-                        "Falta el permiso de Accesibilidad para pulsar teclas y mover el mouse."
-                            .into(),
-                    );
+                    s.error = Some(t!("controller.accessibility_missing").into());
                 });
                 thread::sleep(Duration::from_secs(1));
                 continue;
@@ -998,7 +997,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 Err(error) => {
                     report(status, |s| {
-                        s.error = Some(format!("No se pudo controlar el teclado: {error}"))
+                        s.error = Some(t!("controller.keyboard_failed", error = error))
                     });
                     thread::sleep(Duration::from_secs(1));
                     continue;
@@ -1222,9 +1221,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     s.voice = on;
                     s.voice_changed = Some(on);
                     let label = if on {
-                        "Voz de Claude: escuchando"
+                        t!("controller.claude_voice_listening")
                     } else {
-                        "Voz de Claude: detenida"
+                        t!("controller.claude_voice_stopped")
                     };
                     s.last = Some((label.to_string(), now));
                     s.hud = Some((control.label(), label.to_string(), now));
@@ -1247,9 +1246,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         if pressed.iter().any(toggles_jump) {
             jump_mode = !jump_mode;
             let label = if jump_mode {
-                "Modo salto: cruceta para saltar, A clic, B salir"
+                t!("controller.jump_mode_on")
             } else {
-                "Modo salto apagado"
+                t!("controller.jump_mode_off")
             };
             report(status, |s| {
                 s.jump = jump_mode;
@@ -1265,7 +1264,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 report(status, |s| {
                     s.jump = false;
                     s.jump_target = None;
-                    s.last = Some(("Modo salto apagado".into(), now));
+                    s.last = Some((t!("controller.jump_mode_off").into(), now));
                 });
             }
             if pressed.contains(&Control::A) {
@@ -1273,7 +1272,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 crate::activity::action("Clic (modo salto)", 0.0);
                 report(status, |s| {
                     s.jump_target = None;
-                    s.last = Some(("Clic".into(), now));
+                    s.last = Some((t!("controller.click").into(), now));
                     s.error = result.err().map(|e| e.to_string());
                 });
             }
@@ -1313,7 +1312,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 report(status, |s| {
                     s.jump_target = found;
                     if found.is_none() {
-                        s.last = Some(("Nada más en esa dirección".into(), now));
+                        s.last = Some((t!("controller.nothing_that_way").into(), now));
                     }
                 });
             }
@@ -1376,7 +1375,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     run(
                         *control,
                         Direction::Press,
-                        Some((remove, "Eliminar sesión (Ctrl+X)".into())),
+                        Some((remove, t!("controller.remove_session").into())),
                     );
                 } else {
                     x_pending = Some(now);

@@ -39,7 +39,7 @@ fn post_shortcut(key: u16, flags: u64) -> Result<(), String> {
         unsafe {
             let event = CGEventCreateKeyboardEvent(std::ptr::null(), key, down);
             if event.is_null() {
-                return Err("no se pudo crear el atajo".into());
+                return Err(t!("dictation_mac.shortcut_failed").into());
             }
             CGEventSetFlags(event, flags);
             CGEventPost(HID_TAP, event);

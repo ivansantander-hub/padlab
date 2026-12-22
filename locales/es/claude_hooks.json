@@ -1,1 +1,6 @@
-{}
+{
+  "invalid_json": "{path} no es JSON válido: {error}",
+  "read_failed": "No se pudo leer {path}: {error}",
+  "write_failed": "No se pudo guardar {path}: {error}",
+  "executable_not_found": "No se encontró la ruta de PadLab."
+}

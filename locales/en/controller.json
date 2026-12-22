@@ -1,1 +1,19 @@
-{}
+{
+  "preview_hud_enter": "Enter · send or accept",
+  "preview_hud_tab": "Tab · autocomplete",
+  "claude_voice_listening": "Claude voice: listening",
+  "claude_voice_stopped": "Claude voice: stopped",
+  "mouse_position_failed": "couldn't read the mouse position",
+  "mouse_move_failed": "couldn't move the mouse",
+  "unknown_key": "Unknown key: {name}",
+  "app_asks_before_closing": "The app asks for confirmation before closing",
+  "closed": "Closed",
+  "switched": "Switched",
+  "accessibility_missing": "Accessibility permission is needed to press keys and move the mouse.",
+  "keyboard_failed": "Couldn't control the keyboard: {error}",
+  "jump_mode_on": "Jump mode: d-pad to jump, A click, B exit",
+  "jump_mode_off": "Jump mode off",
+  "click": "Click",
+  "nothing_that_way": "Nothing else in that direction",
+  "remove_session": "Remove session (Ctrl+X)"
+}

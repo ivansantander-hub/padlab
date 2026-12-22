@@ -1,1 +1,24 @@
-{}
+{
+  "untitled_window": "Window {number}",
+  "untitled_terminal": "Terminal",
+  "minimized": "minimized",
+  "close_app": "Close the app",
+  "close_window": "Close the window",
+  "close_tab": "Close the tab",
+  "close_terminal": "Close the terminal",
+  "open_macos_only": "opening apps from the switcher is only available on macOS",
+  "close_macos_only": "closing from the switcher is only available on macOS",
+  "macos_only": "the switcher is only available on macOS",
+  "orca_cli_not_found": "can't find Orca's command-line tool",
+  "app_gone": "that app is no longer open",
+  "activate_refused": "macOS didn't let the app come to the front",
+  "cannot_close_padlab": "PadLab can't be closed from its own switcher",
+  "app_refused_to_close": "the app refused to close",
+  "window_gone": "that window no longer exists",
+  "window_has_no_close_button": "this window has no close button",
+  "window_close_failed": "couldn't close the window",
+  "unknown_browser": "unknown browser",
+  "worktrees_not_closed": "worktrees aren't closed from here",
+  "app_not_open": "that app isn't open",
+  "app_no_longer_open": "the app is no longer open"
+}

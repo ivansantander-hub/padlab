@@ -55,22 +55,22 @@ pub fn voice(on: bool) {
 pub fn apply(on: bool) -> &'static str {
     if on {
         if !mac::media_playing() {
-            return "nada sonando";
+            return "nothing playing";
         }
         mac::play_pause();
         if let Ok(mut paused) = PAUSED.lock() {
             *paused = Some(Instant::now());
         }
-        "pausado"
+        "paused"
     } else {
         let Some(since) = PAUSED.lock().ok().and_then(|mut p| p.take()) else {
-            return "no lo pausó PadLab";
+            return "not paused by PadLab";
         };
         if since.elapsed() > SETTLE && mac::media_playing() {
-            return "ya sonaba otra vez";
+            return "already playing again";
         }
         mac::play_pause();
-        "reanudado"
+        "resumed"
     }
 }
 

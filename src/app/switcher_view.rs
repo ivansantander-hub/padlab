@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 
 use crate::claude_hooks::Event as ClaudeEvent;
-use crate::switcher::{AppInfo, Entry, ICON, Picker, Target};
+use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
 use crate::ui::theme::{
     self, ACCENT, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
 };
@@ -76,7 +76,7 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("action-hud"),
         overlay(
-            "PadLab · acción",
+            t!("switcher_view.window_title_action"),
             Pos2::new(monitor.x - size.x - 18.0, 40.0),
             size,
         ),
@@ -128,7 +128,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("jump-badge"),
         overlay(
-            "PadLab · modo salto",
+            t!("switcher_view.window_title_jump"),
             Pos2::new((monitor.x - badge.x) / 2.0, 34.0),
             badge,
         ),
@@ -153,7 +153,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
                     painter.text(
                         Pos2::new(rect.min.x + 36.0, rect.center().y),
                         Align2::LEFT_CENTER,
-                        "Modo salto · cruceta salta · A clic · B o R3 salir",
+                        t!("switcher_view.jump_badge"),
                         theme::semibold(13.0),
                         TEXT,
                     );
@@ -177,7 +177,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
     );
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("jump-frame"),
-        overlay("PadLab · elemento", position, size),
+        overlay(t!("switcher_view.window_title_element"), position, size),
         |ctx, _| {
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
@@ -207,7 +207,7 @@ pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
     let root = ctx.clone();
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("switcher"),
-        overlay("PadLab · cambiar", position, size),
+        overlay(t!("switcher_view.window_title_switcher"), position, size),
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
@@ -272,9 +272,17 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
         None => {
             let opening = app.is_some_and(AppInfo::is_closed);
             let (eyebrow, title, count) = if opening {
-                ("ABRIR", "Apps sin abrir", picker.apps.len() - picker.closed)
+                (
+                    t!("switcher_view.open_eyebrow"),
+                    t!("switcher_view.closed_apps"),
+                    picker.apps.len() - picker.closed,
+                )
             } else {
-                ("CAMBIAR A", "Apps abiertas", picker.closed)
+                (
+                    t!("switcher_view.switch_eyebrow"),
+                    t!("switcher_view.open_apps"),
+                    picker.closed,
+                )
             };
             painter.text(
                 Pos2::new(left, rect.min.y + 22.0),
@@ -302,7 +310,7 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
             painter.text(
                 Pos2::new(left, rect.min.y + 22.0),
                 Align2::LEFT_CENTER,
-                "APPS  ›",
+                t!("switcher_view.apps_breadcrumb"),
                 theme::semibold(11.0),
                 FAINT,
             );
@@ -327,21 +335,24 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
     }
 }
 
-/// What an app holds, for its row: «9 pestañas», «3 ventanas», «4 terminales · 6 worktrees».
+/// What an app holds, for its row: "9 tabs", "3 windows", "4 terminals · 6 worktrees".
 fn summary(list: &[Entry]) -> String {
-    let count = |kind: &str| list.iter().filter(|e| e.kind == kind).count();
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let count = |kind: EntryKind| list.iter().filter(|e| e.kind == kind).count();
     let mut parts = Vec::new();
-    for (kind, one, many) in [
-        ("Pestaña", "pestaña", "pestañas"),
-        ("Terminal", "terminal", "terminales"),
-        ("Worktree", "worktree", "worktrees"),
-        ("Ventana", "ventana", "ventanas"),
+    for kind in [
+        EntryKind::Tab,
+        EntryKind::Terminal,
+        EntryKind::Worktree,
+        EntryKind::Window,
     ] {
         let n = count(kind);
         if n > 0 {
-            parts.push(plural(n, one, many));
+            parts.push(match kind {
+                EntryKind::Tab => crate::i18n::plural("switcher_view.tabs", n),
+                EntryKind::Terminal => crate::i18n::plural("switcher_view.terminals", n),
+                EntryKind::Worktree => crate::i18n::plural("switcher_view.worktrees", n),
+                EntryKind::Window => crate::i18n::plural("switcher_view.windows", n),
+            });
         }
     }
     parts.join(" · ")
@@ -411,11 +422,12 @@ fn draw_apps(
                 zone_divider(&clip, row, title);
             }
             if selected {
-                let tag = clip.layout_no_wrap("abrir".into(), theme::semibold(10.5), GREEN);
+                let open = t!("switcher_view.open_tag");
+                let tag = clip.layout_no_wrap(open.into(), theme::semibold(10.5), GREEN);
                 pill(
                     &clip,
                     Pos2::new(row.max.x - 24.0 - tag.size().x, row.center().y),
-                    "abrir",
+                    open,
                     GREEN,
                 );
             }
@@ -426,7 +438,7 @@ fn draw_apps(
             after = pill(
                 &clip,
                 Pos2::new(after + 10.0, row.center().y),
-                "en uso",
+                t!("switcher_view.in_use"),
                 FAINT,
             )
             .max
@@ -497,7 +509,7 @@ fn draw_index(painter: &egui::Painter, list: Rect, picker: &Picker) {
     painter.text(
         Pos2::new(list.center().x, list.min.y + 22.0),
         Align2::CENTER_CENTER,
-        "Ir a la letra",
+        t!("switcher_view.go_to_letter"),
         theme::semibold(14.0),
         MUTED,
     );
@@ -559,9 +571,11 @@ fn items(list: &[Entry]) -> Vec<Item> {
         .unwrap_or(1);
     let section = |e: &Entry| -> Option<String> {
         match e.target {
-            Target::Tab { window, .. } if windows > 1 => Some(format!("Ventana {window}")),
-            Target::OrcaTerminal { .. } => Some("Terminales".into()),
-            Target::OrcaWorktree { .. } => Some("Worktrees".into()),
+            Target::Tab { window, .. } if windows > 1 => {
+                Some(t!("switcher_view.window_number", number = window))
+            }
+            Target::OrcaTerminal { .. } => Some(t!("switcher_view.terminals_section").into()),
+            Target::OrcaWorktree { .. } => Some(t!("switcher_view.worktrees_section").into()),
             _ => None,
         }
     };
@@ -655,7 +669,8 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
         if selected { TEXT } else { MUTED },
     );
     let x = glyph.max.x + 14.0;
-    let two_lines = !entry.detail.is_empty();
+    let subtitle = entry.subtitle();
+    let two_lines = !subtitle.is_empty();
     let title_y = if two_lines {
         row.center().y - 9.0
     } else {
@@ -664,7 +679,7 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
     let title = painter.text(
         Pos2::new(x, title_y),
         Align2::LEFT_CENTER,
-        elide(&entry.label, 52),
+        elide(&entry.title(), 52),
         theme::semibold(14.5),
         if selected { TEXT } else { MUTED },
     );
@@ -672,14 +687,14 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
         painter.text(
             Pos2::new(x, row.center().y + 10.0),
             Align2::LEFT_CENTER,
-            elide(&entry.detail, 60),
+            elide(&subtitle, 60),
             theme::regular(12.0),
             FAINT,
         );
     }
     if entry.current {
         let at = Pos2::new(row.max.x - 14.0, title.center().y);
-        pill_right(painter, at, "actual", ACCENT);
+        pill_right(painter, at, t!("switcher_view.current"), ACCENT);
     }
     if let Some(event) = entry.claude {
         let _ = claude_pill(
@@ -690,11 +705,16 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
     }
 }
 
-/// «Claude te espera» or «Claude terminó» next to an app or a terminal.
+/// "Claude is waiting" or "Claude finished" next to an app or a terminal.
 fn claude_pill(painter: &egui::Painter, left_center: Pos2, event: ClaudeEvent) -> Rect {
     match event {
-        ClaudeEvent::NeedsInput => pill(painter, left_center, "Claude te espera", AMBER),
-        _ => pill(painter, left_center, "Claude terminó", GREEN),
+        ClaudeEvent::NeedsInput => pill(
+            painter,
+            left_center,
+            t!("switcher_view.claude_waiting"),
+            AMBER,
+        ),
+        _ => pill(painter, left_center, t!("switcher_view.claude_done"), GREEN),
     }
 }
 
@@ -704,13 +724,13 @@ fn zone_title(picker: &Picker, i: usize) -> Option<&'static str> {
     if i >= picker.apps.len() {
         None
     } else if i == picker.closed && picker.closed < picker.alphabet {
-        Some("Para abrir · las que usas")
+        Some(t!("switcher_view.zone_closed_used"))
     } else if i == picker.alphabet {
-        Some("Para abrir · todas, de la A a la Z")
+        Some(t!("switcher_view.zone_closed_all"))
     } else if i == frequent && frequent < rest && frequent < picker.closed {
-        Some("Frecuentes")
+        Some(t!("switcher_view.zone_frequent"))
     } else if i == rest && rest > 2 && rest < picker.closed {
-        Some("Otras")
+        Some(t!("switcher_view.zone_other"))
     } else {
         None
     }
@@ -777,25 +797,36 @@ fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color
 /// The controls, drawn as the pad's buttons in their colors.
 fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     let has_inside = picker.selected_entries().is_some_and(|l| !l.is_empty());
-    let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, "Mover")];
+    let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, t!("switcher_view.legend_move"))];
     let opening = !picker.in_entries && picker.selected_app().is_some_and(AppInfo::is_closed);
     if picker.index.is_some() {
-        items.push(("A", GREEN, "Ir a la letra"));
-        items.push(("B", RED, "Cerrar letras"));
+        items.push(("A", GREEN, t!("switcher_view.go_to_letter")));
+        items.push(("B", RED, t!("switcher_view.legend_close_letters")));
     } else if opening {
-        items.push(("A", GREEN, "Abrir"));
-        items.push(("DL", MUTED, "Letras"));
-        items.push(("B", RED, "Salir"));
+        items.push(("A", GREEN, t!("switcher_view.legend_open")));
+        items.push(("DL", MUTED, t!("switcher_view.legend_letters")));
+        items.push(("B", RED, t!("switcher_view.legend_exit")));
     } else if picker.armed(std::time::Instant::now()) {
-        items = vec![("X", RED, "Otra vez para cerrar"), ("B", MUTED, "Cancelar")];
+        items = vec![
+            ("X", RED, t!("switcher_view.legend_again_to_close")),
+            ("B", MUTED, t!("switcher_view.legend_cancel")),
+        ];
     } else if picker.in_entries {
-        items.push(("A", GREEN, "Ir"));
-        items.push(("B", RED, "Atrás"));
-        items.push(("Y", AMBER, "Ir a la app"));
+        items.push(("A", GREEN, t!("switcher_view.legend_go")));
+        items.push(("B", RED, t!("switcher_view.legend_back")));
+        items.push(("Y", AMBER, t!("switcher_view.legend_go_to_app")));
     } else {
-        items.push(("A", GREEN, if has_inside { "Entrar" } else { "Ir" }));
-        items.push(("Y", AMBER, "Ir a la app"));
-        items.push(("B", RED, "Salir"));
+        items.push((
+            "A",
+            GREEN,
+            if has_inside {
+                t!("switcher_view.legend_enter")
+            } else {
+                t!("switcher_view.legend_go")
+            },
+        ));
+        items.push(("Y", AMBER, t!("switcher_view.legend_go_to_app")));
+        items.push(("B", RED, t!("switcher_view.legend_exit")));
     }
     if !picker.armed(std::time::Instant::now())
         && let Some((_, label)) = picker.closable()
@@ -803,7 +834,7 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
         items.push(("X", BLUE, label));
     }
     if picker.closed < picker.apps.len() && !picker.in_entries && picker.index.is_none() {
-        items.push(("LT", MUTED, "RT saltar"));
+        items.push(("LT", MUTED, t!("switcher_view.legend_jump")));
     }
     // Measure, then center the whole row.
     let widths: Vec<f32> = items
@@ -979,8 +1010,9 @@ mod tests {
     fn groups_tabs_by_window_only_when_there_are_several() {
         let tab = |window: usize| Entry {
             label: String::new(),
-            kind: "Pestaña",
+            kind: EntryKind::Tab,
             detail: String::new(),
+            minimized: false,
             current: false,
             claude: None,
             target: Target::Tab {

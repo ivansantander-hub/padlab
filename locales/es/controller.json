@@ -1,1 +1,19 @@
-{}
+{
+  "preview_hud_enter": "Enter · enviar o aceptar",
+  "preview_hud_tab": "Tab · autocompletar",
+  "claude_voice_listening": "Voz de Claude: escuchando",
+  "claude_voice_stopped": "Voz de Claude: detenida",
+  "mouse_position_failed": "no se pudo leer la posición del mouse",
+  "mouse_move_failed": "no se pudo mover el mouse",
+  "unknown_key": "Tecla desconocida: {name}",
+  "app_asks_before_closing": "La app pide confirmación antes de cerrarse",
+  "closed": "Cerrado",
+  "switched": "Cambiado",
+  "accessibility_missing": "Falta el permiso de Accesibilidad para pulsar teclas y mover el mouse.",
+  "keyboard_failed": "No se pudo controlar el teclado: {error}",
+  "jump_mode_on": "Modo salto: cruceta para saltar, A clic, B salir",
+  "jump_mode_off": "Modo salto apagado",
+  "click": "Clic",
+  "nothing_that_way": "Nada más en esa dirección",
+  "remove_session": "Eliminar sesión (Ctrl+X)"
+}

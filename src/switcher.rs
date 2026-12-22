@@ -65,16 +65,65 @@ impl Target {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
+    /// The name the system gives it (window or tab title, terminal title…); empty when it has
+    /// none, and [`Entry::title`] shows a translated fallback instead.
     pub label: String,
-    /// A short tag shown before the label: «Ventana», «Pestaña», «Terminal», «Worktree».
-    pub kind: &'static str,
+    pub kind: EntryKind,
     /// Extra context shown in a fainter color (the tab's site, the terminal's workspace…).
     pub detail: String,
+    /// A window that is minimized (shown as a translated note under its title).
+    pub minimized: bool,
     /// This entry is what the app is showing right now.
     pub current: bool,
     /// A Claude session in this entry finished or needs you.
     pub claude: Option<crate::claude_hooks::Event>,
     pub target: Target,
+}
+
+/// What an entry is. Stored as an id; the interface translates it when drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Window,
+    Tab,
+    Terminal,
+    Worktree,
+}
+
+impl std::fmt::Display for EntryKind {
+    /// The English id, for logs and the command line.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Window => "window",
+            Self::Tab => "tab",
+            Self::Terminal => "terminal",
+            Self::Worktree => "worktree",
+        })
+    }
+}
+
+impl Entry {
+    /// The title to show: the system's name, or a translated fallback when it has none.
+    pub fn title(&self) -> std::borrow::Cow<'_, str> {
+        if !self.label.is_empty() {
+            return self.label.as_str().into();
+        }
+        match (&self.target, self.kind) {
+            (Target::Window { index, .. }, _) => {
+                t!("switcher.untitled_window", number = index + 1).into()
+            }
+            (_, EntryKind::Terminal) => t!("switcher.untitled_terminal").into(),
+            _ => std::borrow::Cow::Borrowed(""),
+        }
+    }
+
+    /// The fainter second line: the detail, or a translated note for a minimized window.
+    pub fn subtitle(&self) -> std::borrow::Cow<'_, str> {
+        if self.minimized {
+            t!("switcher.minimized").into()
+        } else {
+            self.detail.as_str().into()
+        }
+    }
 }
 
 /// What the LB panel shows and where its selection is. Lives in the controller mode status so the UI can
@@ -301,10 +350,10 @@ impl Picker {
         let choice = self.choice()?;
         let label = match &choice {
             Choice::Open(_) => return None,
-            Choice::App(_) => "Cerrar la app",
-            Choice::Entry(Target::Window { .. }) => "Cerrar la ventana",
-            Choice::Entry(Target::Tab { .. }) => "Cerrar la pestaña",
-            Choice::Entry(Target::OrcaTerminal { .. }) => "Cerrar la terminal",
+            Choice::App(_) => t!("switcher.close_app"),
+            Choice::Entry(Target::Window { .. }) => t!("switcher.close_window"),
+            Choice::Entry(Target::Tab { .. }) => t!("switcher.close_tab"),
+            Choice::Entry(Target::OrcaTerminal { .. }) => t!("switcher.close_terminal"),
             Choice::Entry(Target::OrcaWorktree { .. }) => return None,
         };
         Some((choice, label))
@@ -400,7 +449,7 @@ pub fn installed() -> Vec<AppInfo> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn open(_path: &str) -> Result<(), String> {
-    Err("abrir apps desde el selector solo está disponible en macOS".into())
+    Err(t!("switcher.open_macos_only").into())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -415,7 +464,7 @@ pub fn running(_pid: i32) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn close(_choice: &Choice) -> Result<(), String> {
-    Err("cerrar desde el selector solo está disponible en macOS".into())
+    Err(t!("switcher.close_macos_only").into())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -435,12 +484,12 @@ pub fn entries(_app: &AppInfo) -> Vec<Entry> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn activate(_pid: i32) -> Result<(), String> {
-    Err("el selector solo está disponible en macOS".into())
+    Err(t!("switcher.macos_only").into())
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn go(_target: &Target) -> Result<(), String> {
-    Err("el selector solo está disponible en macOS".into())
+    Err(t!("switcher.macos_only").into())
 }
 
 /// Bundle id → AppleScript name of the browsers whose tabs are listed.
@@ -469,8 +518,9 @@ fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
                 } else {
                     title
                 },
-                kind: "Pestaña",
+                kind: EntryKind::Tab,
                 detail: site(url),
+                minimized: false,
                 current: active && window == 1,
                 claude: None,
                 target: Target::Tab {
@@ -515,9 +565,10 @@ fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
                 continue;
             };
             out.push(Entry {
-                label: t["title"].as_str().unwrap_or("Terminal").to_string(),
-                kind: "Terminal",
+                label: t["title"].as_str().unwrap_or_default().to_string(),
+                kind: EntryKind::Terminal,
                 detail: folder(t["worktreePath"].as_str().unwrap_or("")),
+                minimized: false,
                 current: false,
                 claude: None,
                 target: Target::OrcaTerminal {
@@ -539,8 +590,9 @@ fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
             let name = w["displayName"].as_str().unwrap_or("").to_string();
             out.push(Entry {
                 label: if name.is_empty() { folder(path) } else { name },
-                kind: "Worktree",
+                kind: EntryKind::Worktree,
                 detail: folder(path),
+                minimized: false,
                 current: false,
                 claude: None,
                 target: Target::OrcaWorktree {
@@ -564,7 +616,8 @@ mod mac {
     use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
     use super::{
-        AppInfo, CHROMIUM, Choice, Entry, ICON, ORCA, SAFARI, Target, parse_orca, parse_tabs,
+        AppInfo, CHROMIUM, Choice, Entry, EntryKind, ICON, ORCA, SAFARI, Target, parse_orca,
+        parse_tabs,
     };
 
     type CFTypeRef = *const c_void;
@@ -997,17 +1050,10 @@ mod mac {
                 let title = string_attribute(w.0, "AXTitle");
                 let minimized = bool_attribute(w.0, "AXMinimized");
                 Entry {
-                    label: if title.is_empty() {
-                        format!("Ventana {}", index + 1)
-                    } else {
-                        title.clone()
-                    },
-                    kind: "Ventana",
-                    detail: if minimized {
-                        "minimizada".into()
-                    } else {
-                        String::new()
-                    },
+                    label: title.clone(),
+                    kind: EntryKind::Window,
+                    detail: String::new(),
+                    minimized,
                     current: index == 0,
                     claude: None,
                     target: Target::Window {
@@ -1091,7 +1137,7 @@ return out"#
     }
 
     fn orca(pid: i32, args: &[&str]) -> Result<String, String> {
-        let cli = orca_cli(pid).ok_or("no encuentro la línea de comandos de Orca")?;
+        let cli = orca_cli(pid).ok_or_else(|| t!("switcher.orca_cli_not_found"))?;
         let out = Command::new(cli)
             .args(args)
             .current_dir(std::env::temp_dir())
@@ -1215,7 +1261,7 @@ return out"#
         if became_front(pid, 250) {
             return Ok(());
         }
-        let bundle = bundle.ok_or("la app ya no está abierta")?;
+        let bundle = bundle.ok_or_else(|| t!("switcher.app_no_longer_open"))?;
         Command::new("/usr/bin/open")
             .args(["-b", &bundle])
             .status()
@@ -1223,7 +1269,7 @@ return out"#
         if became_front(pid, 1500) {
             Ok(())
         } else {
-            Err("macOS no dejó traer la app al frente".into())
+            Err(t!("switcher.activate_refused").into())
         }
     }
 
@@ -1250,7 +1296,7 @@ return out"#
         match choice {
             Choice::App(pid) => {
                 if u32::try_from(*pid).ok() == Some(std::process::id()) {
-                    return Err("PadLab no se cierra desde su propio selector".into());
+                    return Err(t!("switcher.cannot_close_padlab").into());
                 }
                 autoreleasepool(|_| {
                     // SAFETY: documented NSRunningApplication selectors; pointers checked.
@@ -1259,12 +1305,12 @@ return out"#
                             class!(NSRunningApplication),
                             runningApplicationWithProcessIdentifier: *pid
                         ];
-                        let app = app.as_ref().ok_or("esa app ya no está abierta")?;
+                        let app = app.as_ref().ok_or_else(|| t!("switcher.app_gone"))?;
                         let asked: bool = msg_send![app, terminate];
                         if asked {
                             Ok(())
                         } else {
-                            Err("la app no aceptó cerrarse".to_string())
+                            Err(t!("switcher.app_refused_to_close").to_string())
                         }
                     }
                 })
@@ -1277,13 +1323,13 @@ return out"#
                     .iter()
                     .find(|w| !title.is_empty() && string_attribute(w.0, "AXTitle") == *title)
                     .or_else(|| list.get(*index))
-                    .ok_or("esa ventana ya no existe")?;
+                    .ok_or_else(|| t!("switcher.window_gone"))?;
                 let button = attribute(window.0, "AXCloseButton")
-                    .ok_or("esta ventana no tiene botón de cerrar")?;
+                    .ok_or_else(|| t!("switcher.window_has_no_close_button"))?;
                 if perform(button.0, "AXPress") == 0 {
                     Ok(())
                 } else {
-                    Err("no se pudo cerrar la ventana".into())
+                    Err(t!("switcher.window_close_failed").into())
                 }
             }
             Choice::Entry(Target::Tab {
@@ -1292,7 +1338,7 @@ return out"#
                 tab,
                 ..
             }) => {
-                let name = browser_name(bundle).ok_or("navegador desconocido")?;
+                let name = browser_name(bundle).ok_or_else(|| t!("switcher.unknown_browser"))?;
                 osascript(&format!(
                     "tell application \"{name}\" to close tab {tab} of window {window}"
                 ))
@@ -1302,9 +1348,9 @@ return out"#
                 orca(*pid, &["terminal", "close", "--terminal", handle]).map(|_| ())
             }
             Choice::Entry(Target::OrcaWorktree { .. }) => {
-                Err("los worktrees no se cierran desde aquí".into())
+                Err(t!("switcher.worktrees_not_closed").into())
             }
-            Choice::Open(_) => Err("esa app no está abierta".into()),
+            Choice::Open(_) => Err(t!("switcher.app_not_open").into()),
         }
     }
 
@@ -1319,7 +1365,7 @@ return out"#
                     .iter()
                     .find(|w| !title.is_empty() && string_attribute(w.0, "AXTitle") == *title)
                     .or_else(|| list.get(*index))
-                    .ok_or("esa ventana ya no existe")?;
+                    .ok_or_else(|| t!("switcher.window_gone"))?;
                 if bool_attribute(window.0, "AXMinimized") {
                     set_bool(window.0, "AXMinimized", false);
                 }
@@ -1333,7 +1379,7 @@ return out"#
                 window,
                 tab,
             } => {
-                let name = browser_name(bundle).ok_or("navegador desconocido")?;
+                let name = browser_name(bundle).ok_or_else(|| t!("switcher.unknown_browser"))?;
                 let script = if bundle == SAFARI {
                     format!(
                         "tell application \"{name}\"\n  set current tab of window {window} to tab {tab} of window {window}\n  set index of window {window} to 1\nend tell"
@@ -1376,8 +1422,9 @@ mod tests {
     fn window(pid: i32, index: usize, current: bool) -> Entry {
         Entry {
             label: format!("w{index}"),
-            kind: "Ventana",
+            kind: EntryKind::Window,
             detail: String::new(),
+            minimized: false,
             current,
             claude: None,
             target: Target::Window {
@@ -1437,7 +1484,7 @@ mod tests {
         );
         assert_eq!((p.closed, p.alphabet), (3, 4));
         p.app = 1;
-        p.jump(1); // next zone: «Otras» (starts at 2)
+        p.jump(1); // next zone: the other apps (starts at 2)
         assert_eq!(p.app, 2);
         p.jump(1); // the closed apps you use
         assert_eq!(p.app, 3);
@@ -1486,8 +1533,9 @@ mod tests {
         p.app = 0;
         let worktree = Entry {
             label: "w".into(),
-            kind: "Worktree",
+            kind: EntryKind::Worktree,
             detail: String::new(),
+            minimized: false,
             current: false,
             claude: None,
             target: Target::OrcaWorktree {
@@ -1576,9 +1624,9 @@ mod tests {
             {"id":"r::/old","path":"/old","displayName":"old","isArchived":true}]}}"#;
         let list = parse_orca(3, terminals, worktrees);
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].kind, "Terminal");
+        assert_eq!(list[0].kind, EntryKind::Terminal);
         assert_eq!(list[0].detail, "sandbox");
-        assert_eq!(list[1].kind, "Worktree");
+        assert_eq!(list[1].kind, EntryKind::Worktree);
         assert_eq!(list[1].detail, "webapp");
     }
 }

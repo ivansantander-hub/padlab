@@ -333,10 +333,19 @@ fn read_settings(dir: &Path) -> Result<Value, String> {
     let path = dir.join("settings.json");
     match std::fs::read_to_string(&path) {
         Ok(text) if text.trim().is_empty() => Ok(json!({})),
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("{} no es JSON válido: {e}", path.display())),
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            t!(
+                "claude_hooks.invalid_json",
+                path = path.display(),
+                error = e
+            )
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
-        Err(e) => Err(format!("No se pudo leer {}: {e}", path.display())),
+        Err(e) => Err(t!(
+            "claude_hooks.read_failed",
+            path = path.display(),
+            error = e
+        )),
     }
 }
 
@@ -348,8 +357,13 @@ fn write_settings(dir: &Path, settings: &Value) -> Result<(), String> {
         let _ = std::fs::copy(&path, &backup);
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text + "\n")
-        .map_err(|e| format!("No se pudo guardar {}: {e}", path.display()))
+    std::fs::write(&path, text + "\n").map_err(|e| {
+        t!(
+            "claude_hooks.write_failed",
+            path = path.display(),
+            error = e
+        )
+    })
 }
 
 /// How many Claude Code configurations run PadLab's hooks, out of how many there are.
@@ -365,7 +379,7 @@ pub fn status() -> (usize, usize) {
 /// Installs the hooks in every Claude Code configuration; returns how many were changed.
 pub fn install() -> Result<usize, String> {
     if command("stop").is_none() {
-        return Err("No se encontró la ruta de PadLab.".into());
+        return Err(t!("claude_hooks.executable_not_found").into());
     }
     let mut changed = 0;
     for dir in config_dirs() {

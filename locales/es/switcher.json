@@ -1,1 +1,24 @@
-{}
+{
+  "untitled_window": "Ventana {number}",
+  "untitled_terminal": "Terminal",
+  "minimized": "minimizada",
+  "close_app": "Cerrar la app",
+  "close_window": "Cerrar la ventana",
+  "close_tab": "Cerrar la pestaña",
+  "close_terminal": "Cerrar la terminal",
+  "open_macos_only": "abrir apps desde el selector solo está disponible en macOS",
+  "close_macos_only": "cerrar desde el selector solo está disponible en macOS",
+  "macos_only": "el selector solo está disponible en macOS",
+  "orca_cli_not_found": "no encuentro la línea de comandos de Orca",
+  "app_gone": "esa app ya no está abierta",
+  "activate_refused": "macOS no dejó traer la app al frente",
+  "cannot_close_padlab": "PadLab no se cierra desde su propio selector",
+  "app_refused_to_close": "la app no aceptó cerrarse",
+  "window_gone": "esa ventana ya no existe",
+  "window_has_no_close_button": "esta ventana no tiene botón de cerrar",
+  "window_close_failed": "no se pudo cerrar la ventana",
+  "unknown_browser": "navegador desconocido",
+  "worktrees_not_closed": "los worktrees no se cierran desde aquí",
+  "app_not_open": "esa app no está abierta",
+  "app_no_longer_open": "la app ya no está abierta"
+}
