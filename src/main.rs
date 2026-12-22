@@ -1,4 +1,4 @@
-//! PadLab: a cross-platform gamepad tester (buttons, sticks, triggers, raw codes, rumble).
+//! PadLab: a macOS gamepad tester (buttons, sticks, triggers, raw codes, rumble) and controller mode; the tester also builds on Windows and Linux.
 //!
 //! Modes:
 //! - no arguments: the graphical tester (`--demo` feeds it a simulated pad);
