@@ -1,1 +1,14 @@
-{}
+{
+  "usage_none": "Hoy: aún sin datos de uso",
+  "controller_mode": "Modo mando",
+  "show_actions": "Mostrar cada acción en pantalla",
+  "claude_haptics": "Vibrar cuando Claude termina o te necesita",
+  "open": "Abrir PadLab",
+  "open_at_login": "Abrir al iniciar sesión",
+  "quit": "Salir de PadLab",
+  "status_active": "Activo · {name}",
+  "status_waiting": "Activo · esperando el control",
+  "status_off": "Modo mando apagado",
+  "home_not_found": "No se encontró la carpeta personal",
+  "login_needs_bundle": "Abre PadLab desde PadLab.app para activarlo"
+}

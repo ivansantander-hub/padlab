@@ -418,7 +418,7 @@ impl TesterApp {
                 ui.add_space(body.height() * 0.08);
                 let preset = super::PRESETS
                     .iter()
-                    .position(|p| p.name == "Latido")
+                    .position(|p| p.id == "heartbeat")
                     .unwrap_or(1);
                 ui.horizontal(|ui| {
                     if widgets::primary_button(ui, "Vibrar", Vec2::new(160.0, 48.0), ACCENT)
@@ -428,7 +428,7 @@ impl TesterApp {
                         self.motor = Motor::Both;
                         self.play_preset();
                     }
-                    if let Some((text, ok)) = &self.rumble_status {
+                    if let Some((text, ok)) = &self.rumble_line() {
                         ui.label(
                             RichText::new(text)
                                 .font(theme::regular(13.0))

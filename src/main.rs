@@ -42,15 +42,15 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("wake") => match wake::wake_all() {
             Ok(0) => {
-                println!("no Xbox 360 controller found");
+                println!("{}", t!("main.wake_none_found"));
                 ExitCode::from(1)
             }
             Ok(count) => {
-                println!("{count} controller(s) initialized");
+                println!("{}", i18n::plural("main.wake_initialized", count));
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("wake failed: {error}");
+                eprintln!("{}", t!("main.wake_failed", error = error));
                 ExitCode::from(2)
             }
         },
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("media") => {
-            println!("sonando: {}", media::playing());
+            println!("playing: {}", media::playing());
             if let Some(arg) = std::env::args().nth(2) {
                 println!("{}", media::apply(arg == "on"));
                 if arg == "on" {
@@ -135,19 +135,18 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("hooks") => {
-            let result =
-                match std::env::args().nth(2).as_deref() {
-                    Some("install") => claude_hooks::install()
-                        .map(|n| format!("installed in {n} configuration(s)")),
-                    Some("uninstall") => claude_hooks::uninstall()
-                        .map(|n| format!("removed from {n} configuration(s)")),
-                    _ => {
-                        let (ready, total) = claude_hooks::status();
-                        Ok(format!(
-                            "{ready} of {total} Claude Code configuration(s) vibrate the pad"
-                        ))
-                    }
-                };
+            let result = match std::env::args().nth(2).as_deref() {
+                Some("install") => {
+                    claude_hooks::install().map(|n| i18n::plural("main.hooks_installed", n))
+                }
+                Some("uninstall") => {
+                    claude_hooks::uninstall().map(|n| i18n::plural("main.hooks_removed", n))
+                }
+                _ => {
+                    let (ready, total) = claude_hooks::status();
+                    Ok(t!("main.hooks_status", ready = ready, total = total))
+                }
+            };
             match result {
                 Ok(text) => {
                     println!("{text}");
@@ -164,9 +163,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("-h" | "--help") => {
-            println!(
-                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
-            );
+            println!("{}", t!("main.usage"));
             ExitCode::SUCCESS
         }
         _ => match app::run(has_flag("--demo"), &flag_value("--tab").unwrap_or_default()) {
