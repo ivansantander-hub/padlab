@@ -76,7 +76,8 @@ Tap LB twice in any app to see every Claude Code session open on this Mac — an
 number, background sessions (`claude --bg`) included, each by its title with its folder beside
 it — and answer them without leaving what you
 are doing. Sessions waiting for you come first (the oldest on top), then the ones that finished,
-the ones working and the idle ones; a session's subagents are counted in its own row. The order
+the ones working and the idle ones; a session's subagents are counted in its own row. One that
+answered but left a command running is finished, with «background task» beside it. The order
 does not change while the panel is open.
 
 | Button | In the open sessions |

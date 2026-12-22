@@ -148,5 +148,6 @@
   "menu_tab": "Tab",
   "capture_window": "Ventana",
   "capture_screen": "Toda la pantalla",
-  "copy_paste": "LT + Y copiar · LT + A pegar"
+  "copy_paste": "LT + Y copiar · LT + A pegar",
+  "background_task": "tarea en segundo plano"
 }

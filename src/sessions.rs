@@ -258,6 +258,8 @@ pub struct Session {
     /// The last thing Claude said, or what you last asked while it works.
     pub message: String,
     pub requests: Vec<Request>,
+    /// A command it started still runs, though Claude is not working.
+    pub background: bool,
     /// Subagents running now.
     agents: Vec<String>,
     pub origin: Origin,
@@ -314,6 +316,8 @@ pub struct Listed {
     /// background sessions.
     pub unused: bool,
     pub state: State,
+    /// Its turn ended, but a command it started still runs.
+    pub background: bool,
     pub updated: u64,
 }
 
@@ -392,10 +396,11 @@ impl Listed {
                     cwd: v["cwd"].as_str().unwrap_or_default().to_string(),
                 }),
             state: match v["status"].as_str()? {
-                "idle" => State::Idle,
+                "idle" | "shell" => State::Idle,
                 "waiting" => State::Waiting,
                 _ => State::Working,
             },
+            background: v["status"].as_str() == Some("shell"),
             updated: v["statusUpdatedAt"]
                 .as_u64()
                 .or_else(|| v["updatedAt"].as_u64())
@@ -580,6 +585,7 @@ impl Board {
             session.config.clone_from(&l.config);
             session.folder = folder_of(&l.cwd);
             session.job = l.job.clone();
+            session.background = l.background;
             session.name = one_line(&l.name);
             // The registry may trail a hook or an answer by a moment.
             let settled = l.updated + 400 < now;
@@ -610,6 +616,7 @@ impl Board {
         self.sessions.retain(|s| {
             !(s.job.is_some()
                 && s.state() == State::Idle
+                && !s.background
                 && now.saturating_sub(s.since) > FORGET_IDLE_MS)
         });
         answered
@@ -1066,11 +1073,31 @@ mod tests {
             job: None,
             unused: false,
             state,
+            background: false,
             updated,
         }
     }
 
     const LATER: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_command_left_running_is_not_claude_working() {
+        let file = |status: &str, at: u64| {
+            let v = json!({"pid": 1, "sessionId": "a", "status": status, "statusUpdatedAt": at});
+            Listed::read(&v.to_string(), Path::new("/me/.claude")).unwrap_or_else(|| panic!("read"))
+        };
+        let mut board = Board::default();
+        board.sync(&[file("busy", 1000)], |_| true, 2000);
+        assert_eq!(board.sessions[0].state(), State::Working);
+        board.sessions[0].set(State::Done, 3000);
+        board.sync(&[file("shell", 3001)], |_| true, 4000);
+        assert_eq!(board.sessions[0].state(), State::Done);
+        assert!(board.sessions[0].background);
+        // It ended, and Claude goes on by itself.
+        board.sync(&[file("busy", 5000)], |_| true, 6000);
+        assert_eq!(board.sessions[0].state(), State::Working);
+        assert!(!board.sessions[0].background);
+    }
 
     #[test]
     fn approving_sends_the_answer_and_moves_to_the_next() {

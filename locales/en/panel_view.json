@@ -148,5 +148,6 @@
   "menu_tab": "Tab",
   "capture_window": "Window",
   "capture_screen": "Whole screen",
-  "copy_paste": "LT + Y copy · LT + A paste"
+  "copy_paste": "LT + Y copy · LT + A paste",
+  "background_task": "background task"
 }

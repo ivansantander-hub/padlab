@@ -1371,6 +1371,9 @@ fn head(ui: &egui::Ui, painter: &Painter, row: Rect, screen: &Screen, session: &
         facts.push(crate::i18n::plural("panel_view.agents", session.agents()));
     }
     facts.push(state_name(session.state()).to_string());
+    if session.background && session.state() != State::Working {
+        facts.push(t!("panel_view.background_task").to_string());
+    }
     facts.push(ago(crate::sessions::unix_ms().saturating_sub(session.since)));
     // Without a title yet, what was last said tells it apart.
     let beside = if session.name.is_empty() {
