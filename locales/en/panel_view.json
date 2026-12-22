@@ -176,6 +176,13 @@
   "copy_its_answer": "Copy answer",
   "more_agents.one": "and {count} more",
   "more_agents.other": "and {count} more",
+  "all_hidden": "All of them are hidden",
+  "archived": "archived",
+  "removed": "removed",
+  "hidden.one": "{count} hidden",
+  "hidden.other": "{count} hidden",
+  "show_away": "Show hidden",
+  "hide_away": "Hide",
   "copy_paste": "LT + Y copy · LT + A paste",
   "background_task": "background task"
 }

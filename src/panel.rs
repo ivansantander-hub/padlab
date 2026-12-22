@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::agents::{Account, Start};
 use crate::commands::Catalog;
 use crate::folders::{Choices, Folder};
-use crate::history::{Line, Past};
+use crate::history::{Away, Line, Past};
 use crate::input::Control;
 use crate::letters::Letters;
 use crate::menu::Menu;
@@ -444,6 +444,8 @@ pub struct Screen {
     /// `None` until they are read.
     pub past: Option<Vec<Past>>,
     pub past_selected: usize,
+    /// Also the ones you archived or removed from Claude Code's list.
+    pub with_away: bool,
     pub choices: Choices,
     pub folders: Vec<Folder>,
     /// The folder in focus; the one after the last is «Add a folder».
@@ -510,6 +512,18 @@ impl Screen {
 
     /// The past conversations to show: of the chosen account, without the ones that are open.
     pub fn shown_past(&self, board: &Board) -> Vec<&Past> {
+        let mut list = self.all_past(board);
+        list.retain(|p| self.with_away || p.away.is_none());
+        list
+    }
+
+    /// How many of them you archived or removed.
+    pub fn away(&self, board: &Board) -> usize {
+        let list = self.all_past(board);
+        list.iter().filter(|p| p.away.is_some()).count()
+    }
+
+    fn all_past(&self, board: &Board) -> Vec<&Past> {
         let config = self.config();
         let list = self.past.iter().flatten();
         list.filter(|p| config.is_none_or(|c| *c == p.config) && board.get(&p.id).is_none())
@@ -1230,6 +1244,15 @@ impl Screen {
         }
         let past = list.get(at).map(|p| (*p).clone());
         self.past_selected = at;
+        if on(Control::X) && self.away(board) > 0 {
+            self.with_away = !self.with_away;
+            // Stay on the same one, or on the one that takes its place.
+            let since = past.map_or(u64::MAX, |p| p.at);
+            let list = self.shown_past(board);
+            let same = list.iter().position(|p| p.at <= since);
+            self.past_selected = same.unwrap_or(list.len().saturating_sub(1));
+            return;
+        }
         if on(Control::B) {
             self.go(View::Open);
             return;
@@ -1593,6 +1616,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             you: t!("panel.sample_past_you").into(),
             claude: claude.into(),
             at: ago(hours),
+            away: (account == 1).then_some(Away::Removed),
         },
     );
     let step = match kind {
@@ -1630,6 +1654,10 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     };
     match kind {
         "history" => screen.view = View::History,
+        "hidden" => {
+            screen.view = View::History;
+            screen.with_away = true;
+        }
         "new" | "trust" | "dictate" => screen.view = View::New,
         "browse" => {
             screen.view = View::Browse;
@@ -2256,6 +2284,7 @@ mod tests {
             you: "hi".into(),
             claude: "hello".into(),
             at: crate::sessions::unix_ms().saturating_sub(hours * 3_600_000),
+            away: None,
         }
     }
 
@@ -2290,6 +2319,36 @@ mod tests {
         assert!(pad.screen.chat.is_none());
         pad.tap(Control::B);
         assert_eq!(pad.screen.view, View::Open);
+    }
+
+    #[test]
+    fn x_shows_what_you_put_aside() {
+        let mut pad = Pad::new(two());
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        let mut list = vec![
+            past("x", ".claude", 1),
+            past("y", ".claude", 2),
+            past("z", ".claude", 3),
+        ];
+        list[1].away = Some(Away::Archived);
+        pad.screen.set_past(list, |_| true);
+        let shown = |pad: &Pad| pad.screen.shown_past(&pad.board).len();
+        assert_eq!((shown(&pad), pad.screen.away(&pad.board)), (2, 1));
+        pad.keys(Keys {
+            moved: 1,
+            ..Keys::default()
+        });
+        pad.tap(Control::X);
+        assert_eq!((shown(&pad), pad.screen.past_selected), (3, 2), "still z");
+        pad.keys(Keys {
+            moved: -1,
+            ..Keys::default()
+        });
+        pad.tap(Control::X);
+        assert_eq!((shown(&pad), pad.screen.past_selected), (2, 1));
     }
 
     #[test]

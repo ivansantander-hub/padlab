@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
+use crate::history::Away;
 use crate::page::Thing;
 use crate::panel::{Chat, Day, Kind, Screen, View};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
@@ -545,6 +546,7 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
     if past.is_empty() {
         let title = match screen.past {
             None => t!("panel_view.loading"),
+            Some(_) if screen.away(board) > 0 => t!("panel_view.all_hidden"),
             Some(_) => t!("panel_view.no_history"),
         };
         empty(painter, list, title, "");
@@ -580,6 +582,11 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
             )
         })
         .collect();
+    let hidden = if screen.with_away {
+        0
+    } else {
+        screen.away(board)
+    };
     let now = crate::sessions::unix_ms();
     scrolled(
         ui,
@@ -605,10 +612,29 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
                     theme::semibold(12.5),
                     FAINT,
                 );
+                if i == 0 && hidden > 0 {
+                    painter.text(
+                        Pos2::new(row.max.x - 14.0, row.min.y - 11.0),
+                        Align2::RIGHT_CENTER,
+                        crate::i18n::plural("panel_view.hidden", hidden),
+                        theme::semibold(12.5),
+                        FAINT,
+                    );
+                }
             }
             let title = elide(&p.title, 42);
             let folder = crate::agents::file_name(&p.folder);
             let since = ago(now.saturating_sub(p.at));
+            let since = match p.away {
+                None => since,
+                Some(Away::Archived) => format!("{} · {since}", t!("panel_view.archived")),
+                Some(Away::Removed) => format!("{} · {since}", t!("panel_view.removed")),
+            };
+            let mut painter = painter.clone();
+            if p.away.is_some() && i != selected {
+                painter.multiply_opacity(0.6);
+            }
+            let painter = &painter;
             title_row(
                 painter, row, 14.0, screen, &title, &folder, &p.config, &since,
             );
@@ -1790,6 +1816,11 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 items.push(("A", GREEN, t!("panel_view.read")));
                 items.push(("Y", AMBER, t!("panel_view.continue")));
                 items.push(("RB", MUTED, t!("panel_view.next_day")));
+            }
+            if screen.with_away {
+                items.push(("X", BLUE, t!("panel_view.hide_away")));
+            } else if screen.away(board) > 0 {
+                items.push(("X", BLUE, t!("panel_view.show_away")));
             }
             items.extend([new, back]);
         }

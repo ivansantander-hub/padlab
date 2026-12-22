@@ -164,7 +164,10 @@ terminal is used there.
 
 **History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
 by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
-keeps its conversation there.
+keeps its conversation there. The ones you put aside in Claude Code are hidden until X shows them:
+those archived with Ctrl+E in `/resume`, and the background ones that are no longer in the list of
+`claude agents` (Ctrl+X twice). Going on with one brings it back. What was archived in claude.ai is
+not known here.
 
 **New agent.** Choose a folder, say what you want and A starts it in the background
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
@@ -199,7 +202,7 @@ iTerm, and its window in other apps; a background session shows the Orca tab tha
 a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
-one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
+one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
