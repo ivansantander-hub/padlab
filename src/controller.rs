@@ -3,6 +3,7 @@
 //! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -170,6 +171,8 @@ pub struct Status {
     /// Every Claude Code session open, and the panel that answers them while it is open.
     pub board: crate::sessions::Board,
     pub panel: Option<crate::panel::Screen>,
+    /// The panel put aside with a menu open, since when, and whether it waits for the browser.
+    pub aside: Option<(crate::panel::Screen, Instant, bool)>,
     /// The board holds samples (`--panel`): do not mix in the real sessions.
     pub sample_board: bool,
     /// A session just started waiting for you: what the on-screen notice says.
@@ -411,6 +414,18 @@ fn game_in_front() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// Moves the mouse with the right stick; what does not reach a whole point is kept in `carry`.
+fn aim(e: &mut Enigo, carry: &mut (f32, f32), stick: (f32, f32), speed: f32, dragging: bool) {
+    carry.0 += curve(stick.0, 0.14) * speed;
+    carry.1 -= curve(stick.1, 0.14) * speed;
+    let (x, y) = (carry.0.trunc(), carry.1.trunc());
+    if x != 0.0 || y != 0.0 {
+        let _ = move_cursor(e, x as i32, y as i32, dragging);
+        carry.0 -= x;
+        carry.1 -= y;
     }
 }
 
@@ -789,8 +804,50 @@ fn sync_sessions(status: &Mutex<Status>) {
     });
 }
 
+/// How long a menu stays open with the panel aside: enough to sign in somewhere.
+const ASIDE: Duration = Duration::from_secs(15 * 60);
+
+/// Puts the panel out of the way with its menu open, and says how to come back.
+fn put_aside(s: &mut Status, now: Instant) {
+    let Some(panel) = s.panel.take() else { return };
+    let browser = panel.menu.as_ref().is_some_and(|m| m.view().asks_browser());
+    let text = if browser {
+        t!("controller.aside_browser")
+    } else {
+        t!("controller.aside")
+    };
+    s.notice = Some(("LB", text.into(), now));
+    s.aside = Some((panel, now, browser));
+}
+
+/// Follows the menu that was put aside: says when the browser is done, and closes it if nobody
+/// comes back.
+fn follow_aside(s: &mut Status, now: Instant) {
+    let Some((panel, since, browser)) = &mut s.aside else {
+        return;
+    };
+    let view = panel.menu.as_ref().map(crate::menu::Menu::view);
+    let asks = view.as_ref().is_some_and(crate::menu::View::asks_browser);
+    if std::mem::replace(browser, asks) && !asks {
+        s.notice = Some(("LB", t!("controller.aside_done").into(), now));
+    }
+    if now.duration_since(*since) > ASIDE {
+        s.aside = None;
+    }
+}
+
 fn open_panel(status: &Mutex<Status>) {
     sync_sessions(status);
+    let back = status.lock().is_ok_and(|mut s| {
+        let Some((panel, ..)) = s.aside.take() else {
+            return false;
+        };
+        (s.notice, s.error, s.panel) = (None, None, Some(panel));
+        true
+    });
+    if back {
+        return;
+    }
     let choices = crate::folders::Choices::load();
     let accounts = crate::agents::accounts(&choices.names);
     let places = if crate::switcher::has_orca() {
@@ -856,7 +913,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 match started {
                     Ok(id) => {
                         panel.started = Some(id);
-                        crate::activity::action("claude_agent", 0.0);
+                        crate::activity::action("claude_agent");
                     }
                     Err(error) => {
                         panel.starting = false;
@@ -942,7 +999,41 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             };
             with_panel(&status, |p| p.note = Some(note.into()));
         }
+        Task::CopyPicture(file) => {
+            let note = if crate::clipboard::copy_image(&file) {
+                t!("controller.picture_copied")
+            } else {
+                t!("controller.not_copied")
+            };
+            with_panel(&status, |p| p.note = Some(note.into()));
+        }
+        Task::Visit(thing) => {
+            leave_for(&status, &thing);
+        }
+        Task::Look(file) => match crate::page::text_of(&file) {
+            Ok(Some((text, whole))) => {
+                let page = crate::page::Page::of_file(&file, &text);
+                with_panel(&status, |p| {
+                    if let Some(chat) = &mut p.chat {
+                        let read = crate::panel::Chat::of_file(file, page);
+                        chat.reader = Some(Box::new(read));
+                        p.note = (!whole).then(|| t!("controller.file_cut").into());
+                    }
+                });
+            }
+            // A folder, or something that is not text.
+            Ok(None) => leave_for(&status, &crate::page::Thing::File(file)),
+            Err(error) => {
+                let error = t!("controller.not_opened", error = error);
+                report(&status, |s| s.error = Some(error));
+            }
+        },
         Task::Paste => {
+            let menu = with_panel(&status, |p| p.menu.clone()).flatten();
+            if let Some(menu) = menu {
+                menu.paste(&crate::clipboard::text());
+                return;
+            }
             let text = !crate::clipboard::text().trim().is_empty()
                 || !crate::clipboard::files().is_empty();
             let shot = if text { None } else { crate::shot::copied() };
@@ -982,6 +1073,51 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
     });
 }
 
+/// Opens something outside and closes the panel, which would cover it.
+fn leave_for(status: &Mutex<Status>, thing: &crate::page::Thing) {
+    match visit(thing) {
+        Ok(()) => report(status, |s| s.panel = None),
+        Err(error) => {
+            let error = t!("controller.not_opened", error = error);
+            report(status, |s| s.error = Some(error));
+        }
+    }
+}
+
+/// Opens a link in the browser. A file is only shown in its folder: opening it could run it.
+fn visit(thing: &crate::page::Thing) -> Result<(), String> {
+    use crate::page::Thing;
+    use std::process::Command;
+    let to: std::ffi::OsString = match thing {
+        Thing::Link(to) | Thing::Code(to) => to.into(),
+        Thing::File(file) | Thing::Picture(file) => file.into(),
+    };
+    let link = matches!(thing, Thing::Link(_));
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = Command::new("/usr/bin/open");
+        if !link {
+            open.arg("-R");
+        }
+        open.arg(to);
+        open
+    } else if cfg!(windows) {
+        let mut open = Command::new("explorer");
+        open.arg(to);
+        open
+    } else {
+        let mut open = Command::new("xdg-open");
+        let folder = Path::new(&to).parent().map(|p| p.as_os_str().to_owned());
+        open.arg(folder.filter(|_| !link).unwrap_or(to));
+        open
+    };
+    // Windows' explorer says it failed even when it did not.
+    let out = command.output().map_err(|e| e.to_string())?;
+    if out.status.success() || cfg!(windows) {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+}
+
 /// Takes a screenshot outside the panel and copies it, to paste it in any app.
 fn capture(status: &Arc<Mutex<Status>>, source: crate::shot::Source) {
     let status = Arc::clone(status);
@@ -1015,7 +1151,7 @@ fn with_panel<T>(
 fn read_chat(status: &Mutex<Status>) {
     let chat = with_panel(status, |p| {
         let chat = p.chat.as_ref()?;
-        let known = chat.lines.is_some();
+        let known = chat.page.is_some();
         Some((
             chat.id.clone(),
             chat.config.clone(),
@@ -1035,7 +1171,7 @@ fn read_chat(status: &Mutex<Status>) {
     if known && size.is_none_or(|n| n == read) {
         return;
     }
-    let lines = file
+    let page = file
         .as_deref()
         .map(crate::history::read)
         .unwrap_or_default();
@@ -1043,7 +1179,7 @@ fn read_chat(status: &Mutex<Status>) {
         if let Some(chat) = p.chat.as_mut().filter(|c| c.id == id) {
             chat.file = file;
             chat.read = size.unwrap_or_default();
-            chat.lines = Some(lines);
+            chat.set_page(page);
         }
     });
 }
@@ -1105,14 +1241,16 @@ fn panel_input(
     let talking = panel.voice.is_some();
     let leave = panel.input(&mut s.board, keys, Instant::now());
     if !talking && panel.voice.is_some() {
-        crate::activity::action("claude_voice", 0.0);
+        crate::activity::action("claude_voice");
     }
     let tasks = panel.take_tasks();
-    if leave.is_some() {
-        s.panel = None;
+    match leave {
+        Some(crate::sessions::Leave::Aside) => put_aside(s, Instant::now()),
+        Some(_) => s.panel = None,
+        None => {}
     }
     if s.board.waiting() < waiting {
-        crate::activity::action("claude_answer", crate::activity::SWITCHER_SAVING);
+        crate::activity::action("claude_answer");
         // What was answered here no longer needs a mark in the switcher.
         let board = &s.board;
         s.waiting.retain(|w| {
@@ -1171,7 +1309,7 @@ fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
     let back = crate::switcher::frontmost().map(|(pid, _)| pid);
     let session = status.lock().ok().and_then(|s| s.board.get(id).cloned());
     let Some(session) = session else { return };
-    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let prefer = crate::folders::Choices::load().terminal;
@@ -1332,7 +1470,7 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
 
 /// Closes what X picked in the switcher and updates the list, which stays open to close more.
 fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
-    crate::activity::action("close", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("close");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let mut result = crate::switcher::close(&choice);
@@ -1398,7 +1536,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
                 .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
         });
     }
-    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let result = match &choice {
@@ -1452,7 +1590,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
     let mut left_x = 0.0_f32;
-    let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, (0.0_f32, 0.0_f32));
+    let (mut carry, mut carry_scroll) = ((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32));
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
@@ -1564,6 +1702,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
         if now >= next_front_check {
             next_front_check = now + Duration::from_millis(300);
+            report(status, |s| follow_aside(s, now));
             let in_front = game_in_front();
             if in_front != game {
                 game = in_front;
@@ -1792,7 +1931,18 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
             open_picker(status);
         }
+        // It closes by itself when it opens something outside.
+        if panel_open && status.lock().is_ok_and(|s| s.panel.is_none()) {
+            panel_open = false;
+            stick_dir = None;
+            continue;
+        }
         if picker_open || panel_open {
+            // Neither uses the right stick, but to choose a part of the screen.
+            let zone = with_panel(status, |p| p.zone.is_some()).unwrap_or_default();
+            if !zone {
+                aim(e, &mut carry, right, cfg.mouse_speed * dt, false);
+            }
             // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
             let stick = (left_x, left_y);
             let magnitude = stick.0.abs().max(stick.1.abs());
@@ -1858,13 +2008,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     stick: (left_x, left_y),
                     cursor: right,
                     drag: rt > 0.5,
+                    mouse: e.location().ok().map(|(x, y)| (x as f32, y as f32)),
                 };
                 let leave = panel_input(status, keys);
                 if let Some(leave) = leave {
                     panel_open = false;
                     stick_dir = None;
                     match leave {
-                        crate::sessions::Leave::Close => {}
+                        crate::sessions::Leave::Close | crate::sessions::Leave::Aside => {}
                         crate::sessions::Leave::Go(id) => go_to_session(status, &id, false),
                         crate::sessions::Leave::Speak(id) => go_to_session(status, &id, true),
                     }
@@ -2019,7 +2170,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 crate::activity::voice(on);
                 if on {
-                    crate::activity::action("claude_voice", 0.0);
+                    crate::activity::action("claude_voice");
                 }
                 report(status, |s| {
                     s.voice = on;
@@ -2054,7 +2205,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             ));
             rt_armed = false;
             rt_held = rt > 0.5;
-            crate::activity::action("screenshot", crate::activity::saving(&Act::Screenshot));
+            crate::activity::action("screenshot");
             report(status, |s| {
                 s.capture = capturing;
                 // They would be in the picture.
@@ -2097,7 +2248,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             if pressed.contains(&Control::A) {
                 let result = e.button(MouseButton::Left, Direction::Click);
-                crate::activity::action("jump_click", 0.0);
+                crate::activity::action("jump_click");
                 report(status, |s| {
                     s.jump_target = None;
                     s.last = Some((t!("controller.click").into(), now));
@@ -2195,7 +2346,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     perform(e, &act, direction)
                 };
                 if result.is_ok() && direction == Direction::Press {
-                    crate::activity::action(&counted_as, crate::activity::saving(&act));
+                    crate::activity::action(&counted_as);
                     if act == Act::Dictation && !claude {
                         crate::activity::dictation();
                     }
@@ -2319,14 +2470,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             rt_held = rt_now;
         }
         // Right stick moves the mouse, left stick scrolls.
-        carry_x += curve(right.0, 0.14) * cfg.mouse_speed * dt;
-        carry_y -= curve(right.1, 0.14) * cfg.mouse_speed * dt;
-        let (mx, my) = (carry_x.trunc() as i32, carry_y.trunc() as i32);
-        if mx != 0 || my != 0 {
-            let _ = move_cursor(e, mx, my, rt_down);
-            carry_x -= mx as f32;
-            carry_y -= my as f32;
-        }
+        aim(e, &mut carry, right, cfg.mouse_speed * dt, rt_down);
         let (across, down) = scrolls(left_x, left_y);
         carry_scroll.0 += across * cfg.scroll_speed * dt;
         carry_scroll.1 += down * cfg.scroll_speed * dt;
@@ -2346,6 +2490,45 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_put_aside_goes_on_until_you_come_back() {
+        let now = Instant::now();
+        let mut s = Status {
+            sample_board: true,
+            ..Status::default()
+        };
+        s.board = crate::sessions::samples("menu");
+        let mut panel = crate::panel::sample("menu", &mut s.board, now);
+        let login = "Browser didn't open? Use the URL below\nhttps://claude.ai/oauth";
+        let (menu, keys) = crate::menu::Menu::sample(login);
+        panel.menu = Some(menu);
+        s.panel = Some(panel);
+        put_aside(&mut s, now);
+        assert!(s.panel.is_none() && s.notice.is_some());
+        follow_aside(&mut s, now + Duration::from_secs(60));
+        let open = |keys: &std::sync::mpsc::Receiver<_>| {
+            keys.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty)
+        };
+        assert!(open(&keys), "nothing closed it");
+        // The browser is done.
+        if let Some((panel, ..)) = &mut s.aside {
+            panel.menu = Some(crate::menu::Menu::sample("Login successful").0);
+        }
+        s.notice = None;
+        follow_aside(&mut s, now + Duration::from_secs(61));
+        assert!(s.notice.is_some());
+        let status = Mutex::new(s);
+        open_panel(&status);
+        let back = with_panel(&status, |p| p.menu.is_some());
+        assert_eq!(back, Some(true));
+        // And nobody comes back.
+        report(&status, |s| {
+            put_aside(s, now);
+            follow_aside(s, now + ASIDE + Duration::from_secs(1));
+            assert!(s.aside.is_none());
+        });
+    }
 
     /// Answers a real Claude Code session with the pad's buttons. It needs a session whose hooks
     /// run this build with the same HOME, so `scripts/test-claude-panel.py` starts both.
@@ -2564,7 +2747,7 @@ mod tests {
         };
         let said = |s: &Status, word: &str| {
             let chat = screen(s).chat.unwrap_or_default();
-            let lines = chat.lines.unwrap_or_default();
+            let lines = chat.page.map(|p| p.lines.clone()).unwrap_or_default();
             lines.iter().any(|l| *l == Line::Claude(word.into()))
         };
         let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
@@ -2589,7 +2772,7 @@ mod tests {
         });
         let has = |s: &Status, found: &dyn Fn(&Line) -> bool| {
             let chat = screen(s).chat.unwrap_or_default();
-            chat.lines.unwrap_or_default().iter().any(found)
+            chat.page.is_some_and(|p| p.lines.iter().any(found))
         };
         run_task(&status, Task::Type(id.clone(), "/context".into()));
         wait("runs a command and shows what it says", &|s| {
@@ -2627,15 +2810,13 @@ mod tests {
         let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
         run_task(&status, Task::Type(id.clone(), picture.into()));
         wait("gets a picture", &|s| {
-            has(
-                s,
-                &|l| matches!(l, Line::You(t) if t.contains(t!("history.picture"))),
-            )
+            has(s, &|l| matches!(l, Line::Pictures { yours: true, .. }))
         });
         // Only once it answered: a moment before, it still looks at rest.
         wait("rests again", &|s| {
-            let lines = screen(s).chat.unwrap_or_default().lines.unwrap_or_default();
-            let picture = |l: &Line| matches!(l, Line::You(t) if t.contains(t!("history.picture")));
+            let page = screen(s).chat.unwrap_or_default().page;
+            let lines = page.map(|p| p.lines.clone()).unwrap_or_default();
+            let picture = |l: &Line| matches!(l, Line::Pictures { yours: true, .. });
             let after = lines.iter().rposition(picture).unwrap_or(lines.len());
             lines[after..].iter().any(|l| matches!(l, Line::Claude(_)))
                 && state(s, &id) != Some(State::Working)

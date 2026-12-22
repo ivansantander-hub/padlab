@@ -1,7 +1,8 @@
 //! Claude Code's own menus (`/usage`, `/mcp`, `/config`…), shown in the panel: the terminal where
 //! the command was written stays open, its screen is read and the pad's buttons are its keys.
-//! Leaving closes the menu, so it is never left open in the session.
+//! Letting go of it closes the menu, so it is never left open in the session.
 
+use std::borrow::Cow;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -29,11 +30,22 @@ pub struct View {
     pub closed: bool,
 }
 
+impl View {
+    /// Whether it waits for you to authorize something in the browser, which it just opened.
+    pub fn asks_browser(&self) -> bool {
+        let row = |r: &Vec<Piece>| r.iter().map(|p| format!("{} ", p.text)).collect::<String>();
+        let text = self.rows.iter().map(row).collect::<String>().to_lowercase();
+        !self.closed && text.contains("browser") && text.contains("https://")
+    }
+}
+
+type Key = Cow<'static, [u8]>;
+
 /// An open menu. Dropping it closes it.
 #[derive(Clone, Debug)]
 pub struct Menu {
     view: Arc<Mutex<View>>,
-    keys: Sender<&'static [u8]>,
+    keys: Sender<Key>,
 }
 
 impl Menu {
@@ -42,11 +54,18 @@ impl Menu {
     }
 
     pub fn press(&self, key: &'static [u8]) {
-        let _ = self.keys.send(key);
+        let _ = self.keys.send(key.into());
+    }
+
+    /// Pastes a text where it asks for one, without what could act as a key.
+    pub fn paste(&self, text: &str) {
+        let text: String = text.trim().chars().filter(|c| !c.is_control()).collect();
+        let keys = format!("\x1b[200~{text}\x1b[201~").into_bytes();
+        let _ = self.keys.send(keys.into());
     }
 
     /// One that only shows this screen, for the samples and the tests, and the keys it gets.
-    pub fn sample(screen: &str) -> (Menu, std::sync::mpsc::Receiver<&'static [u8]>) {
+    pub fn sample(screen: &str) -> (Menu, std::sync::mpsc::Receiver<Key>) {
         let mut parser = vt100::Parser::new(SIZE.0, SIZE.1, 0);
         parser.process(screen.replace('\n', "\r\n").as_bytes());
         let view = View {
@@ -70,7 +89,7 @@ impl Menu {
         use std::sync::mpsc::RecvTimeoutError;
         use std::time::{Duration, Instant};
 
-        let (keys, pressed) = channel::<&'static [u8]>();
+        let (keys, pressed) = channel::<Key>();
         let view = Arc::new(Mutex::new(View::default()));
         let shared = Arc::clone(&view);
         std::thread::spawn(move || {
@@ -82,7 +101,7 @@ impl Menu {
             loop {
                 match pressed.recv_timeout(Duration::from_millis(40)) {
                     Ok(key) => {
-                        if terminal.file.write_all(key).is_err() {
+                        if terminal.file.write_all(&key).is_err() {
                             break;
                         }
                     }
@@ -223,6 +242,24 @@ pub const SAMPLE: &str = "▔▔▔▔▔▔▔▔
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_when_it_waits_for_the_browser() {
+        let login = "Login\nBrowser didn't open? Use the URL below to sign in\n\n\
+                     https://claude.ai/oauth/authorize?code=true\nPaste code here if prompted";
+        assert!(Menu::sample(login).0.view().asks_browser());
+        assert!(!Menu::sample(SAMPLE).0.view().asks_browser());
+        let help = "Learn more: https://code.claude.com/docs";
+        assert!(!Menu::sample(help).0.view().asks_browser());
+    }
+
+    #[test]
+    fn pastes_only_the_text() {
+        let (menu, keys) = Menu::sample(SAMPLE);
+        menu.paste(" ab#\x1b[A1\n");
+        let sent = keys.try_recv().unwrap_or_default();
+        assert_eq!(&*sent, b"\x1b[200~ab#[A1\x1b[201~");
+    }
 
     #[test]
     fn reads_what_is_under_its_line() {

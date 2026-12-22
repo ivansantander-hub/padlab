@@ -113,7 +113,7 @@ impl TesterApp {
             });
         });
 
-        let card_w = (area.width() - 2.0 * GUTTER) / 3.0;
+        let card_w = (area.width() - GUTTER) / 2.0;
         let row = area.top() + top_h + GUTTER;
         let card = |i: f32| {
             Rect::from_min_size(
@@ -132,16 +132,9 @@ impl TesterApp {
             );
         });
         place(ui, card(1.0), |ui| {
-            widgets::card(ui, card(1.0).size(), t!("activity_view.time_saved"), |ui| {
-                let actions: u64 = period.actions.values().sum();
-                big(ui, &duration(period.saved), TEXT);
-                widgets::faint_text(ui, &t!("activity_view.actions_klm", count = actions));
-            });
-        });
-        place(ui, card(2.0), |ui| {
             widgets::card(
                 ui,
-                card(2.0).size(),
+                card(1.0).size(),
                 t!("activity_view.pad_this_week"),
                 |ui| {
                     week_card(ui, &week, &last_week);

@@ -3,8 +3,7 @@
 //! what each button does; `app::panel_view` draws it and the controller runs its tasks.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::agents::{Account, Start};
@@ -14,6 +13,7 @@ use crate::history::{Line, Past};
 use crate::input::Control;
 use crate::letters::Letters;
 use crate::menu::Menu;
+use crate::page::{Page, Thing};
 use crate::sessions::{Board, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
 use crate::switcher::TerminalApp;
@@ -25,6 +25,8 @@ const DOUBLE_A: Duration = Duration::from_millis(350);
 const SURE: Duration = Duration::from_secs(3);
 /// How much one step scrolls a conversation, in points.
 const STEP: f32 = 90.0;
+/// How far from the edge what is in focus stays.
+const NEAR: f32 = 24.0;
 /// How much of the screen's width the cursor crosses in a second, with the stick all the way.
 const ZONE_SPEED: f32 = 0.7;
 
@@ -54,6 +56,8 @@ pub struct Keys<'a> {
     pub stick: (f32, f32),
     pub cursor: (f32, f32),
     pub drag: bool,
+    /// Where the mouse is on the screen.
+    pub mouse: Option<(f32, f32)>,
 }
 
 /// What takes time, so it runs apart from the pad.
@@ -77,6 +81,11 @@ pub enum Task {
     Type(String, String),
     Shoot(Source),
     Copy(String),
+    CopyPicture(PathBuf),
+    /// Open a link in the browser, or show a file in its folder.
+    Visit(Thing),
+    /// Read a file here, if it is text.
+    Look(PathBuf),
     Paste,
 }
 
@@ -162,6 +171,36 @@ const SHOTS: [Source; 4] = [
     Source::Last,
 ];
 
+/// Where things are in a conversation, which is known once it is drawn. Heights are points up
+/// from its end.
+#[derive(Debug, Default)]
+pub struct Laid {
+    /// The page these belong to.
+    pub page: usize,
+    pub view: f32,
+    /// How far it can scroll.
+    pub reach: f32,
+    /// Where each line ends.
+    pub lines: Vec<f32>,
+    /// Where each thing ends and starts.
+    pub things: Vec<(f32, f32)>,
+    /// The same on the screen, to point at them: left, top, right and bottom of each piece.
+    pub spots: Vec<(usize, [f32; 4])>,
+}
+
+/// A picture of the conversation, over the whole screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Viewer {
+    pub file: PathBuf,
+    /// 1 shows it whole.
+    pub zoom: f32,
+    /// The part of the picture in the middle, from 0 to 1.
+    pub center: (f32, f32),
+    moved: Instant,
+}
+
+const LARGEST: f32 = 8.0;
+
 /// A conversation on screen.
 #[derive(Clone, Debug, Default)]
 pub struct Chat {
@@ -174,13 +213,184 @@ pub struct Chat {
     /// How much of the file was read.
     pub read: u64,
     /// `None` until it is read.
-    pub lines: Option<Vec<Line>>,
+    pub page: Option<Arc<Page>>,
     /// A past one: nobody is running it.
     pub past: Option<Past>,
     /// Points from the end.
     pub scroll: f32,
-    /// How far it can scroll, which is known once drawn.
-    pub reach: Arc<AtomicU32>,
+    pub laid: Arc<Mutex<Laid>>,
+    /// The link, code or picture in focus.
+    pub focus: Option<usize>,
+    /// The mouse chose it, so RT clicks it.
+    pub pointed: bool,
+    mouse: Option<(f32, f32)>,
+    pub viewer: Option<Viewer>,
+    /// A file of the conversation, over it: one more text to read.
+    pub reader: Option<Box<Chat>>,
+    /// A line, and where it ended before more was said: it stays there while you read above.
+    anchor: Option<(usize, f32)>,
+}
+
+/// Tells pages apart.
+pub fn page_id(page: &Arc<Page>) -> usize {
+    Arc::as_ptr(page) as usize
+}
+
+impl Chat {
+    /// A text file, from its start.
+    pub fn of_file(file: PathBuf, page: Page) -> Self {
+        Chat {
+            file: Some(file),
+            page: Some(Arc::new(page)),
+            scroll: f32::MAX,
+            ..Chat::default()
+        }
+    }
+
+    pub fn thing(&self) -> Option<&Thing> {
+        self.page.as_ref()?.things.get(self.focus?)
+    }
+
+    /// More was said: what you were reading and what was in focus stay.
+    pub fn set_page(&mut self, page: Page) {
+        let new = Arc::new(page);
+        if let Some(old) = &self.page {
+            self.focus = self
+                .thing()
+                .and_then(|thing| new.things.iter().rposition(|t| t == thing));
+            let words = |l: &Line| matches!(l, Line::You(_) | Line::Claude(_));
+            let line = old.lines.iter().rposition(words);
+            let place = line.and_then(|line| {
+                let at = new.lines.iter().rposition(|l| *l == old.lines[line])?;
+                let laid = self.laid.lock().ok()?;
+                let end = laid.lines.get(line).filter(|_| laid.page == page_id(old))?;
+                Some((at, *end))
+            });
+            self.anchor = place.filter(|_| self.scroll > 0.0);
+        }
+        self.page = Some(new);
+    }
+
+    /// Where it is scrolled to, given where its lines are now.
+    pub fn scrolled(&self, lines: &[f32]) -> f32 {
+        let grown = self
+            .anchor
+            .and_then(|(line, end)| Some(lines.get(line)? - end));
+        self.scroll + grown.unwrap_or(0.0)
+    }
+
+    /// What the mouse goes over is in focus, until it leaves it. A mouse at rest chooses nothing.
+    fn point(&mut self, mouse: Option<(f32, f32)>) {
+        let before = std::mem::replace(&mut self.mouse, mouse);
+        let (Some((x, y)), Some(before)) = (mouse, before) else {
+            return;
+        };
+        if (x - before.0).abs() + (y - before.1).abs() < 0.5 {
+            return;
+        }
+        let Ok(laid) = self.laid.lock() else { return };
+        let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
+        let over = |[left, top, right, bottom]: [f32; 4]| {
+            (left..=right).contains(&x) && (top..=bottom).contains(&y)
+        };
+        let spot = laid.spots.iter().find(|(_, s)| drawn && over(*s));
+        if let Some((thing, _)) = spot {
+            self.focus = Some(*thing);
+            self.pointed = true;
+        } else if self.pointed {
+            self.focus = None;
+            self.pointed = false;
+        }
+    }
+
+    fn scroll_by(&mut self, steps: i32) {
+        let Ok(laid) = self.laid.lock() else { return };
+        let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
+        if drawn {
+            self.scroll = self.scrolled(&laid.lines).min(laid.reach.max(0.0));
+            self.anchor = None;
+        }
+        if steps != 0 {
+            self.scroll = (self.scroll - steps as f32 * STEP).clamp(0.0, laid.reach.max(0.0));
+            self.focus = None;
+        }
+    }
+
+    /// Uses a thing: here, or with a task.
+    fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
+        match thing {
+            Thing::Picture(file) => {
+                self.viewer = Some(Viewer::new(file, now));
+                None
+            }
+            Thing::Code(_) => Some(copy(&thing)),
+            Thing::Link(_) => Some(Task::Visit(thing)),
+            Thing::File(file) => Some(Task::Look(file)),
+        }
+    }
+
+    /// Puts in focus the next thing (1) or the one before (-1): the first time, one in view.
+    /// `false` when there is none.
+    fn step(&mut self, side: i32) -> bool {
+        let Ok(laid) = self.laid.lock() else {
+            return true;
+        };
+        let count = self.page.as_ref().map_or(0, |p| p.things.len());
+        if count == 0 || laid.things.len() != count {
+            return count > 0;
+        }
+        let (low, high) = (self.scroll, self.scroll + laid.view);
+        let next = match self.focus {
+            Some(at) => at.checked_add_signed(side as isize),
+            // The last one that starts above the end of what is seen.
+            None if side < 0 => laid.things.iter().rposition(|(_, top)| *top > low),
+            None => laid.things.iter().position(|(end, _)| *end < high),
+        };
+        let Some(next) = next.filter(|n| *n < count) else {
+            return true;
+        };
+        self.focus = Some(next);
+        self.pointed = false;
+        let (end, top) = laid.things[next];
+        if top + NEAR > high || top - end > laid.view {
+            self.scroll = top + NEAR - laid.view;
+        } else if end - NEAR < low {
+            self.scroll = end - NEAR;
+        }
+        self.scroll = self.scroll.clamp(0.0, laid.reach.max(0.0));
+        true
+    }
+}
+
+fn side(keys: Keys) -> i32 {
+    let on = |control: Control| i32::from(keys.pressed.contains(&control));
+    on(Control::Right) - on(Control::Left)
+}
+
+fn picture((at, thing): (usize, &Thing)) -> Option<(usize, &PathBuf)> {
+    match thing {
+        Thing::Picture(file) => Some((at, file)),
+        _ => None,
+    }
+}
+
+fn copy(thing: &Thing) -> Task {
+    match thing {
+        Thing::Link(text) | Thing::Code(text) => Task::Copy(text.clone()),
+        Thing::File(file) => Task::Copy(file.to_string_lossy().into_owned()),
+        Thing::Picture(file) => Task::CopyPicture(file.clone()),
+    }
+}
+
+impl Viewer {
+    fn new(file: PathBuf, now: Instant) -> Self {
+        Viewer {
+            file,
+            zoom: 1.0,
+            center: (0.5, 0.5),
+            moved: now,
+        }
+    }
 }
 
 /// Where what you say goes.
@@ -231,6 +441,8 @@ pub struct Screen {
     tap: Option<Instant>,
     /// The request a single A will approve, once no second one comes.
     approve: Option<u64>,
+    /// Or, with nothing to approve, that it will choose something in the conversation.
+    choose: bool,
     /// Where a terminal can open, when there is something to choose.
     pub places: Vec<TerminalApp>,
     pub sheet: Option<Sheet>,
@@ -241,6 +453,8 @@ pub struct Screen {
     pub zone: Option<Selection>,
     /// One of Claude's own menus, over the conversation.
     pub menu: Option<Menu>,
+    /// That menu waits for the browser, and the panel already left it room.
+    browser: bool,
     /// Out of the way while the picture is taken.
     pub hidden: bool,
     /// Something is on its way to the session.
@@ -366,6 +580,7 @@ impl Screen {
         self.leave_sheet();
         self.voice = None;
         self.approve = None;
+        self.choose = false;
         self.list.hold = None;
         self.list.stay = false;
     }
@@ -378,6 +593,10 @@ impl Screen {
         self.zone = None;
         self.menu = None;
         self.sending = false;
+        if let Some(chat) = &mut self.chat {
+            chat.viewer = None;
+            chat.reader = None;
+        }
     }
 
     fn set_filter(&mut self, filter: Option<usize>, board: &Board, now: Instant) {
@@ -424,7 +643,9 @@ impl Screen {
             self.note = None;
         }
         if on(Control::Lb) {
-            return Some(Leave::Close);
+            // Closing the panel would cancel what the menu is doing.
+            let open = self.menu.as_ref().is_some_and(|m| !m.view().closed);
+            return Some(if open { Leave::Aside } else { Leave::Close });
         }
         if self.hidden {
             return None;
@@ -433,21 +654,39 @@ impl Screen {
             self.zone_input(keys, now);
             return None;
         }
+        if self.chat.as_ref().is_some_and(|c| c.viewer.is_some()) {
+            self.viewer_input(keys, now);
+            return None;
+        }
+        if self.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
+            self.reader_input(keys, side(keys), now);
+            return None;
+        }
         if let Some(menu) = &self.menu {
-            if menu.view().closed {
+            let view = menu.view();
+            let asked = std::mem::replace(&mut self.browser, view.asks_browser());
+            if view.closed {
                 self.menu = None;
+            } else if self.browser && !asked {
+                return Some(Leave::Aside);
+            } else if keys.layer && on(Control::A) {
+                self.tasks.push(Task::Paste);
             } else {
                 menu_input(menu, keys);
             }
             return None;
         }
         if self.voice.is_some() {
+            // What you talk about can be read meanwhile.
+            if let Some(chat) = &mut self.chat {
+                chat.scroll_by(keys.moved);
+            }
             return self.talking(keys);
         }
         if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
             self.sure = None;
         }
-        let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
+        let side = side(keys);
         if self.sheet.is_some() {
             return self.sheet_input(board, keys);
         }
@@ -545,15 +784,43 @@ impl Screen {
     ) -> Option<Leave> {
         let on = |control: Control| keys.pressed.contains(&control);
         let chat = self.chat.as_mut()?;
-        let reach = f32::from_bits(chat.reach.load(Ordering::Relaxed));
-        chat.scroll = (chat.scroll - keys.moved as f32 * STEP).clamp(0.0, reach.max(0.0));
+        chat.point(keys.mouse);
+        chat.scroll_by(keys.moved);
+        let asks = self.list.has_options(board) && chat.past.is_none();
+        if side != 0 && !asks && !chat.step(side) {
+            self.note = Some(t!("panel.nothing_to_choose").into());
+        }
         if on(Control::B) {
-            self.leave_chat();
+            if chat.focus.take().is_none() {
+                self.leave_chat();
+            }
             return None;
         }
         if keys.layer && on(Control::Y) {
-            self.tasks.extend(self.answer().map(Task::Copy));
+            self.tasks.extend(match chat.thing() {
+                Some(thing) => Some(copy(thing)),
+                None => self.answer().map(Task::Copy),
+            });
             return None;
+        }
+        let clicks = keys.rt && chat.pointed;
+        if ((on(Control::A) && !keys.layer) || clicks)
+            && let Some(thing) = chat.thing().cloned()
+        {
+            // Pressed twice, it opens once.
+            let again = self
+                .tap
+                .replace(now)
+                .is_some_and(|at| now.duration_since(at) < DOUBLE_A);
+            (self.approve, self.choose) = (None, false);
+            if !again {
+                self.tasks.extend(chat.act(thing, now));
+            }
+            return None;
+        }
+        // In a past one there is nothing else for A to do.
+        if on(Control::A) && chat.past.is_some() && !chat.step(-1) {
+            self.note = Some(t!("panel.nothing_to_choose").into());
         }
         if let Some(past) = &chat.past {
             if on(Control::Y) {
@@ -594,6 +861,7 @@ impl Screen {
         }
         if on(Control::A) {
             let second = self.tap.take();
+            self.choose = false;
             if second.is_some_and(|at| now.duration_since(at) < DOUBLE_A) {
                 if self.asks_where(board, &id) {
                     self.open_sheet(Kind::Terminal);
@@ -613,6 +881,7 @@ impl Screen {
             }
             self.tap = Some(now);
             self.approve = self.list.request(board);
+            self.choose = !waits;
         } else if on(Control::X) {
             if self.shot.is_some() && !waits {
                 self.shot = None;
@@ -647,17 +916,112 @@ impl Screen {
                 self.list.hold = self.tap;
             }
         }
+        if waited
+            && std::mem::take(&mut self.choose)
+            && let Some(chat) = &mut self.chat
+            && chat.focus.is_none()
+            && !chat.step(-1)
+        {
+            self.note = Some(t!("panel.nothing_to_choose").into());
+        }
         self.list.holding(board, keys.a_down, now);
         None
     }
 
     /// The last thing Claude said in the open conversation.
     pub fn answer(&self) -> Option<String> {
-        let lines = self.chat.as_ref()?.lines.as_ref()?;
-        lines.iter().rev().find_map(|line| match line {
-            crate::history::Line::Claude(text) => Some(text.clone()),
-            _ => None,
-        })
+        let page = self.chat.as_ref()?.page.as_ref()?;
+        page.answer().map(String::from)
+    }
+
+    /// A file is read as a conversation is; B closes it.
+    fn reader_input(&mut self, keys: Keys, side: i32, now: Instant) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let Some(chat) = &mut self.chat else { return };
+        let Some(file) = &mut chat.reader else {
+            return;
+        };
+        file.point(keys.mouse);
+        file.scroll_by(keys.moved);
+        if side != 0 && !file.step(side) {
+            self.note = Some(t!("panel.nothing_to_choose").into());
+        }
+        if on(Control::B) {
+            if file.focus.take().is_none() {
+                chat.reader = None;
+            }
+        } else if on(Control::Y) {
+            let whole = file.page.as_ref().and_then(|p| p.answer());
+            let whole = whole.map(|t| Task::Copy(t.to_string()));
+            self.tasks.extend(file.thing().map(copy).or(whole));
+        } else if on(Control::X) {
+            let show = file.file.clone().map(Thing::File);
+            self.tasks.extend(show.map(Task::Visit));
+        } else if (on(Control::A) || (keys.rt && file.pointed))
+            && let Some(thing) = file.thing().cloned()
+        {
+            let again = self
+                .tap
+                .replace(now)
+                .is_some_and(|at| now.duration_since(at) < DOUBLE_A);
+            if !again {
+                // Pictures open over the conversation, where the viewer is.
+                self.tasks.extend(match thing {
+                    Thing::Picture(_) => chat.act(thing, now),
+                    _ => file.act(thing, now),
+                });
+            }
+        }
+    }
+
+    /// The triggers zoom, the stick moves over it, and ← → go to the other pictures.
+    fn viewer_input(&mut self, keys: Keys, now: Instant) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let Some(chat) = &mut self.chat else { return };
+        let Some(viewer) = &mut chat.viewer else {
+            return;
+        };
+        let time = now.duration_since(viewer.moved).as_secs_f32().min(0.05);
+        viewer.moved = now;
+        if on(Control::B) {
+            chat.viewer = None;
+            return;
+        }
+        if on(Control::Y) {
+            self.tasks.push(Task::CopyPicture(viewer.file.clone()));
+        } else if on(Control::A) {
+            viewer.zoom = if viewer.zoom > 1.0 { 1.0 } else { 2.0 };
+        } else if keys.rt {
+            viewer.zoom = (viewer.zoom * 1.5).min(LARGEST);
+        } else if keys.lt {
+            viewer.zoom = (viewer.zoom / 1.5).max(1.0);
+        }
+        if viewer.zoom <= 1.0 {
+            viewer.center = (0.5, 0.5);
+            let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
+            let things = chat.page.as_ref().map_or(&[][..], |p| &p.things);
+            let at = chat.focus.unwrap_or(0);
+            let next = match side {
+                1 => things.iter().enumerate().skip(at + 1).find_map(picture),
+                -1 => things.iter().enumerate().take(at).rev().find_map(picture),
+                _ => None,
+            };
+            if let Some((at, file)) = next {
+                chat.focus = Some(at);
+                chat.viewer = Some(Viewer::new(file.clone(), now));
+            }
+            return;
+        }
+        let half = 0.5 / viewer.zoom;
+        let step = |v: f32| {
+            let v = if v.abs() < 0.14 { 0.0 } else { v * v.abs() };
+            v * 1.4 * time / viewer.zoom
+        };
+        let (x, y) = viewer.center;
+        viewer.center = (
+            (x + step(keys.stick.0)).clamp(half, 1.0 - half),
+            (y - step(keys.stick.1)).clamp(half, 1.0 - half),
+        );
     }
 
     fn open_sheet(&mut self, kind: Kind) {
@@ -1228,6 +1592,25 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         Line::Work(crate::i18n::plural("history.edited", 3)),
         Line::Claude(t!("panel.sample_chat_claude").into()),
     ];
+    let rich = matches!(
+        kind,
+        "rich" | "link" | "code" | "picture" | "viewer" | "file"
+    );
+    let mut now_doing = None;
+    let lines = if rich {
+        let shot = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
+        now_doing = Some(t!("history.editing", file = "panel.rs"));
+        let mut all = lines;
+        all.push(Line::Pictures {
+            yours: true,
+            files: vec![shot.into()],
+        });
+        all.push(Line::You(t!("panel.sample_rich_you").into()));
+        all.push(Line::Claude(t!("panel.sample_rich_claude").into()));
+        all
+    } else {
+        lines
+    };
     match kind {
         "history" => screen.view = View::History,
         "new" | "trust" | "dictate" => screen.view = View::New,
@@ -1241,7 +1624,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "zone" | "idle" => {
+        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" | "file" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1258,10 +1641,37 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 ..Chat::default()
             });
         }
+        file if file.ends_with(".jsonl") => {
+            let id = screen.list.order[3].clone();
+            screen.show(&id, board, now);
+        }
         _ => {}
     }
     if let Some(chat) = &mut screen.chat {
-        chat.lines = Some(lines);
+        // A real one, to look at it.
+        let real = kind.ends_with(".jsonl");
+        let page = if real {
+            crate::history::read(Path::new(kind))
+        } else {
+            Page::new(lines, now_doing)
+        };
+        let find = |found: fn(&Thing) -> bool| page.things.iter().position(found);
+        chat.focus = match kind {
+            "link" => find(|t| matches!(t, Thing::Link(_))),
+            "code" => find(|t| matches!(t, Thing::Code(_))),
+            "picture" | "viewer" => find(|t| matches!(t, Thing::Picture(_))),
+            _ => None,
+        };
+        chat.set_page(page);
+        if kind == "file" {
+            let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/letters.rs");
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            let page = Page::of_file(Path::new(file), &text);
+            chat.reader = Some(Box::new(Chat::of_file(file.into(), page)));
+        }
+        if let ("viewer", Some(Thing::Picture(file))) = (kind, chat.thing()) {
+            chat.viewer = Some(Viewer::new(file.clone(), now));
+        }
     }
     screen.places = vec![TerminalApp::Orca, TerminalApp::Terminal];
     screen.commands = Some(sample_commands());
@@ -1740,16 +2150,33 @@ mod tests {
         for control in [Control::Right, Control::A, Control::X, Control::B] {
             assert_eq!(pad.tap(control), None);
         }
-        let got: Vec<&[u8]> = pressed.try_iter().collect();
+        let got: Vec<_> = pressed.try_iter().collect();
         let keys: [&[u8]; 6] = [b"\x1b[B", b"\x1b[B", b"\x1b[C", b"\r", b" ", b"\x1b"];
         assert_eq!(got, keys);
         assert!(pad.screen.chat.is_some(), "B closes the menu, not the chat");
-        assert_eq!(pad.tap(Control::Lb), Some(Leave::Close));
+        assert_eq!(pad.tap(Control::Lb), Some(Leave::Aside), "it is not lost");
+        let layer = Keys {
+            pressed: &[Control::A],
+            layer: true,
+            ..Keys::default()
+        };
+        pad.keys(layer);
+        assert_eq!(pad.screen.take_tasks(), [Task::Paste]);
+        assert!(pressed.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn makes_room_for_the_browser_once() {
+        let mut pad = conversation();
+        let login = "Browser didn't open? Use the URL below\nhttps://claude.ai/oauth";
+        pad.screen.menu = Some(Menu::sample(login).0);
+        assert_eq!(pad.keys(Keys::default()), Some(Leave::Aside));
+        assert_eq!(pad.keys(Keys::default()), None, "back, it stays");
+        assert!(pad.screen.menu.is_some());
     }
 
     #[test]
     fn lt_copies_and_pastes_as_in_any_app() {
-        use crate::history::Line;
         let mut pad = conversation();
         let with_lt = |pad: &mut Pad, control| {
             pad.keys(Keys {
@@ -1762,7 +2189,8 @@ mod tests {
         assert_eq!(with_lt(&mut pad, Control::Y), [], "nothing said yet");
         if let Some(chat) = &mut pad.screen.chat {
             let said = [Line::Claude("one".into()), Line::Claude("two".into())];
-            chat.lines = Some([&said[..], &[Line::You("ok".into())]].concat());
+            let said = [&said[..], &[Line::You("ok".into())]].concat();
+            chat.set_page(Page::new(said, None));
         }
         trigger(&mut pad, false);
         assert!(pad.screen.take_tasks().is_empty(), "LT alone does nothing");
@@ -1921,11 +2349,201 @@ mod tests {
         let scroll = |pad: &Pad| pad.screen.chat.as_ref().map_or(-1.0, |c| c.scroll);
         assert!(scroll(&pad).abs() < 0.1, "nothing to scroll yet");
         if let Some(chat) = &pad.screen.chat {
-            chat.reach.store(200.0_f32.to_bits(), Ordering::Relaxed);
+            chat.laid.lock().map(|mut l| l.reach = 200.0).unwrap_or(());
         }
         pad.down(-1);
         assert!((scroll(&pad) - STEP).abs() < 0.1);
         pad.down(-9);
         assert!((scroll(&pad) - 200.0).abs() < 0.1);
+    }
+
+    /// A conversation with a link, code and a picture, drawn in 100 points each, 150 in view.
+    fn with_things() -> Pad {
+        let mut pad = conversation();
+        let said = vec![
+            Line::Claude("https://a.dev\n```\nls\n```".into()),
+            Line::Pictures {
+                yours: false,
+                files: vec!["/a.png".into(), "/b.png".into()],
+            },
+        ];
+        if let Some(chat) = &mut pad.screen.chat {
+            chat.set_page(Page::new(said, None));
+            draw(chat, &[200.0, 0.0]);
+        }
+        pad
+    }
+
+    fn draw(chat: &Chat, lines: &[f32]) {
+        let page = chat.page.as_ref().map_or(0, page_id);
+        let things = [(300.0, 400.0), (200.0, 300.0), (0.0, 100.0), (0.0, 100.0)];
+        if let Ok(mut laid) = chat.laid.lock() {
+            *laid = Laid {
+                page,
+                view: 150.0,
+                reach: 250.0,
+                lines: lines.to_vec(),
+                things: things.to_vec(),
+                spots: vec![(0, [10.0, 10.0, 60.0, 30.0])],
+            };
+        }
+    }
+
+    fn chat(pad: &Pad) -> Chat {
+        pad.screen.chat.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn chooses_links_code_and_pictures() {
+        let mut pad = with_things();
+        pad.tap(Control::Left);
+        assert_eq!(chat(&pad).focus, Some(3), "the last one in view");
+        pad.tap(Control::A);
+        pad.tap(Control::Left);
+        assert_eq!(
+            chat(&pad).viewer.map(|v| v.file),
+            Some("/a.png".into()),
+            "to the other picture"
+        );
+        pad.tap(Control::Left);
+        assert_eq!(chat(&pad).focus, Some(2), "code is not a picture");
+        trigger(&mut pad, true);
+        assert!(chat(&pad).viewer.is_some_and(|v| v.zoom > 1.0));
+        pad.tap(Control::Y);
+        let copied = Task::CopyPicture("/a.png".into());
+        assert_eq!(pad.screen.take_tasks(), [copied]);
+        pad.tap(Control::B);
+        assert!(chat(&pad).viewer.is_none() && chat(&pad).focus.is_some());
+
+        pad.tap(Control::Left);
+        assert!((chat(&pad).scroll - 174.0).abs() < 0.1, "comes into view");
+        pad.wait(LATER);
+        pad.tap(Control::A);
+        assert_eq!(pad.screen.take_tasks(), [Task::Copy("ls".into())]);
+        pad.wait(LATER);
+        pad.tap(Control::Left);
+        let link = Thing::Link("https://a.dev".into());
+        // Twice opens it once, and does not go to the terminal.
+        assert_eq!((pad.tap(Control::A), pad.tap(Control::A)), (None, None));
+        assert_eq!(pad.screen.take_tasks(), [Task::Visit(link)]);
+        pad.keys(Keys {
+            pressed: &[Control::Y],
+            layer: true,
+            ..Keys::default()
+        });
+        let copied = Task::Copy("https://a.dev".into());
+        assert_eq!(pad.screen.take_tasks(), [copied]);
+        pad.tap(Control::B);
+        assert!(chat(&pad).focus.is_none(), "B lets go of it first");
+        pad.tap(Control::B);
+        assert!(pad.screen.chat.is_none());
+    }
+
+    #[test]
+    fn a_file_is_read_over_the_conversation() {
+        let mut pad = with_things();
+        if let Some(chat) = &mut pad.screen.chat {
+            assert_eq!(
+                chat.act(Thing::File("/a.rs".into()), pad.now),
+                Some(Task::Look("/a.rs".into()))
+            );
+            let page = Page::of_file(Path::new("/a.rs"), "fn main() {}");
+            let file = Chat::of_file("/a.rs".into(), page);
+            if let Ok(mut laid) = file.laid.lock() {
+                laid.page = file.page.as_ref().map_or(0, page_id);
+                laid.reach = 500.0;
+            }
+            chat.reader = Some(Box::new(file));
+        }
+        let scroll = |pad: &Pad| chat(pad).reader.map_or(-1.0, |r| r.scroll);
+        pad.down(1);
+        assert!((scroll(&pad) - 410.0).abs() < 0.1, "down from its start");
+        pad.tap(Control::Y);
+        pad.tap(Control::X);
+        assert_eq!(
+            pad.screen.take_tasks(),
+            [
+                Task::Copy("fn main() {}".into()),
+                Task::Visit(Thing::File("/a.rs".into()))
+            ]
+        );
+        pad.tap(Control::B);
+        assert!(chat(&pad).reader.is_none() && pad.screen.chat.is_some());
+    }
+
+    #[test]
+    fn scrolls_while_you_talk() {
+        let mut pad = with_things();
+        let talk = Talk::sample(Phase::Listening, "and then");
+        pad.screen.sample_voice(talk, None);
+        pad.down(-1);
+        assert!((chat(&pad).scroll - STEP).abs() < 0.1);
+        assert!(pad.screen.voice.is_some());
+    }
+
+    #[test]
+    fn a_alone_chooses_and_then_uses() {
+        let mut pad = with_things();
+        pad.tap(Control::A);
+        assert_eq!(chat(&pad).focus, None, "it may be the first of two");
+        pad.wait(LATER);
+        assert_eq!(chat(&pad).focus, Some(3));
+        pad.tap(Control::A);
+        assert!(chat(&pad).viewer.is_some());
+
+        let mut pad = with_things();
+        pad.tap(Control::A);
+        assert!(matches!(pad.tap(Control::A), Some(Leave::Go(_))));
+    }
+
+    #[test]
+    fn the_mouse_chooses_what_it_goes_over() {
+        let mut pad = with_things();
+        let at = |pad: &mut Pad, x: f32, rt: bool| {
+            pad.keys(Keys {
+                mouse: Some((x, 20.0)),
+                rt,
+                ..Keys::default()
+            });
+        };
+        at(&mut pad, 30.0, false);
+        assert_eq!(chat(&pad).focus, None, "at rest it chooses nothing");
+        at(&mut pad, 35.0, false);
+        assert_eq!(chat(&pad).focus, Some(0));
+        at(&mut pad, 35.0, true);
+        let link = Thing::Link("https://a.dev".into());
+        assert_eq!(pad.screen.take_tasks(), [Task::Visit(link)]);
+        assert!(
+            pad.screen.sheet.is_none(),
+            "RT clicks, and takes no picture"
+        );
+        at(&mut pad, 90.0, false);
+        assert_eq!(chat(&pad).focus, None);
+        // What the arrows choose stays when the mouse moves elsewhere.
+        pad.tap(Control::Left);
+        at(&mut pad, 95.0, false);
+        at(&mut pad, 99.0, false);
+        assert_eq!(chat(&pad).focus, Some(3));
+    }
+
+    #[test]
+    fn what_you_read_stays_when_more_is_said() {
+        let mut pad = with_things();
+        pad.tap(Control::Left);
+        pad.tap(Control::Left);
+        pad.tap(Control::Left);
+        let before = chat(&pad);
+        let mut lines = before.page.map(|p| p.lines.clone()).unwrap_or_default();
+        lines.remove(1);
+        lines.push(Line::You("more".into()));
+        if let Some(chat) = &mut pad.screen.chat {
+            chat.set_page(Page::new(lines, None));
+            assert_eq!(chat.focus, Some(1), "the code is still in focus");
+            draw(chat, &[260.0, 0.0]);
+        }
+        pad.keys(Keys::default());
+        assert!((chat(&pad).scroll - before.scroll - 60.0).abs() < 0.1);
+        pad.keys(Keys::default());
+        assert!((chat(&pad).scroll - before.scroll - 60.0).abs() < 0.1);
     }
 }
