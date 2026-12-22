@@ -1335,7 +1335,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let Some((act, label)) = custom.or_else(|| {
                 profile
                     .action(control, layer)
-                    .map(|b| (b.act.clone(), b.label.clone()))
+                    .map(|b| (b.act.clone(), b.display_label()))
             }) else {
                 return;
             };

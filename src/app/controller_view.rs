@@ -1,5 +1,5 @@
 //! The «Controller» tab: turn the pad into keyboard and mouse, pick a profile, see and edit every
-//! binding (click a row to change it, «+ Añadir botón» to bind a free button).
+//! binding (click a row to change it, «+ Add button» to bind a free button).
 
 use std::time::Duration;
 
@@ -46,13 +46,14 @@ pub(super) struct MapEdit {
     control: Control,
     /// A button that had no binding in this layer yet (the dialog lets you pick which).
     is_new: bool,
+    /// The label in the text field (recomputed every frame until the user types one).
     label: String,
     /// The label was typed in this dialog; otherwise it follows the action (or keeps the saved
     /// label while the action is unchanged).
     label_touched: bool,
     act: Act,
     /// What the button had when the dialog opened.
-    original: Option<(String, Act)>,
+    original: Option<Binding>,
     /// Waiting for a key (or shortcut) on the keyboard.
     capturing: bool,
 }
@@ -65,10 +66,10 @@ impl MapEdit {
                 layer,
                 control,
                 is_new: false,
-                label: b.label.clone(),
+                label: b.display_label(),
                 label_touched: false,
                 act: b.act.clone(),
-                original: Some((b.label.clone(), b.act.clone())),
+                original: Some(b.clone()),
                 capturing: false,
             },
             None => {
@@ -84,6 +85,22 @@ impl MapEdit {
                     capturing: false,
                 }
             }
+        }
+    }
+
+    /// The binding to save. A label typed here is kept as typed; otherwise the saved label (or
+    /// label id) stays while the action is unchanged, and else the label follows the action.
+    fn binding(self) -> Binding {
+        let typed = self.label.trim();
+        if self.label_touched && !typed.is_empty() {
+            return Binding::custom(self.control, typed, self.act);
+        }
+        match self.original {
+            Some(original) if original.act == self.act => Binding {
+                control: self.control,
+                ..original
+            },
+            _ => Binding::plain(self.control, self.act),
         }
     }
 }
@@ -211,8 +228,11 @@ fn key_menu(ui: &mut Ui, id: &str, shown: &str) -> Option<String> {
         .selected_text(shown)
         .height(320.0)
         .show_ui(ui, |ui| {
-            for (name, label, _) in KEYS {
-                if ui.selectable_label(false, *label).clicked() {
+            for (name, _, _) in KEYS {
+                if ui
+                    .selectable_label(false, keymap::key_label(name))
+                    .clicked()
+                {
                     picked = Some((*name).to_string());
                 }
             }
@@ -238,15 +258,13 @@ enum Outcome {
 
 fn act_hint(act: &Act) -> &'static str {
     match act {
-        Act::Click { .. } => "Se mantiene mientras mantienes el botón, así puedes arrastrar.",
-        Act::VoiceToggle => {
-            "Un toque empieza a mantener Espacio (la voz de Claude Code escucha) y otro lo suelta."
-        }
-        Act::Dictation => "Pulsa el atajo del Dictado de macOS (Ctrl+Opt+D).",
-        Act::VoiceControl => "Activa o apaga el Control por voz de macOS (Opt+Cmd+F5).",
-        Act::JumpMode => "La cruceta salta entre botones y enlaces; A hace clic y B sale.",
-        Act::AppSwitch => "Un toque vuelve a la app anterior.",
-        Act::WindowCycle => "Pasa a la siguiente ventana de la misma app.",
+        Act::Click { .. } => t!("controller_view.hint_click"),
+        Act::VoiceToggle => t!("controller_view.hint_voice_toggle"),
+        Act::Dictation => t!("controller_view.hint_dictation"),
+        Act::VoiceControl => t!("controller_view.hint_voice_control"),
+        Act::JumpMode => t!("controller_view.hint_jump_mode"),
+        Act::AppSwitch => t!("controller_view.hint_app_switch"),
+        Act::WindowCycle => t!("controller_view.hint_window_cycle"),
         _ => "",
     }
 }
@@ -271,19 +289,23 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
         ui.set_width(470.0);
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         let layer = if edit.layer {
-            "Manteniendo LT"
+            t!("controller_view.layer_holding_lt")
         } else {
-            "Normal"
+            t!("controller_view.layer_normal")
         };
         let title = if edit.is_new {
-            "Añadir botón".to_string()
+            t!("controller_view.add_button_title").to_string()
         } else {
-            format!("Botón {} · {layer}", edit.control.label())
+            t!(
+                "controller_view.edit_button_title",
+                button = edit.control.label(),
+                layer = layer
+            )
         };
         ui.label(RichText::new(title).font(theme::heavy(19.0)));
         if edit.is_new {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Botón").color(MUTED));
+                ui.label(RichText::new(t!("controller_view.button")).color(MUTED));
                 egui::ComboBox::from_id_salt("map-edit-control")
                     .selected_text(edit.control.label())
                     .show_ui(ui, |ui| {
@@ -295,34 +317,31 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
             });
         }
         match edit.control {
-            Control::Lb => widgets::faint_text(
-                ui,
-                "Esto es lo que hace un toque. Mantener LB sigue abriendo el selector de apps.",
-            ),
-            Control::View | Control::Menu => widgets::faint_text(
-                ui,
-                "Vista + Menú a la vez siguen activando o apagando el modo; solos hacen esto.",
-            ),
+            Control::Lb => widgets::faint_text(ui, t!("controller_view.lb_tap_note")),
+            Control::View | Control::Menu => {
+                widgets::faint_text(ui, t!("controller_view.view_menu_note"))
+            }
             _ => {}
         }
 
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Acción")
+            RichText::new(t!("controller_view.action"))
                 .font(theme::semibold(13.0))
                 .color(MUTED),
         );
         let kind = edit.act.kind();
-        let kind_label = KINDS
-            .iter()
-            .find(|(k, _)| *k == kind)
-            .map_or("", |(_, label)| label);
+        let kind_label = keymap::kind_label(kind);
         egui::ComboBox::from_id_salt("map-edit-kind")
             .width(320.0)
             .selected_text(kind_label)
             .show_ui(ui, |ui| {
-                for (k, label) in KINDS {
-                    if ui.selectable_label(k == kind, label).clicked() && k != kind {
+                for (k, _) in KINDS {
+                    if ui
+                        .selectable_label(k == kind, keymap::kind_label(k))
+                        .clicked()
+                        && k != kind
+                    {
                         edit.act = Act::of_kind(k);
                         edit.capturing = false;
                     }
@@ -337,7 +356,7 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
                         let text = RichText::new(m.symbol()).font(theme::semibold(14.0));
                         if ui
                             .selectable_label(on, text)
-                            .on_hover_text("Modificador")
+                            .on_hover_text(t!("controller_view.modifier"))
                             .clicked()
                         {
                             if on {
@@ -358,7 +377,7 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
                     let mut remove = None;
                     for (i, k) in keys.iter().enumerate() {
                         if keycap(ui, &keymap::key_label(k))
-                            .on_hover_text("Clic para quitarla")
+                            .on_hover_text(t!("controller_view.click_to_remove_key"))
                             .clicked()
                         {
                             remove = Some(i);
@@ -368,20 +387,20 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
                         keys.remove(i);
                     }
                     if keys.is_empty() {
-                        widgets::faint_text(ui, "Sin teclas todavía.");
+                        widgets::faint_text(ui, t!("controller_view.no_keys_yet"));
                     }
                 });
-                if let Some(picked) = key_menu(ui, "map-edit-seq", "Añadir tecla…") {
+                if let Some(picked) = key_menu(ui, "map-edit-seq", t!("controller_view.add_key")) {
                     keys.push(picked);
                 }
             }
             Act::Text { text, enter } => {
                 ui.add(
                     egui::TextEdit::singleline(text)
-                        .hint_text("Por ejemplo /compact")
+                        .hint_text(t!("controller_view.text_hint"))
                         .desired_width(f32::INFINITY),
                 );
-                ui.checkbox(enter, "Pulsar Enter al final");
+                ui.checkbox(enter, t!("controller_view.press_enter_after"));
             }
             other => {
                 let hint = act_hint(other);
@@ -394,36 +413,37 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
             ui.horizontal(|ui| {
                 if edit.capturing {
                     ui.label(
-                        RichText::new("Pulsa la tecla o el atajo en el teclado…")
+                        RichText::new(t!("controller_view.press_key_now"))
                             .font(theme::semibold(13.5))
                             .color(CYAN),
                     );
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(t!("controller_view.cancel")).clicked() {
                         edit.capturing = false;
                     }
-                } else if widgets::ghost_button(ui, "Capturar del teclado", Vec2::new(190.0, 32.0))
-                    .clicked()
+                } else if widgets::ghost_button(
+                    ui,
+                    t!("controller_view.capture_from_keyboard"),
+                    Vec2::new(190.0, 32.0),
+                )
+                .clicked()
                 {
                     edit.capturing = true;
                 }
             });
             if !edit.capturing {
-                widgets::faint_text(
-                    ui,
-                    "Algunos atajos los toma macOS antes que PadLab (Cmd+Tab, Cmd+Espacio): elígelos con los selectores.",
-                );
+                widgets::faint_text(ui, t!("controller_view.capture_macos_note"));
             }
         }
 
         if !edit.label_touched {
             edit.label = match &edit.original {
-                Some((label, act)) if *act == edit.act => label.clone(),
+                Some(original) if original.act == edit.act => original.display_label(),
                 _ => edit.act.describe(),
             };
         }
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Texto que se muestra")
+            RichText::new(t!("controller_view.shown_text"))
                 .font(theme::semibold(13.0))
                 .color(MUTED),
         );
@@ -443,16 +463,29 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
             };
             let valid = filled && !(edit.is_new && free.is_empty());
             ui.add_enabled_ui(valid, |ui| {
-                if widgets::primary_button(ui, "Guardar", Vec2::new(120.0, 36.0), ACCENT).clicked()
+                if widgets::primary_button(
+                    ui,
+                    t!("controller_view.save"),
+                    Vec2::new(120.0, 36.0),
+                    ACCENT,
+                )
+                .clicked()
                 {
                     outcome = Outcome::Save;
                 }
             });
-            if widgets::ghost_button(ui, "Cancelar", Vec2::new(110.0, 36.0)).clicked() {
+            if widgets::ghost_button(ui, t!("controller_view.cancel"), Vec2::new(110.0, 36.0))
+                .clicked()
+            {
                 outcome = Outcome::Cancel;
             }
             if !edit.is_new
-                && widgets::ghost_button(ui, "Quitar del mapa", Vec2::new(150.0, 36.0)).clicked()
+                && widgets::ghost_button(
+                    ui,
+                    t!("controller_view.remove_from_map"),
+                    Vec2::new(150.0, 36.0),
+                )
+                .clicked()
             {
                 outcome = Outcome::Remove;
             }
@@ -497,147 +530,168 @@ impl TesterApp {
         let side_w = 430.0;
         let side = Rect::from_min_size(area.min, Vec2::new(side_w, area.height()));
         place(ui, side, |ui| {
-            widgets::card(ui, side.size(), "Modo mando", |ui| {
-                ui.label(RichText::new("Maneja tu Mac con el control").font(theme::heavy(22.0)));
-                ui.label(
-                    RichText::new("Los botones se vuelven teclas, el stick derecho mueve el mouse y el izquierdo hace scroll. Funciona aunque esta ventana no esté al frente.")
-                        .font(theme::regular(13.5))
-                        .color(MUTED),
-                );
-                ui.add_space(10.0);
-                let label = if config.enabled { "Activo" } else { "Apagado" };
-                widgets::toggle(ui, &mut config.enabled, label);
-                widgets::faint_text(
-                    ui,
-                    "Vista + Menú a la vez lo activa o lo apaga desde el control.",
-                );
-                ui.add_space(6.0);
-                if granted {
-                    widgets::pill(ui, GREEN, "Permiso de Accesibilidad concedido");
-                } else {
-                    widgets::pill(ui, AMBER, "Falta el permiso de Accesibilidad");
-                    ui.add_space(4.0);
-                    widgets::faint_text(
-                        ui,
-                        "macOS lo exige para que una app pulse teclas y mueva el mouse. Activa «PadLab» en la lista y luego reinicia PadLab: macOS solo aplica el permiso al reabrir la app.",
+            widgets::card(
+                ui,
+                side.size(),
+                t!("controller_view.controller_mode"),
+                |ui| {
+                    ui.label(
+                        RichText::new(t!("controller_view.headline")).font(theme::heavy(22.0)),
                     );
+                    ui.label(
+                        RichText::new(t!("controller_view.intro"))
+                            .font(theme::regular(13.5))
+                            .color(MUTED),
+                    );
+                    ui.add_space(10.0);
+                    let label = if config.enabled {
+                        t!("controller_view.on")
+                    } else {
+                        t!("controller_view.off")
+                    };
+                    widgets::toggle(ui, &mut config.enabled, label);
+                    widgets::faint_text(ui, t!("controller_view.view_menu_toggle_note"));
+                    ui.add_space(6.0);
+                    if granted {
+                        widgets::pill(ui, GREEN, t!("controller_view.accessibility_granted"));
+                    } else {
+                        widgets::pill(ui, AMBER, t!("controller_view.accessibility_missing"));
+                        ui.add_space(4.0);
+                        widgets::faint_text(ui, t!("controller_view.accessibility_explain"));
+                        ui.horizontal(|ui| {
+                            if widgets::primary_button(
+                                ui,
+                                t!("controller_view.grant_permission"),
+                                Vec2::new(150.0, 38.0),
+                                ACCENT,
+                            )
+                            .clicked()
+                            {
+                                open_accessibility_settings();
+                            }
+                            if widgets::ghost_button(
+                                ui,
+                                t!("controller_view.restart_padlab"),
+                                Vec2::new(170.0, 38.0),
+                            )
+                            .clicked()
+                            {
+                                relaunch();
+                            }
+                        });
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(t!("controller_view.profile"))
+                            .font(theme::semibold(13.0))
+                            .color(MUTED),
+                    );
+                    let names: Vec<String> = profiles.iter().map(Profile::display_name).collect();
+                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                    if let Some(i) =
+                        widgets::segmented(ui, &names, config.profile, ui.available_width())
+                    {
+                        config.profile = i;
+                    }
+                    if let Some(profile) = profiles.get(config.profile) {
+                        widgets::faint_text(ui, &profile.display_description());
+                    }
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if widgets::primary_button(
+                        ui.label(
+                            RichText::new(t!("controller_view.mouse"))
+                                .font(theme::semibold(13.0))
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut config.mouse_speed, 300.0..=3000.0)
+                                .custom_formatter(|v, _| {
+                                    t!(
+                                        "controller_view.pixels_per_second",
+                                        value = format!("{v:.0}")
+                                    )
+                                }),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(t!("controller_view.scroll"))
+                                .font(theme::semibold(13.0))
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut config.scroll_speed, 4.0..=60.0)
+                                .custom_formatter(|v, _| {
+                                    t!(
+                                        "controller_view.lines_per_second",
+                                        value = format!("{v:.0}")
+                                    )
+                                }),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    widgets::toggle(
+                        ui,
+                        &mut config.hud,
+                        t!("controller_view.show_actions_on_screen"),
+                    );
+                    widgets::toggle(
+                        ui,
+                        &mut config.pause_media,
+                        t!("controller_view.pause_music_while_talking"),
+                    );
+                    widgets::toggle(
+                        ui,
+                        &mut config.claude_haptics,
+                        t!("controller_view.vibrate_for_claude"),
+                    );
+                    if config.claude_haptics {
+                        let (ready, total) = self.hooks_status();
+                        if total > 0 && ready == total {
+                            widgets::faint_text(ui, t!("controller_view.claude_connected"));
+                        } else if widgets::ghost_button(
                             ui,
-                            "Dar permiso",
-                            Vec2::new(150.0, 38.0),
-                            ACCENT,
+                            t!("controller_view.connect_claude_code"),
+                            Vec2::new(220.0, 34.0),
                         )
+                        .on_hover_text(t!("controller_view.connect_claude_code_tooltip"))
                         .clicked()
                         {
-                            open_accessibility_settings();
+                            match crate::claude_hooks::install() {
+                                Ok(_) => {
+                                    self.toast(
+                                        t!("controller_view.claude_hooks_installed").into(),
+                                        true,
+                                    );
+                                }
+                                Err(error) => self.toast(error, false),
+                            }
+                            self.hooks_checked = None;
                         }
-                        if widgets::ghost_button(ui, "Reiniciar PadLab", Vec2::new(170.0, 38.0))
-                            .clicked()
-                        {
-                            relaunch();
-                        }
-                    });
-                }
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new("Perfil")
-                        .font(theme::semibold(13.0))
-                        .color(MUTED),
-                );
-                let names: Vec<&str> = profiles.iter().map(|p| p.name.as_str()).collect();
-                if let Some(i) =
-                    widgets::segmented(ui, &names, config.profile, ui.available_width())
-                {
-                    config.profile = i;
-                }
-                if let Some(profile) = profiles.get(config.profile) {
-                    widgets::faint_text(ui, &profile.description);
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Mouse")
-                            .font(theme::semibold(13.0))
-                            .color(MUTED),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut config.mouse_speed, 300.0..=3000.0)
-                            .custom_formatter(|v, _| format!("{v:.0} px/s")),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Scroll")
-                            .font(theme::semibold(13.0))
-                            .color(MUTED),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut config.scroll_speed, 4.0..=60.0)
-                            .custom_formatter(|v, _| format!("{v:.0} líneas/s")),
-                    );
-                });
-                ui.add_space(6.0);
-                widgets::toggle(ui, &mut config.hud, "Mostrar cada acción en pantalla");
-                widgets::toggle(
-                    ui,
-                    &mut config.pause_media,
-                    "Pausar la música mientras hablas con Y",
-                );
-                widgets::toggle(
-                    ui,
-                    &mut config.claude_haptics,
-                    "Vibrar cuando Claude termina o te necesita",
-                );
-                if config.claude_haptics {
-                    let (ready, total) = self.hooks_status();
-                    if total > 0 && ready == total {
-                        widgets::faint_text(
-                            ui,
-                            "Conectado a Claude Code: dos toques al terminar, tres cuando te pide algo.",
-                        );
-                    } else if widgets::ghost_button(
-                        ui,
-                        "Conectar con Claude Code",
-                        Vec2::new(220.0, 34.0),
-                    )
-                    .on_hover_text(
-                        "Añade los hooks Stop y Notification a tu configuración de Claude Code",
-                    )
-                    .clicked()
-                    {
-                        match crate::claude_hooks::install() {
-                            Ok(_) => self.toast(
-                                "Listo: abre una sesión nueva de Claude Code para que lo tome."
-                                    .into(),
-                                true,
-                            ),
-                            Err(error) => self.toast(error, false),
-                        }
-                        self.hooks_checked = None;
                     }
-                }
-                ui.add_space(10.0);
-                let (text, color) = match (&status.error, &status.last) {
-                    (Some(error), _) => (error.clone(), RED),
-                    _ if config.enabled && status.game => (
-                        "En pausa: hay un juego al frente y el control es suyo.".to_string(),
-                        MUTED,
-                    ),
-                    (None, Some((label, at))) if at.elapsed() < Duration::from_secs(4) => {
-                        (format!("Último: {label}"), CYAN)
+                    ui.add_space(10.0);
+                    let (text, color) = match (&status.error, &status.last) {
+                        (Some(error), _) => (error.clone(), RED),
+                        _ if config.enabled && status.game => {
+                            (t!("controller_view.paused_for_game").to_string(), MUTED)
+                        }
+                        (None, Some((label, at))) if at.elapsed() < Duration::from_secs(4) => {
+                            (t!("controller_view.last_action", action = label), CYAN)
+                        }
+                        _ if config.enabled => {
+                            (t!("controller_view.waiting_for_pad").to_string(), MUTED)
+                        }
+                        _ => (t!("controller_view.off_no_keys").to_string(), FAINT),
+                    };
+                    ui.label(RichText::new(text).font(theme::semibold(13.5)).color(color));
+                    if status.voice && config.enabled {
+                        widgets::pill(ui, RED, t!("controller_view.claude_mic_listening"));
                     }
-                    _ if config.enabled => ("Esperando el control…".to_string(), MUTED),
-                    _ => ("Apagado: el control no envía teclas.".to_string(), FAINT),
-                };
-                ui.label(RichText::new(text).font(theme::semibold(13.5)).color(color));
-                if status.voice && config.enabled {
-                    widgets::pill(ui, RED, "Micrófono de Claude escuchando · Y para parar");
-                }
-                if status.layer && config.enabled {
-                    widgets::pill(ui, ACCENT, "Capa LT activa");
-                }
-            });
+                    if status.layer && config.enabled {
+                        widgets::pill(ui, ACCENT, t!("controller_view.lt_layer_active"));
+                    }
+                },
+            );
         });
 
         let map = Rect::from_min_max(Pos2::new(side.right() + GUTTER, area.top()), area.max);
@@ -647,24 +701,37 @@ impl TesterApp {
         let mut action: Option<&'static str> = None;
         let pressed = &self.state.pressed;
         place(ui, map, |ui| {
-            widgets::card(ui, map.size(), "Mapa de botones", |ui| {
+            widgets::card(ui, map.size(), t!("controller_view.button_map"), |ui| {
                 let can_delete = profiles.len() > 1;
                 let Some(profile) = profiles.get_mut(index) else {
                     return;
                 };
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut profile.name)
-                            .font(theme::semibold(15.0))
-                            .desired_width(220.0),
-                    )
-                    .on_hover_text("Nombre del perfil");
+                    // A shipped profile shows its name in the current language; only a name
+                    // typed here is stored.
+                    let default_name = profile.default_name();
+                    let mut name = profile.display_name();
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name)
+                                .font(theme::semibold(15.0))
+                                .desired_width(220.0),
+                        )
+                        .on_hover_text(t!("controller_view.profile_name"))
+                        .changed()
+                    {
+                        profile.name = if Some(&name) == default_name.as_ref() {
+                            String::new()
+                        } else {
+                            name
+                        };
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let buttons: [(&str, &str, f32); 4] = [
-                            ("json", "Abrir JSON", 104.0),
-                            ("reset", "Restablecer", 112.0),
-                            ("delete", "Eliminar", 90.0),
-                            ("duplicate", "Duplicar", 92.0),
+                            ("json", t!("controller_view.open_json"), 104.0),
+                            ("reset", t!("controller_view.reset"), 112.0),
+                            ("delete", t!("controller_view.delete"), 90.0),
+                            ("duplicate", t!("controller_view.duplicate"), 92.0),
                         ];
                         for (id, text, w) in buttons {
                             let enabled = id != "delete" || can_delete;
@@ -676,64 +743,71 @@ impl TesterApp {
                         }
                     });
                 });
-                widgets::faint_text(
-                    ui,
-                    "Clic en un botón para cambiar lo que hace; «+ Añadir botón» para uno libre.",
-                );
+                widgets::faint_text(ui, t!("controller_view.map_hint"));
                 ui.add_space(6.0);
                 let column_w = (ui.available_width() - GUTTER - 10.0) / 2.0;
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    for (title, layer, active) in [
-                        ("Normal", false, !layer_active),
-                        ("Manteniendo LT", true, layer_active),
-                    ] {
-                        let bindings: &Vec<Binding> =
-                            if layer { &profile.layer } else { &profile.base };
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(column_w, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(title)
-                                        .font(theme::semibold(14.0))
-                                        .color(if active { TEXT } else { MUTED }),
+                        ui.horizontal_top(|ui| {
+                            for (title, layer, active) in [
+                                (t!("controller_view.layer_normal"), false, !layer_active),
+                                (t!("controller_view.layer_holding_lt"), true, layer_active),
+                            ] {
+                                let bindings: &Vec<Binding> =
+                                    if layer { &profile.layer } else { &profile.base };
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(column_w, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(title)
+                                                .font(theme::semibold(14.0))
+                                                .color(if active { TEXT } else { MUTED }),
+                                        );
+                                        ui.add_space(4.0);
+                                        if bindings.is_empty() {
+                                            widgets::faint_text(ui, t!("controller_view.no_layer"));
+                                        }
+                                        for binding in bindings {
+                                            if binding_row(
+                                                ui,
+                                                binding,
+                                                column_w,
+                                                active && pressed.contains(&binding.control),
+                                            ) {
+                                                open_edit = Some((layer, Some(binding.control)));
+                                            }
+                                        }
+                                        ui.add_space(4.0);
+                                        if !free_controls(profile, layer).is_empty()
+                                            && ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(t!(
+                                                            "controller_view.add_button"
+                                                        ))
+                                                        .font(theme::semibold(13.0))
+                                                        .color(CYAN),
+                                                    )
+                                                    .sense(Sense::click()),
+                                                )
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
+                                        {
+                                            open_edit = Some((layer, None));
+                                        }
+                                        if layer {
+                                            ui.add_space(10.0);
+                                            widgets::faint_text(
+                                                ui,
+                                                t!("controller_view.always_note"),
+                                            );
+                                        }
+                                    },
                                 );
-                                ui.add_space(4.0);
-                                if bindings.is_empty() {
-                                    widgets::faint_text(ui, "Sin capa en este perfil.");
-                                }
-                                for binding in bindings {
-                                    if binding_row(ui, binding, column_w, active && pressed.contains(&binding.control)) {
-                                        open_edit = Some((layer, Some(binding.control)));
-                                    }
-                                }
-                                ui.add_space(4.0);
-                                if !free_controls(profile, layer).is_empty()
-                                    && ui
-                                        .add(
-                                            egui::Label::new(
-                                                RichText::new("+ Añadir botón")
-                                                    .font(theme::semibold(13.0))
-                                                    .color(CYAN),
-                                            )
-                                            .sense(Sense::click()),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                {
-                                    open_edit = Some((layer, None));
-                                }
-                                if layer {
-                                    ui.add_space(10.0);
-                                    widgets::faint_text(ui, "Siempre: stick derecho = mouse · stick izquierdo = scroll · LT = capa · mantener LB = selector · Vista + Menú = activar o apagar.");
-                                }
-                            },
-                        );
-                    }
-                });
+                            }
+                        });
                     });
             });
         });
@@ -741,7 +815,8 @@ impl TesterApp {
         match action {
             Some("duplicate") => {
                 if let Some(mut copy) = profiles.get(index).cloned() {
-                    copy.name = format!("{} (copia)", copy.name);
+                    // The copy is the user's own profile: its name is theirs from now on.
+                    copy.name = t!("controller_view.copy_name", name = copy.display_name());
                     profiles.push(copy);
                     config.profile = profiles.len() - 1;
                 }
@@ -751,19 +826,19 @@ impl TesterApp {
                 config.profile = index.saturating_sub(1);
             }
             Some("reset") => {
-                let name = profiles.get(index).map(|p| p.name.clone());
+                let preset = profiles
+                    .get(index)
+                    .filter(|p| p.is_preset())
+                    .and_then(|p| p.preset.clone());
                 let default = keymap::default_profiles()
                     .into_iter()
-                    .find(|d| Some(&d.name) == name.as_ref());
+                    .find(|d| preset.is_some() && d.preset == preset);
                 match default {
                     Some(default) => {
                         profiles[index] = default;
-                        self.toast("Perfil restablecido".into(), true);
+                        self.toast(t!("controller_view.profile_reset").into(), true);
                     }
-                    None => self.toast(
-                        "Este perfil es tuyo: no tiene valores de fábrica.".into(),
-                        false,
-                    ),
+                    None => self.toast(t!("controller_view.profile_has_no_defaults").into(), false),
                 }
             }
             Some("json") => {
@@ -774,7 +849,7 @@ impl TesterApp {
                         .arg(path)
                         .spawn();
                 }
-                self.toast("Guarda el archivo y PadLab lo aplica solo.".into(), true);
+                self.toast(t!("controller_view.json_saved_applies").into(), true);
             }
             _ => {}
         }
@@ -796,26 +871,14 @@ impl TesterApp {
                 Outcome::Cancel => {}
                 Outcome::Save => {
                     if let Some(profile) = profiles.get_mut(index) {
-                        let label = if edit.label.trim().is_empty() {
-                            edit.act.describe()
-                        } else {
-                            edit.label.trim().to_string()
-                        };
-                        profile.set(
-                            edit.layer,
-                            Binding {
-                                control: edit.control,
-                                label,
-                                act: edit.act,
-                            },
-                        );
-                        self.toast("Botón guardado".into(), true);
+                        profile.set(edit.layer, edit.binding());
+                        self.toast(t!("controller_view.button_saved").into(), true);
                     }
                 }
                 Outcome::Remove => {
                     if let Some(profile) = profiles.get_mut(index) {
                         profile.remove(edit.layer, edit.control);
-                        self.toast("Botón quitado del mapa".into(), true);
+                        self.toast(t!("controller_view.button_removed").into(), true);
                     }
                 }
             }
@@ -834,9 +897,9 @@ impl TesterApp {
         {
             if config.enabled != before.enabled {
                 let text = if config.enabled {
-                    "Modo mando activo"
+                    t!("controller_view.controller_mode_on")
                 } else {
-                    "Modo mando apagado"
+                    t!("controller_view.controller_mode_off")
                 };
                 self.toast(text.into(), true);
             }
@@ -876,7 +939,7 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
     ui.painter().text(
         Pos2::new(key.right() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
-        elide(&binding.label, max_chars),
+        elide(&binding.display_label(), max_chars),
         theme::regular(13.0),
         if live || hovered { TEXT } else { MUTED },
     );
@@ -884,7 +947,7 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
         ui.painter().text(
             Pos2::new(rect.right() - 10.0, rect.center().y),
             Align2::RIGHT_CENTER,
-            "Editar",
+            t!("controller_view.edit"),
             theme::semibold(12.0),
             CYAN,
         );
