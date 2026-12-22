@@ -17,12 +17,12 @@ unfiltered stick values and the real input rate.
   - **Drift en reposo** with a suggested deadzone, **resolution** per axis (e.g. 256 steps = 8 bits).
   - **Trigger travel** and the **input rate**: the highest sustained Hz measured plus the polling
     rate the pad declares over USB.
-- **Vibración**: eight patterns (tap, pulse, double, heartbeat, ramp, engine, impact, alarm) with
+- **Vibración / Rumble**: eight patterns (tap, pulse, double, heartbeat, ramp, engine, impact, alarm) with
   waveforms and a live playhead, motor and strength selection, and triggers driving the motors.
-- **Diagnóstico**: a guided test, one step at a time (buttons with the next one glowing on the
+- **Diagnóstico / Diagnosis**: a guided test, one step at a time (buttons with the next one glowing on the
   controller, triggers, stick rims, rest drift, rumble you confirm), ending in a verdict and a
   Markdown report exported to Downloads.
-- **Mando**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
+- **Mando / Controller**: the pad drives the computer, even with another app in front. Profiles «Claude Code +
   Orca» (A Enter, B Esc, X macOS dictation (in Orca a quick double X sends Ctrl+X instead, which removes the selected session in Claude Code's session list), Y Claude Code voice on/off — it holds Space with key repeat, like
   holding it on the keyboard, and the pad rumbles once to start and twice to stop; like macOS
   Dictation it pauses what is playing — only media apps (browsers, Music, Spotify, QuickTime, VLC…)
@@ -84,7 +84,7 @@ unfiltered stick values and the real input rate.
   removes them. The hook hands the event to the running app through a Unix socket and returns at
   once; with PadLab closed it does nothing. The reminder Claude sends after a minute idle does not
   vibrate (the end of the turn already did).
-- **Menu bar** (macOS): a pad icon with the mando, on-screen label and Claude vibration switches,
+- **Menu bar** (macOS): a pad icon with the controller mode, on-screen label and Claude vibration switches,
   «Abrir PadLab», «Abrir al iniciar sesión» and «Salir». Closing the window keeps PadLab running
   in the menu bar (no Dock icon) so the pad keeps working; «Abrir al iniciar sesión» adds a
   LaunchAgent (`~/Library/LaunchAgents/local.padlab.login.plist`) that opens it in the background
@@ -117,11 +117,21 @@ unfiltered stick values and the real input rate.
 | Rumble | Core Haptics via GameController (objc2) | gilrs force feedback | gilrs force feedback |
 | Wake Xbox 360 clones (045e:028e) | `wake` / `daemon` (libusb) | not needed | not needed (xpad) |
 
+## Languages
+
+The interface is in Spanish (default) and English: **ES · EN** at the bottom right, or the L key,
+switches every text at once, the menu-bar menu included, and the choice is saved in
+`preferences.json`. Texts live in `locales/<lang>/<module>.json` and are read with `t!("module.key")`
+(`src/i18n.rs`); the code itself is English only. `cargo test` checks that both languages have the
+same keys and placeholders and that every key the code uses exists. Settings and usage saved by
+older versions (`mando.json`, Spanish labels in `profiles.json` and `activity.json`) still load.
+Rules for contributors and agents: [`CLAUDE.md`](CLAUDE.md).
+
 ## Use
 
 ```bash
 cargo run --release                          # the tester
-cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided|mando|uso)
+cargo run --release -- --demo                # simulated pad, no hardware (--tab=precision|rumble|guided|controller|usage)
 cargo run --release -- probe                 # print raw axis ranges and the declared USB rate
 cargo run --release -- wake                  # send the init request once (macOS clones)
 ./scripts/macos-bundle.sh                    # install ~/Applications/PadLab.app

@@ -862,7 +862,7 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
                 Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::splat(6.5))
             };
             for (dx, dy) in [(0.0, -6.5), (0.0, 6.5), (6.5, 0.0), (0.0, 0.0)] {
-                painter.rect_filled(arm(dx, dy), CornerRadius::same(1), PANEL_HI);
+                painter.rect_filled(arm(dx, dy), CornerRadius::same(1), FAINT);
             }
             painter.rect_filled(arm(-6.5, 0.0), CornerRadius::same(1), TEXT);
         } else {

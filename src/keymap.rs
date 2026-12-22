@@ -279,6 +279,17 @@ impl Binding {
         self.label_in(crate::i18n::lang())
     }
 
+    /// What usage stats count this binding under, the same in every language: the label the
+    /// user typed, the shipped label's id, or else the action described in English.
+    pub fn activity_key(&self) -> String {
+        if !self.label.trim().is_empty() {
+            return self.label.clone();
+        }
+        self.label_id
+            .clone()
+            .unwrap_or_else(|| self.act.describe_in(Lang::En))
+    }
+
     /// Turns a label saved by an earlier version (the Spanish default text) into its id.
     fn normalize(&mut self) {
         if self.label.is_empty() {
@@ -294,6 +305,21 @@ impl Binding {
             self.label.clear();
         }
     }
+}
+
+/// The id of the shipped label recorded as `stored`: its id, or its Spanish text from versions
+/// that counted usage by the shown label.
+pub fn shipped_label_id(stored: &str) -> Option<&'static str> {
+    LABELS
+        .iter()
+        .find(|(id, key)| *id == stored || text_in(Lang::Es, key) == stored)
+        .map(|(id, _)| *id)
+}
+
+/// The shipped label recorded as `stored`, in the current language.
+pub fn shipped_label(stored: &str) -> Option<&'static str> {
+    let id = shipped_label_id(stored)?;
+    label_key(id).map(crate::i18n::text)
 }
 
 /// The profiles PadLab ships with: `(id, catalog key of the name, of the description)`.

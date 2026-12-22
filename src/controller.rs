@@ -730,7 +730,7 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
 
 /// Closes what X picked in the switcher and updates the list, which stays open to close more.
 fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
-    crate::activity::action("Cerrar", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("close", crate::activity::SWITCHER_SAVING);
     let status = Arc::clone(status);
     thread::spawn(move || {
         let mut result = crate::switcher::close(&choice);
@@ -796,7 +796,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
                 .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
         });
     }
-    crate::activity::action("Switcher", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
     let status = Arc::clone(status);
     thread::spawn(move || {
         let result = match &choice {
@@ -1215,7 +1215,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 crate::activity::voice(on);
                 if on {
-                    crate::activity::action("Voz de Claude", 0.0);
+                    crate::activity::action("claude_voice", 0.0);
                 }
                 report(status, |s| {
                     s.voice = on;
@@ -1269,7 +1269,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             if pressed.contains(&Control::A) {
                 let result = e.button(MouseButton::Left, Direction::Click);
-                crate::activity::action("Clic (modo salto)", 0.0);
+                crate::activity::action("jump_click", 0.0);
                 report(status, |s| {
                     s.jump_target = None;
                     s.last = Some((t!("controller.click").into(), now));
@@ -1329,32 +1329,34 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             held.retain(|c| !consumed.contains(c));
         }
 
-        // Runs what a control is bound to, or `custom` (an action and its label) instead.
-        let mut run = |control: Control, direction: Direction, custom: Option<(Act, String)>| {
-            let Some((act, label)) = custom.or_else(|| {
-                profile
-                    .action(control, layer)
-                    .map(|b| (b.act.clone(), b.display_label()))
-            }) else {
-                return;
+        // Runs what a control is bound to, or `custom` (an action, its label and the id its
+        // use is counted under) instead.
+        let mut run =
+            |control: Control, direction: Direction, custom: Option<(Act, String, String)>| {
+                let Some((act, label, counted_as)) = custom.or_else(|| {
+                    profile
+                        .action(control, layer)
+                        .map(|b| (b.act.clone(), b.display_label(), b.activity_key()))
+                }) else {
+                    return;
+                };
+                let result = perform(e, &act, direction);
+                if result.is_ok() && direction == Direction::Press {
+                    crate::activity::action(&counted_as, crate::activity::saving(&act));
+                    if act == Act::Dictation {
+                        crate::activity::dictation();
+                    }
+                }
+                report(status, |s| match result {
+                    Ok(()) if direction == Direction::Press => {
+                        s.last = Some((label.clone(), now));
+                        s.hud = Some((control.label(), label, now));
+                        s.error = None;
+                    }
+                    Ok(()) => {}
+                    Err(error) => s.error = Some(error),
+                });
             };
-            let result = perform(e, &act, direction);
-            if result.is_ok() && direction == Direction::Press {
-                crate::activity::action(&label, crate::activity::saving(&act));
-                if act == Act::Dictation {
-                    crate::activity::dictation();
-                }
-            }
-            report(status, |s| match result {
-                Ok(()) if direction == Direction::Press => {
-                    s.last = Some((label.clone(), now));
-                    s.hud = Some((control.label(), label, now));
-                    s.error = None;
-                }
-                Ok(()) => {}
-                Err(error) => s.error = Some(error),
-            });
-        };
 
         // A single X in Orca dictates once the double-press window has passed.
         if x_pending.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
@@ -1375,7 +1377,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     run(
                         *control,
                         Direction::Press,
-                        Some((remove, t!("controller.remove_session").into())),
+                        Some((
+                            remove,
+                            t!("controller.remove_session").into(),
+                            "remove_session".into(),
+                        )),
                     );
                 } else {
                     x_pending = Some(now);

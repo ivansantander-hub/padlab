@@ -495,11 +495,12 @@ pub fn front(bundle: &str) {
 
 /// Built-in pad actions, by the id stored in `activity.json`; older files stored their Spanish
 /// labels, which are read as the same action.
-const BUILT_IN_ACTIONS: [(&str, &str); 4] = [
+const BUILT_IN_ACTIONS: [(&str, &str); 5] = [
     ("close", "Cerrar"),
     ("switcher", "Switcher"),
     ("claude_voice", "Voz de Claude"),
     ("jump_click", "Clic (modo salto)"),
+    ("remove_session", "Eliminar sesión (Ctrl+X)"),
 ];
 
 /// The stored id of a built-in action (its English id, also for an old Spanish label), or the
@@ -508,7 +509,9 @@ pub fn action_id(stored: &str) -> &str {
     BUILT_IN_ACTIONS
         .iter()
         .find(|(id, legacy)| stored == *id || stored == *legacy)
-        .map_or(stored, |(id, _)| id)
+        .map(|(id, _)| *id)
+        .or_else(|| crate::keymap::shipped_label_id(stored))
+        .unwrap_or(stored)
 }
 
 /// How an action recorded under `stored` is shown: built-in actions in the interface language,
@@ -519,7 +522,8 @@ pub fn action_name(stored: &str) -> &str {
         "switcher" => t!("activity.action_switcher"),
         "claude_voice" => t!("activity.action_claude_voice"),
         "jump_click" => t!("activity.action_jump_click"),
-        _ => stored,
+        "remove_session" => t!("controller.remove_session"),
+        id => crate::keymap::shipped_label(id).unwrap_or(stored),
     }
 }
 
@@ -819,9 +823,13 @@ mod tests {
         assert_eq!(action_id("Cerrar"), "close");
         assert_eq!(action_id("close"), "close");
         assert_eq!(action_id("Clic (modo salto)"), "jump_click");
-        assert_eq!(action_id("Copiar"), "Copiar");
+        assert_eq!(action_id("Mi atajo"), "Mi atajo");
         assert_eq!(action_name("Voz de Claude"), action_name("claude_voice"));
-        assert_eq!(action_name("Copiar"), "Copiar");
+        assert_eq!(action_name("Mi atajo"), "Mi atajo");
+        // Shipped key-map labels counted by their Spanish text before are the same action.
+        assert_eq!(action_id("Flecha arriba"), "arrow_up");
+        assert_eq!(action_name("arrow_up"), "Flecha arriba");
+        assert_eq!(action_id("Eliminar sesión (Ctrl+X)"), "remove_session");
     }
 
     #[test]
