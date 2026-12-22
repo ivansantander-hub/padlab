@@ -18,6 +18,7 @@
   "jump_mode_off": "Jump mode off",
   "click": "Click",
   "nothing_that_way": "Nothing else in that direction",
+  "not_put_aside": "It could not be hidden or brought back: {error}",
   "remove_session": "Remove session (Ctrl+X)",
   "claude_waits": "{session} needs you: double LB to answer",
   "speak_to_claude": "Speak. Y stops · A sends and goes back",

@@ -271,6 +271,11 @@ pub fn title(name: &str) -> String {
 }
 
 impl Session {
+    /// It waits for an answer that did not come as a request, and the panel can open it.
+    pub fn asks_elsewhere(&self) -> bool {
+        self.state() == State::Waiting && self.request().is_none() && self.job.is_some()
+    }
+
     /// What tells it apart from the others: its title, or its folder while it has none.
     pub fn title(&self) -> String {
         if self.name.is_empty() {

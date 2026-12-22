@@ -46,6 +46,8 @@ type Key = Cow<'static, [u8]>;
 pub struct Menu {
     view: Arc<Mutex<View>>,
     keys: Sender<Key>,
+    /// Something Claude asks: letting go of it leaves it there, unanswered.
+    pub question: bool,
 }
 
 impl Menu {
@@ -69,12 +71,17 @@ impl Menu {
         let mut parser = vt100::Parser::new(SIZE.0, SIZE.1, 0);
         parser.process(screen.replace('\n', "\r\n").as_bytes());
         let view = View {
-            rows: read(parser.screen()),
+            rows: read(parser.screen(), false),
             closed: false,
         };
         let (keys, pressed) = channel();
         let view = Arc::new(Mutex::new(view));
-        (Menu { view, keys }, pressed)
+        let menu = Menu {
+            view,
+            keys,
+            question: false,
+        };
+        (menu, pressed)
     }
 
     /// Follows the menu open in this terminal. `size` is the one to leave it with: that of the
@@ -84,6 +91,7 @@ impl Menu {
         mut terminal: Terminal,
         screen: Arc<Mutex<vt100::Parser>>,
         size: Option<(u16, u16)>,
+        question: bool,
     ) -> Menu {
         use std::io::Write;
         use std::sync::mpsc::RecvTimeoutError;
@@ -109,7 +117,8 @@ impl Menu {
                     Err(RecvTimeoutError::Disconnected) => {
                         // A menu inside another takes one Esc each.
                         for _ in 0..5 {
-                            if prompt() {
+                            // Esc would say no to what it asks.
+                            if question || prompt() {
                                 break;
                             }
                             let _ = terminal.file.write_all(b"\x1b");
@@ -121,7 +130,10 @@ impl Menu {
                 // The prompt is back, for a moment: it may be only passing by.
                 closing = prompt().then(|| closing.unwrap_or_else(Instant::now));
                 let closed = closing.is_some_and(|at| at.elapsed() > Duration::from_millis(250));
-                let rows = screen.lock().map(|s| read(s.screen())).unwrap_or_default();
+                let rows = screen
+                    .lock()
+                    .map(|s| read(s.screen(), question))
+                    .unwrap_or_default();
                 if let Ok(mut v) = shared.lock() {
                     if closing.is_none() {
                         v.rows = rows;
@@ -140,7 +152,11 @@ impl Menu {
                 std::thread::sleep(Duration::from_millis(400));
             }
         });
-        Menu { view, keys }
+        Menu {
+            view,
+            keys,
+            question,
+        }
     }
 }
 
@@ -155,14 +171,19 @@ pub fn is_open(screen: &vt100::Screen) -> bool {
 }
 
 /// The menu: what is under its line, or without one, the last rows.
-fn read(screen: &vt100::Screen) -> Vec<Vec<Piece>> {
+fn read(screen: &vt100::Screen, question: bool) -> Vec<Vec<Piece>> {
     let (_, columns) = screen.size();
     let plain: Vec<String> = screen.rows(0, columns).collect();
     let full = |row: &String| !row.trim().is_empty();
     let Some(last) = plain.iter().rposition(full) else {
         return Vec::new();
     };
-    let start = plain.iter().rposition(|r| is_top(r)).map_or_else(
+    // What it asks goes from a thinner line to its options.
+    let option = plain.iter().rposition(|r| r.trim_start().starts_with('❯'));
+    let line = |r: &String| r.trim_start().starts_with("────");
+    let asks = option.and_then(|o| plain[..o].iter().rposition(line));
+    let top = plain.iter().rposition(|r| is_top(r));
+    let start = top.or(asks.filter(|_| question)).map_or_else(
         || (last + 1).saturating_sub(usize::from(SIZE.0)),
         |top| top + 1,
     );
@@ -222,6 +243,24 @@ fn pieces(screen: &vt100::Screen, row: u16, columns: u16) -> Vec<Piece> {
     out
 }
 
+/// A permission, for the sample.
+pub fn sample_question() -> Menu {
+    let line = "─".repeat(usize::from(SIZE.1));
+    let command = "rm -r \"$CACHE\"/old \"$CACHE\"/tmp";
+    let text = format!(
+        "⏺ Cleaning up\n{line}\n\x1b[1mBash command\x1b[0m\n\n  {command}\n  \x1b[2mRemove the old cache\x1b[0m\n\n\
+         Do you want to proceed?\n\x1b[38;5;153m❯ 1. Yes\x1b[0m\n  2. No\n\n\x1b[2mesc to cancel\x1b[0m"
+    );
+    let mut parser = vt100::Parser::new(SIZE.0, SIZE.1, 0);
+    parser.process(text.replace('\n', "\r\n").as_bytes());
+    let mut menu = Menu::sample("").0;
+    menu.question = true;
+    if let Ok(mut view) = menu.view.lock() {
+        view.rows = read(parser.screen(), true);
+    }
+    menu
+}
+
 /// A screen of `/usage`, for the sample.
 pub const SAMPLE: &str = "▔▔▔▔▔▔▔▔
   Settings  Status   Config   \x1b[7m Usage \x1b[0m   Stats
@@ -279,5 +318,13 @@ mod tests {
         assert_eq!(rows.len(), 2, "without its line, all of it");
         assert_eq!(rows[1][0].text, " yes ");
         assert_eq!(rows[1][0].back, vt100::Color::Idx(7));
+    }
+
+    #[test]
+    fn a_question_is_shown_without_what_is_above() {
+        let rows = sample_question().view().rows;
+        let first = rows.first().map(|r| r[0].text.clone());
+        assert_eq!(first.as_deref(), Some("Bash"));
+        assert_eq!(rows.len(), 10);
     }
 }

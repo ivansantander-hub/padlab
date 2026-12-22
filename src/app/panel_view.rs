@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
+use crate::history::Away;
 use crate::page::Thing;
 use crate::panel::{Chat, Day, Kind, Screen, View};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
@@ -221,6 +222,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         Some(error) => Some((elide(error, 92), RED)),
         None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
         None if browser => Some((t!("panel_view.browser_hint").to_string(), AMBER)),
+        None if screen.looking => Some((t!("panel_view.looking").to_string(), CYAN)),
         None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
         None => screen
             .starting
@@ -545,6 +547,7 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
     if past.is_empty() {
         let title = match screen.past {
             None => t!("panel_view.loading"),
+            Some(_) if screen.away(board) > 0 => t!("panel_view.all_hidden"),
             Some(_) => t!("panel_view.no_history"),
         };
         empty(painter, list, title, "");
@@ -580,6 +583,11 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
             )
         })
         .collect();
+    let hidden = if screen.with_away {
+        0
+    } else {
+        screen.away(board)
+    };
     let now = crate::sessions::unix_ms();
     scrolled(
         ui,
@@ -605,10 +613,29 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
                     theme::semibold(12.5),
                     FAINT,
                 );
+                if i == 0 && hidden > 0 {
+                    painter.text(
+                        Pos2::new(row.max.x - 14.0, row.min.y - 11.0),
+                        Align2::RIGHT_CENTER,
+                        crate::i18n::plural("panel_view.hidden", hidden),
+                        theme::semibold(12.5),
+                        FAINT,
+                    );
+                }
             }
             let title = elide(&p.title, 42);
             let folder = crate::agents::file_name(&p.folder);
             let since = ago(now.saturating_sub(p.at));
+            let since = match p.away {
+                None => since,
+                Some(Away::Archived) => format!("{} · {since}", t!("panel_view.archived")),
+                Some(Away::Removed) => format!("{} · {since}", t!("panel_view.removed")),
+            };
+            let mut painter = painter.clone();
+            if p.away.is_some() && i != selected {
+                painter.multiply_opacity(0.6);
+            }
+            let painter = &painter;
             title_row(
                 painter, row, 14.0, screen, &title, &folder, &p.config, &since,
             );
@@ -1431,6 +1458,14 @@ fn one_line(text: &str) -> String {
     crate::page::plain(text).replace('\n', " ")
 }
 
+fn waiting(session: &Session) -> &'static str {
+    if session.asks_elsewhere() {
+        t!("panel_view.waiting_here")
+    } else {
+        t!("panel_view.waiting_in_terminal")
+    }
+}
+
 fn summary(session: &Session) -> String {
     match session.request().map(|r| &r.ask) {
         Some(Ask::Tool { wish: w, text, .. }) => {
@@ -1438,9 +1473,7 @@ fn summary(session: &Session) -> String {
         }
         Some(Ask::Plan(_)) => t!("panel_view.wants_plan").into(),
         Some(Ask::Questions(list)) => list.first().map(|q| q.text.clone()).unwrap_or_default(),
-        None if session.state() == State::Waiting => {
-            t!("panel_view.waiting_in_terminal").to_string()
-        }
+        None if session.state() == State::Waiting => waiting(session).to_string(),
         None => one_line(&session.message),
     }
 }
@@ -1580,11 +1613,7 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
     };
     let Some(request) = session.request() else {
         return if session.state() == State::Waiting {
-            vec![text(
-                t!("panel_view.waiting_in_terminal").into(),
-                14.0,
-                MUTED,
-            )]
+            vec![text(waiting(session).into(), 14.0, MUTED)]
         } else if session.message.is_empty() {
             Vec::new()
         } else {
@@ -1685,6 +1714,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         return items;
     }
     let back = ("B", RED, t!("panel_view.back"));
+    if screen.menu.as_ref().is_some_and(|m| m.question) {
+        return vec![
+            ("L", MUTED, t!("panel_view.menu_move")),
+            ("A", GREEN, t!("panel_view.choose")),
+            ("X", BLUE, t!("panel_view.menu_space")),
+            ("RB", MUTED, t!("panel_view.menu_tab")),
+            ("B", RED, t!("panel_view.later")),
+        ];
+    }
     if screen.menu.is_some() {
         return vec![
             ("L", MUTED, t!("panel_view.menu_move")),
@@ -1790,6 +1828,17 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 items.push(("A", GREEN, t!("panel_view.read")));
                 items.push(("Y", AMBER, t!("panel_view.continue")));
                 items.push(("RB", MUTED, t!("panel_view.next_day")));
+            }
+            let past = screen.shown_past(board);
+            if let Some(past) = past.get(screen.past_selected) {
+                let label = match past.away {
+                    None => t!("panel_view.put_aside"),
+                    Some(_) => t!("panel_view.bring_back"),
+                };
+                items.push(("X", BLUE, label));
+            }
+            if screen.away(board) > 0 {
+                items.push(("RT", MUTED, t!("panel_view.hidden_ones")));
             }
             items.extend([new, back]);
         }

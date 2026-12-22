@@ -128,6 +128,11 @@ closes the panel, which would cover it. ↑↓ also scroll while you talk. While
 last line says the step it is in, and what you are reading further up stays in place. Pictures are
 kept as screenshots are: in a folder only you can read, for a day.
 
+**What it asks.** Permissions and questions arrive through Claude Code's hooks. The few that do not
+(some safety checks, or a hook that was cut off) are read from the session itself, a moment after you
+open its conversation: up and down choose, A answers and B leaves it for later, unanswered. This
+works for background sessions; one that runs in a terminal of its own is answered there.
+
 **Subagents.** While they run, those of a workflow included, they are listed at the end of the
 conversation with their task, their kind, for how long and the step they are in. Afterwards each one
 stays as a card where Claude started it, with how long it took and whether it finished. They are chosen as links are: A
@@ -164,7 +169,10 @@ terminal is used there.
 
 **History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
 by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
-keeps its conversation there.
+keeps its conversation there. X hides a conversation with the mark Ctrl+E leaves in `/resume`, so it
+is archived there too, and on a hidden one it brings it back. RT, once in the history, shows the
+hidden ones: the archived, and the background ones that are no longer in the list of `claude agents`
+(Ctrl+X twice). Going on with one brings it back. What was archived in claude.ai is not known here.
 
 **New agent.** Choose a folder, say what you want and A starts it in the background
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
@@ -199,8 +207,8 @@ iTerm, and its window in other apps; a background session shows the Orca tab tha
 a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
-one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
+one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,

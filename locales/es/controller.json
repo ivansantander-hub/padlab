@@ -18,6 +18,7 @@
   "jump_mode_off": "Modo salto apagado",
   "click": "Clic",
   "nothing_that_way": "Nada más en esa dirección",
+  "not_put_aside": "No se pudo ocultar ni recuperar: {error}",
   "remove_session": "Eliminar sesión (Ctrl+X)",
   "claude_waits": "{session} te necesita: doble LB para responder",
   "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas",
