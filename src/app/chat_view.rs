@@ -383,6 +383,9 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
         let font = theme::semibold(13.0);
         painter.text(at, Align2::LEFT_CENTER, text, font, MUTED);
     }
+    let window = ui.ctx().input(|i| i.viewport().inner_rect);
+    let origin = window.map_or(Vec2::ZERO, |r| r.min.to_vec2());
+    let mut spots = Vec::new();
     for ((sheet, message), end) in sheets.iter().zip(&ends) {
         let height = tall(sheet, message);
         let y = bottom - end - height;
@@ -402,6 +405,14 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
             }
         }
         paint(&painter, sheet, corner, chat.focus);
+        for (thing, rect) in &sheet.things {
+            let rect = rect.translate(corner.to_vec2()).expand(3.0).intersect(view);
+            if rect.is_positive() {
+                let rect = rect.translate(origin);
+                let sides = [rect.min.x, rect.min.y, rect.max.x, rect.max.y];
+                spots.push((*thing, sides));
+            }
+        }
     }
     if let Ok(mut laid) = chat.laid.lock() {
         laid.page = page_id(page);
@@ -409,6 +420,7 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
         laid.reach = reach;
         laid.lines = ends;
         laid.things = things;
+        laid.spots = spots;
     }
 }
 

@@ -1927,6 +1927,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     stick: (left_x, left_y),
                     cursor: right,
                     drag: rt > 0.5,
+                    mouse: e.location().ok().map(|(x, y)| (x as f32, y as f32)),
                 };
                 let leave = panel_input(status, keys);
                 if let Some(leave) = leave {

@@ -56,6 +56,8 @@ pub struct Keys<'a> {
     pub stick: (f32, f32),
     pub cursor: (f32, f32),
     pub drag: bool,
+    /// Where the mouse is on the screen.
+    pub mouse: Option<(f32, f32)>,
 }
 
 /// What takes time, so it runs apart from the pad.
@@ -180,6 +182,8 @@ pub struct Laid {
     pub lines: Vec<f32>,
     /// Where each thing ends and starts.
     pub things: Vec<(f32, f32)>,
+    /// The same on the screen, to point at them: left, top, right and bottom of each piece.
+    pub spots: Vec<(usize, [f32; 4])>,
 }
 
 /// A picture of the conversation, over the whole screen.
@@ -215,6 +219,9 @@ pub struct Chat {
     pub laid: Arc<Mutex<Laid>>,
     /// The link, code or picture in focus.
     pub focus: Option<usize>,
+    /// The mouse chose it, so RT clicks it.
+    pub pointed: bool,
+    mouse: Option<(f32, f32)>,
     pub viewer: Option<Viewer>,
     /// A line, and where it ended before more was said: it stays there while you read above.
     anchor: Option<(usize, f32)>,
@@ -258,6 +265,30 @@ impl Chat {
         self.scroll + grown.unwrap_or(0.0)
     }
 
+    /// What the mouse goes over is in focus, until it leaves it. A mouse at rest chooses nothing.
+    fn point(&mut self, mouse: Option<(f32, f32)>) {
+        let before = std::mem::replace(&mut self.mouse, mouse);
+        let (Some((x, y)), Some(before)) = (mouse, before) else {
+            return;
+        };
+        if (x - before.0).abs() + (y - before.1).abs() < 0.5 {
+            return;
+        }
+        let Ok(laid) = self.laid.lock() else { return };
+        let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
+        let over = |[left, top, right, bottom]: [f32; 4]| {
+            (left..=right).contains(&x) && (top..=bottom).contains(&y)
+        };
+        let spot = laid.spots.iter().find(|(_, s)| drawn && over(*s));
+        if let Some((thing, _)) = spot {
+            self.focus = Some(*thing);
+            self.pointed = true;
+        } else if self.pointed {
+            self.focus = None;
+            self.pointed = false;
+        }
+    }
+
     fn scroll_by(&mut self, steps: i32) {
         let Ok(laid) = self.laid.lock() else { return };
         let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
@@ -292,6 +323,7 @@ impl Chat {
             return true;
         };
         self.focus = Some(next);
+        self.pointed = false;
         let (end, top) = laid.things[next];
         if top + NEAR > high || top - end > laid.view {
             self.scroll = top + NEAR - laid.view;
@@ -377,6 +409,8 @@ pub struct Screen {
     tap: Option<Instant>,
     /// The request a single A will approve, once no second one comes.
     approve: Option<u64>,
+    /// Or, with nothing to approve, that it will choose something in the conversation.
+    choose: bool,
     /// Where a terminal can open, when there is something to choose.
     pub places: Vec<TerminalApp>,
     pub sheet: Option<Sheet>,
@@ -512,6 +546,7 @@ impl Screen {
         self.leave_sheet();
         self.voice = None;
         self.approve = None;
+        self.choose = false;
         self.list.hold = None;
         self.list.stay = false;
     }
@@ -698,6 +733,7 @@ impl Screen {
     ) -> Option<Leave> {
         let on = |control: Control| keys.pressed.contains(&control);
         let chat = self.chat.as_mut()?;
+        chat.point(keys.mouse);
         chat.scroll_by(keys.moved);
         let asks = self.list.has_options(board) && chat.past.is_none();
         if side != 0 && !asks && !chat.step(side) {
@@ -716,8 +752,8 @@ impl Screen {
             });
             return None;
         }
-        if on(Control::A)
-            && !keys.layer
+        let clicks = keys.rt && chat.pointed;
+        if ((on(Control::A) && !keys.layer) || clicks)
             && let Some(thing) = chat.thing().cloned()
         {
             // Pressed twice, it opens once.
@@ -725,7 +761,7 @@ impl Screen {
                 .tap
                 .replace(now)
                 .is_some_and(|at| now.duration_since(at) < DOUBLE_A);
-            self.approve = None;
+            (self.approve, self.choose) = (None, false);
             match thing {
                 _ if again => {}
                 Thing::Picture(file) => chat.viewer = Some(Viewer::new(file, now)),
@@ -733,6 +769,10 @@ impl Screen {
                 Thing::Link(_) | Thing::File(_) => self.tasks.push(Task::Visit(thing)),
             }
             return None;
+        }
+        // In a past one there is nothing else for A to do.
+        if on(Control::A) && chat.past.is_some() && !chat.step(-1) {
+            self.note = Some(t!("panel.nothing_to_choose").into());
         }
         if let Some(past) = &chat.past {
             if on(Control::Y) {
@@ -773,6 +813,7 @@ impl Screen {
         }
         if on(Control::A) {
             let second = self.tap.take();
+            self.choose = false;
             if second.is_some_and(|at| now.duration_since(at) < DOUBLE_A) {
                 if self.asks_where(board, &id) {
                     self.open_sheet(Kind::Terminal);
@@ -792,6 +833,7 @@ impl Screen {
             }
             self.tap = Some(now);
             self.approve = self.list.request(board);
+            self.choose = !waits;
         } else if on(Control::X) {
             if self.shot.is_some() && !waits {
                 self.shot = None;
@@ -825,6 +867,14 @@ impl Screen {
             if self.list.hold.is_some() {
                 self.list.hold = self.tap;
             }
+        }
+        if waited
+            && std::mem::take(&mut self.choose)
+            && let Some(chat) = &mut self.chat
+            && chat.focus.is_none()
+            && !chat.step(-1)
+        {
+            self.note = Some(t!("panel.nothing_to_choose").into());
         }
         self.list.holding(board, keys.a_down, now);
         None
@@ -2219,6 +2269,7 @@ mod tests {
                 reach: 250.0,
                 lines: lines.to_vec(),
                 things: things.to_vec(),
+                spots: vec![(0, [10.0, 10.0, 60.0, 30.0])],
             };
         }
     }
@@ -2271,6 +2322,51 @@ mod tests {
         assert!(chat(&pad).focus.is_none(), "B lets go of it first");
         pad.tap(Control::B);
         assert!(pad.screen.chat.is_none());
+    }
+
+    #[test]
+    fn a_alone_chooses_and_then_uses() {
+        let mut pad = with_things();
+        pad.tap(Control::A);
+        assert_eq!(chat(&pad).focus, None, "it may be the first of two");
+        pad.wait(LATER);
+        assert_eq!(chat(&pad).focus, Some(3));
+        pad.tap(Control::A);
+        assert!(chat(&pad).viewer.is_some());
+
+        let mut pad = with_things();
+        pad.tap(Control::A);
+        assert!(matches!(pad.tap(Control::A), Some(Leave::Go(_))));
+    }
+
+    #[test]
+    fn the_mouse_chooses_what_it_goes_over() {
+        let mut pad = with_things();
+        let at = |pad: &mut Pad, x: f32, rt: bool| {
+            pad.keys(Keys {
+                mouse: Some((x, 20.0)),
+                rt,
+                ..Keys::default()
+            });
+        };
+        at(&mut pad, 30.0, false);
+        assert_eq!(chat(&pad).focus, None, "at rest it chooses nothing");
+        at(&mut pad, 35.0, false);
+        assert_eq!(chat(&pad).focus, Some(0));
+        at(&mut pad, 35.0, true);
+        let link = Thing::Link("https://a.dev".into());
+        assert_eq!(pad.screen.take_tasks(), [Task::Visit(link)]);
+        assert!(
+            pad.screen.sheet.is_none(),
+            "RT clicks, and takes no picture"
+        );
+        at(&mut pad, 90.0, false);
+        assert_eq!(chat(&pad).focus, None);
+        // What the arrows choose stays when the mouse moves elsewhere.
+        pad.tap(Control::Left);
+        at(&mut pad, 95.0, false);
+        at(&mut pad, 99.0, false);
+        assert_eq!(chat(&pad).focus, Some(3));
     }
 
     #[test]
