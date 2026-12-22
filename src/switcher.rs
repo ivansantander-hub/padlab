@@ -4,6 +4,8 @@
 //! Listing apps is fast (it runs when the panel opens); an app's entries can take a few hundred
 //! milliseconds (AppleScript, the Orca CLI), so they are fetched on a worker thread.
 
+// Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppInfo {
     pub name: String,

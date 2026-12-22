@@ -306,6 +306,7 @@ fn profiles_mtime() -> Option<std::time::SystemTime> {
 
 /// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
 /// controller mode stays quiet so a button does not act twice (in the game and as a key).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const GAME_BUNDLES: &[&str] = &[
     "com.epicgames.UnrealEditor",
     "com.epicgames.",

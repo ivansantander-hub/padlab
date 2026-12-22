@@ -16,6 +16,8 @@
 //!
 //! Saved to `activity.json` next to the other settings, one entry per day.
 
+// Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};

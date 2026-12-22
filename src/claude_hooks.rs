@@ -9,6 +9,8 @@
 //! the app holding the terminal (Terminal, iTerm, VS Code, Orca…) — so the switcher can mark that
 //! app, and, inside Orca, the exact terminal. `UserPromptSubmit` clears the mark when you answer.
 
+// The hand-off to the app is a Unix socket; on Windows the hook side only builds.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 

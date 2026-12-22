@@ -6,6 +6,8 @@
 //! play/pause key. It presses it again when the voice stops only if it was the one that paused
 //! and the sound is still stopped, so it never starts something you did not have playing.
 
+// Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
