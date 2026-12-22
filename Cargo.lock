@@ -2283,6 +2283,7 @@ dependencies = [
  "objc2-core-haptics",
  "objc2-foundation 0.3.2",
  "objc2-game-controller",
+ "png 0.18.1",
  "raw-window-handle",
  "rusb",
  "serde",

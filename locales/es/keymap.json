@@ -48,5 +48,6 @@
   "key_page_up": "Re Pág",
   "key_page_down": "Av Pág",
   "key_home": "Inicio",
-  "key_end": "Fin"
+  "key_end": "Fin",
+  "label_erase_word": "Borrar palabra (mantén: seguir borrando)"
 }

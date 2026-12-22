@@ -19,7 +19,6 @@
   "windows.other": "{count} windows",
   "open_tag": "open",
   "in_use": "in use",
-  "go_to_letter": "Go to letter",
   "window_number": "Window {number}",
   "terminals_section": "Terminals",
   "worktrees_section": "Worktrees",
@@ -31,7 +30,6 @@
   "zone_frequent": "Frequent",
   "zone_other": "Others",
   "legend_move": "Move",
-  "legend_close_letters": "Close letters",
   "legend_open": "Open",
   "legend_letters": "Letters",
   "legend_exit": "Exit",
@@ -41,5 +39,6 @@
   "legend_back": "Back",
   "legend_go_to_app": "Go to app",
   "legend_enter": "Enter",
-  "legend_jump": "RT jump"
+  "legend_jump": "RT jump",
+  "stay_here": "Stay here"
 }

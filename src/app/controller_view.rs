@@ -987,7 +987,11 @@ mod tests {
         assert!(!free.contains(&Control::A));
         assert!(!free.contains(&Control::Lt));
         assert!(free.contains(&Control::Lb));
-        assert_eq!(free_controls(profile, true).len(), Control::ALL.len() - 1);
+        let taken = profile.layer.len() + 1;
+        assert_eq!(
+            free_controls(profile, true).len(),
+            Control::ALL.len() - taken
+        );
     }
 
     #[test]

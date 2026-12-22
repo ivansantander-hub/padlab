@@ -11,5 +11,6 @@
   "sample_past_report_end": "El botón «Exportar» respeta los filtros que tengas puestos.",
   "sample_past_you": "Dale, hazlo.",
   "sample_chat_you": "Prepara la versión 0.8",
-  "sample_chat_claude": "La versión 0.8 está lista: cambié el número, las notas y las capturas. Las 85 pruebas pasan.\nFalta subirla."
+  "sample_chat_claude": "La versión 0.8 está lista: cambié el número, las notas y las capturas. Las 85 pruebas pasan.\nFalta subirla.",
+  "only_background": "Esta sesión corre en su terminal: ábrela allí con A dos veces."
 }

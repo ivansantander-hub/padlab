@@ -133,34 +133,31 @@ impl Usage {
     }
 }
 
-/// At most this many closed apps are offered first, by use.
-pub const MAX_USED_CLOSED: usize = 8;
+/// At most this many closed apps (or commands) are offered first, by use.
+pub const MAX_USED: usize = 8;
 
 impl Usage {
     /// Splits the installed apps that are not open into the ones used lately (best first) and
     /// the rest (they keep their A to Z order).
     pub fn split_closed(&self, apps: Vec<AppInfo>, now: u64) -> (Vec<AppInfo>, Vec<AppInfo>) {
-        let mut scored: Vec<(f64, AppInfo)> = Vec::new();
-        let mut rest = Vec::new();
-        for app in apps {
-            let score = self.score(&app.bundle, now);
-            if score >= 0.5 {
-                scored.push((score, app));
-            } else {
-                rest.push(app);
-            }
-        }
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut used = Vec::new();
-        for (_, app) in scored {
-            if used.len() < MAX_USED_CLOSED {
-                used.push(app);
-            } else {
-                rest.push(app);
-            }
-        }
+        let (used, mut rest) = self.split(apps, |a| &a.bundle, now);
         rest.sort_by_key(|a| a.name.to_lowercase());
         (used, rest)
+    }
+
+    /// The ones used lately, best first and at most [`MAX_USED`], and the others. `key` is what
+    /// each was recorded as.
+    pub fn split<T>(&self, list: Vec<T>, key: impl Fn(&T) -> &str, now: u64) -> (Vec<T>, Vec<T>) {
+        let (mut used, mut rest): (Vec<T>, Vec<T>) =
+            list.into_iter().partition(|x| self.is_used(key(x), now));
+        used.sort_by(|a, b| self.score(key(b), now).total_cmp(&self.score(key(a), now)));
+        rest.extend(used.split_off(used.len().min(MAX_USED)));
+        (used, rest)
+    }
+
+    /// Whether it was used enough lately to go first.
+    pub fn is_used(&self, key: &str, now: u64) -> bool {
+        self.score(key, now) >= 0.5
     }
 }
 

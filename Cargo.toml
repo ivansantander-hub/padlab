@@ -18,6 +18,7 @@ eframe = { version = "0.32", default-features = false, features = ["default_font
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 enigo = "0.5"
 gilrs = "0.11"
+png = "0.18"
 rusb = { version = "0.9", features = ["vendored"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -133,6 +133,8 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "panel",
     "agents",
     "history",
+    "commands",
+    "shot",
 );
 
 type Table = HashMap<String, String>;

@@ -21,9 +21,13 @@ mode from the pad.
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
-| LT + Y | Option 1 |
-| LT + X | macOS Voice Control on/off (⌥⌘F5 — tick Voice Control in Accessibility → Shortcut) |
-| LT + … | Copy (LT+Menu), paste, Ctrl+C, page up/down, tab and app switching |
+| LT + Y / LT + A | Copy / paste. To select first, hold RT and move the right stick. |
+| LT + X | Erase the word before the cursor, or what is selected; hold it to keep erasing |
+| LT + Menu | Option 1 |
+| LT + View | macOS Voice Control on/off (⌥⌘F5 — tick Voice Control in Accessibility → Shortcut) |
+| LT + … | Ctrl+C, page up/down, tab and app switching |
+
+LT + Y, A and X do the same in **Mouse only**.
 
 **Y · Claude Code voice.** Y holds Space with key repeat, like holding it on the keyboard; the pad
 rumbles once to start and twice to stop. Like macOS Dictation it pauses what is playing — only
@@ -57,8 +61,8 @@ Below the open apps come **the installed apps that are not open** («Para abrir�
 ones you used lately (by the same frecency), then all of them from A to Z (from `/Applications`,
 `/System/Applications` and `~/Applications`, helpers without windows left out). A opens one;
 LT and RT jump by zone and, among the A–Z list, by letter (shown big beside the list).
-Left on the d-pad (or stick) among them opens a letter grid: move, A goes to that letter, B
-closes it.
+Left on the d-pad (or stick) opens a column of letters at the left: up and down go through them and
+the list follows, A or right stays there, B goes back to where you were.
 `padlab --picker-open` and `--picker-letters` show that part of the panel without the pad.
 A quick tap on LB still sends its key (a moment later: two taps open the Claude panel). The first time a
 browser's tabs are read macOS asks for Automation permission for that browser.
@@ -83,8 +87,8 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only |
 | RB | Next session that waits for you |
-| LT / RT | Open sessions / history |
-| Menu (☰) | New agent |
+| LT / RT | Open sessions / history. In a conversation: copy Claude's last answer / screenshot |
+| Menu (☰) | New agent. In a conversation: its commands |
 | B / LB | Close |
 
 **Conversation.** Shows what you and Claude said, with what it did in between, and follows it live.
@@ -92,6 +96,26 @@ does not change while the panel is open.
 background session that is working, stops it. Something risky (deletes, force pushes, `sudo`,
 deploys…) or too long to show in full needs A held here too; in a multiple-choice question X marks
 an option.
+
+**Commands.** ☰ in a conversation lists Claude Code's «/» commands, your skills and plugins
+included: first the ones you use most (the switcher's frecency, over what you typed in every
+account), then all from A to Z, with the same column of letters. A runs one and its answer shows in
+the conversation; Y adds words to it by voice. `/model` shows its options; the one you choose is
+also the default for new sessions, as in Claude Code. The ones with a menu of their own (`/mcp`…)
+open it in the session's terminal, and the panel says so.
+
+**Screenshots.** RT in a conversation takes the window behind, the whole screen, a part of it, or the
+last screenshot you saved. To choose a part, use it as a mouse: the right stick moves the cursor and
+RT held draws the area (the left stick moves it); A takes it. The picture stays attached: Y talks
+about it, A sends it alone, X removes it. macOS asks once for the Screen Recording permission. They
+are kept in a temporary folder only you can read and deleted a day later.
+
+**Where the terminal opens.** The first time A twice has to open a background session, PadLab asks:
+Orca (opened if it is closed) or Terminal. It is remembered, and changed at the end of the list of
+commands. Without Orca it is always Terminal.
+
+Commands and screenshots need a background session (the ones started here are). One that runs in a
+terminal is used there.
 
 **History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
 by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
@@ -110,8 +134,8 @@ Support/PadLab`), where the folder choices are saved too:
 `{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
 
 **Talking.** With a background session you never leave the panel: Y listens, what you say appears
-as Claude writes it down, and then A sends it, Y goes on talking and B cancels (a draft
-the session already had stays). PadLab opens the session in a terminal nobody sees and uses
+as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, RT pastes
+what you copied and B cancels (a draft the session already had stays). PadLab opens the session in a terminal nobody sees and uses
 Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
 takes you back to the app you were in.
@@ -131,10 +155,10 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
-`dictate|trust|browse`) shows the panel with samples.
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|zone`) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
-reads, stops, closes and resumes an agent with your account.
+reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.
 
 ## Jump mode
 

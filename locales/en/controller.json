@@ -19,5 +19,11 @@
   "claude_waits": "{session} needs you: double LB to answer",
   "speak_to_claude": "Speak. Y stops · A sends and goes back",
   "folder_closed": "Could not open the folder: {error}",
-  "not_stopped": "Could not stop it. Try its terminal."
+  "not_stopped": "Could not stop it. Try its terminal.",
+  "menu_in_terminal": "That command opened a menu of its own: A twice to see it.",
+  "draft_in_terminal": "It has a draft you have not sent. Send it or clear it in its terminal.",
+  "not_typed": "Could not write to it. Try in its terminal.",
+  "opening_orca": "Opening Orca…",
+  "copied": "Copied Claude's last answer.",
+  "not_copied": "Could not copy it."
 }

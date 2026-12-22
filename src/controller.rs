@@ -14,6 +14,7 @@ use gilrs::{Axis, Button, EventType};
 
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
+use crate::switcher::TerminalApp;
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
@@ -266,7 +267,8 @@ impl Controller {
 
     /// Opens the Claude panel with sample sessions (`--panel`, to look at it): `--panel=risky`,
     /// `question`, `done`, `many`, `empty`, `chat`, `talk`, `history`, `past`, `new`, `dictate`,
-    /// `trust` or `browse` choose what it shows.
+    /// `trust`, `browse`, `terminal`, `commands`, `letters`, `models`, `shots`, `shot` or `zone`
+    /// choose what it shows.
     pub fn preview_panel(&self, flag: &str) {
         let kind = flag.split_once('=').map_or("", |(_, k)| k);
         report(&self.status, |s| {
@@ -314,7 +316,7 @@ impl Controller {
                         }
                         if letters {
                             p.open_index();
-                            p.move_index(9);
+                            p.move_index(3);
                         }
                     } else {
                         p.step(-1);
@@ -687,15 +689,18 @@ fn open_panel(status: &Mutex<Status>) {
     sync_sessions(status);
     let choices = crate::folders::Choices::load();
     let accounts = crate::agents::accounts(&choices.names);
+    let places = if crate::switcher::has_orca() {
+        vec![TerminalApp::Orca, TerminalApp::Terminal]
+    } else {
+        Vec::new()
+    };
     report(status, |s| {
         s.notice = None;
         s.error = None;
-        s.panel = Some(crate::panel::Screen::open(
-            &s.board,
-            accounts,
-            choices,
-            Instant::now(),
-        ));
+        let now = Instant::now();
+        let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
+        panel.places = places;
+        s.panel = Some(panel);
     });
 }
 
@@ -774,6 +779,67 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 report(&status, |s| s.error = Some(error));
             }
             sync_sessions(&status);
+        }
+        Task::Commands(config, folder) => {
+            let configs = with_panel(&status, |p| {
+                p.accounts.iter().map(|a| a.config.clone()).collect()
+            });
+            let configs: Vec<_> = configs.unwrap_or_default();
+            let commands = crate::commands::load(&config, &folder, &configs);
+            report(&status, |s| match commands {
+                Ok(commands) => {
+                    if let Some(panel) = s.panel.as_mut().filter(|p| p.chat.is_some()) {
+                        panel.commands = Some(commands);
+                    }
+                }
+                Err(error) => {
+                    s.error = Some(error);
+                    if let Some(panel) = s.panel.as_mut() {
+                        panel.sheet = None;
+                    }
+                }
+            });
+        }
+        Task::Type(id, text) => {
+            use crate::talk::Typed;
+            let job = session(&status, &id).and_then(|s| s.job);
+            let typed = job.map(|j| crate::talk::type_in(&j.place(), &text));
+            let note = match typed {
+                Some(Ok(Typed::Sent)) => None,
+                Some(Ok(Typed::Menu)) => Some(t!("controller.menu_in_terminal")),
+                Some(Ok(Typed::Draft)) => Some(t!("controller.draft_in_terminal")),
+                _ => Some(t!("controller.not_typed")),
+            };
+            with_panel(&status, |p| {
+                p.sending = false;
+                p.note = note.map(Into::into);
+            });
+            sync_sessions(&status);
+        }
+        Task::Copy(text) => {
+            let note = if crate::clipboard::copy(&text) {
+                t!("controller.copied")
+            } else {
+                t!("controller.not_copied")
+            };
+            with_panel(&status, |p| p.note = Some(note.into()));
+        }
+        Task::Shoot(source) => {
+            if source != crate::shot::Source::Window {
+                // Time for the panel to leave the screen.
+                thread::sleep(Duration::from_millis(350));
+            }
+            let shot = crate::shot::take(source);
+            report(&status, |s| {
+                let (shot, error) = match shot {
+                    Ok(shot) => (Some(shot), None),
+                    Err(error) => (None, Some(error)),
+                };
+                if let Some(panel) = s.panel.as_mut() {
+                    panel.set_shot(shot);
+                }
+                s.error = error;
+            });
         }
     });
 }
@@ -913,7 +979,8 @@ fn show_session(session: &crate::sessions::Session) -> (Result<i32, String>, Dur
     if let Some(job) = &session.job {
         let Some(pid) = crate::claude_hooks::showing(&job.arguments()) else {
             let terminal = origin.terminal.as_deref();
-            let opened = crate::switcher::open_session(job, &session.name, terminal);
+            let prefer = crate::folders::Choices::load().terminal;
+            let opened = crate::switcher::open_session(job, &session.name, terminal, prefer);
             return (opened, Duration::from_millis(3000));
         };
         origin = crate::claude_hooks::origin_of(pid);
@@ -948,6 +1015,17 @@ fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
     crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
     let status = Arc::clone(status);
     thread::spawn(move || {
+        let prefer = crate::folders::Choices::load().terminal;
+        let orca = |a: &crate::switcher::AppInfo| a.bundle == crate::switcher::ORCA;
+        if session.job.is_some()
+            && prefer == Some(TerminalApp::Orca)
+            && !crate::switcher::apps().iter().any(orca)
+        {
+            let opening = t!("controller.opening_orca").to_string();
+            report(&status, |s| {
+                s.notice = Some(("AA", opening, Instant::now()))
+            });
+        }
         let (result, ready) = show_session(&session);
         report(&status, |s| match result {
             Ok(pid) => {
@@ -1500,6 +1578,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     moved,
                     lt: picker_lt && !was_lt,
                     rt: picker_rt && !was_rt,
+                    stick: (left_x, left_y),
+                    cursor: right,
+                    drag: rt > 0.5,
                 };
                 let leave = panel_input(status, keys);
                 if let Some(leave) = leave {
@@ -1533,20 +1614,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let mut chosen: Option<crate::switcher::Choice> = None;
             report(status, |s| {
                 let Some(p) = s.picker.as_mut() else { return };
-                // The letter grid takes the controls while open: move, A picks, B closes it.
+                // The letters take the controls: up and down, A stays there, B goes back.
                 if p.index.is_some() {
-                    let cols = crate::switcher::INDEX_COLUMNS;
-                    p.move_index(moved * cols);
-                    if pressed.contains(&Control::Right) {
-                        p.move_index(1);
-                    }
-                    if pressed.contains(&Control::Left) {
-                        p.move_index(-1);
-                    }
-                    if a_pressed {
-                        p.pick_index();
-                    } else if b_pressed {
-                        p.index = None;
+                    p.move_index(moved);
+                    if a_pressed || b_pressed || pressed.contains(&Control::Right) {
+                        p.leave_index(b_pressed);
                     }
                     return;
                 }
@@ -1880,8 +1952,15 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 run(*control, Direction::Release, None);
             }
         }
-        // Hold-to-repeat on the d-pad.
-        for control in [Control::Up, Control::Down, Control::Left, Control::Right] {
+        // Hold-to-repeat on the d-pad, and on what erases.
+        let arrows = [Control::Up, Control::Down, Control::Left, Control::Right];
+        let erases = |control: &Control| {
+            let action = profile.action(*control, layer).map(|b| &b.act);
+            matches!(action, Some(Act::Key { key, .. }) if key == "backspace" || key == "delete")
+        };
+        let others = held.iter().copied().filter(|c| !arrows.contains(c));
+        let erasing: Vec<Control> = others.filter(erases).collect();
+        for control in arrows.into_iter().chain(erasing) {
             let Some(since) = held_since.get(&control).filter(|_| held.contains(&control)) else {
                 continue;
             };
@@ -1891,7 +1970,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let due = next_repeat.get(&control).is_none_or(|t| now >= *t);
             if due {
                 run(control, Direction::Press, None);
-                next_repeat.insert(control, now + Duration::from_millis(65));
+                let wait = if arrows.contains(&control) { 65 } else { 130 };
+                next_repeat.insert(control, now + Duration::from_millis(wait));
             }
         }
         // RT is analog: it fires when pressed past half (and a click is held, so it can drag).
@@ -2034,6 +2114,7 @@ mod tests {
             command: crate::agents::prompt_in(&config, &start.folder),
             size: crate::talk::SIZE,
             write_only: true,
+            before: String::new(),
         });
         let hear = |phase: Phase| {
             let end = Instant::now() + Duration::from_secs(15);
@@ -2082,6 +2163,56 @@ mod tests {
         let session = session.unwrap_or_default();
         let place = session.job.as_ref().map(crate::sessions::Job::place);
         let place = place.unwrap_or_else(|| panic!("not in the background"));
+        run_task(
+            &status,
+            Task::Commands(config.clone(), folder.clone().into()),
+        );
+        wait("lists its commands", &|s| {
+            let commands = screen(s).commands.unwrap_or_default();
+            commands.list.iter().any(|c| c.name == "context") && !commands.models.is_empty()
+        });
+        let has = |s: &Status, found: &dyn Fn(&Line) -> bool| {
+            let chat = screen(s).chat.unwrap_or_default();
+            chat.lines.unwrap_or_default().iter().any(found)
+        };
+        run_task(&status, Task::Type(id.clone(), "/context".into()));
+        wait("runs a command and shows what it says", &|s| {
+            has(s, &|l| *l == Line::You("/context".into()))
+                && has(s, &|l| matches!(l, Line::Work(t) if t.contains("Context")))
+        });
+        // Voice for a command, canceled: nothing stays written.
+        let talk = Talk::start(Place {
+            before: "/compact ".into(),
+            ..place.clone()
+        });
+        let end = Instant::now() + Duration::from_secs(15);
+        while talk.view().phase != Phase::Listening {
+            assert!(Instant::now() < end, "{:?}", talk.view());
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(talk);
+        done("listens for a command");
+        thread::sleep(Duration::from_secs(2));
+        let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
+        run_task(&status, Task::Type(id.clone(), picture.into()));
+        wait("gets a picture", &|s| {
+            has(
+                s,
+                &|l| matches!(l, Line::You(t) if t.contains(t!("history.picture"))),
+            )
+        });
+        // Only once it answered: a moment before, it still looks at rest.
+        wait("rests again", &|s| {
+            let lines = screen(s).chat.unwrap_or_default().lines.unwrap_or_default();
+            let picture = |l: &Line| matches!(l, Line::You(t) if t.contains(t!("history.picture")));
+            let after = lines.iter().rposition(picture).unwrap_or(lines.len());
+            lines[after..].iter().any(|l| matches!(l, Line::Claude(_)))
+                && state(s, &id) != Some(State::Working)
+                && !screen(s).sending
+        });
+        let note = with_panel(&status, |p| p.note.clone()).flatten();
+        assert_eq!(note, None);
+
         let slow = b"Use Bash to run exactly: sleep 50\r";
         crate::talk::press(&place, slow).unwrap_or_else(|e| panic!("{e}"));
         wait("works", &|s| state(s, &id) == Some(State::Working));

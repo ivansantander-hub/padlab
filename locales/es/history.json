@@ -7,5 +7,6 @@
   "read.other": "leyó {count} archivos",
   "used.one": "usó {count} herramienta",
   "used.other": "usó {count} herramientas",
-  "interrupted": "Lo detuviste. Dile qué hacer ahora."
+  "interrupted": "Lo detuviste. Dile qué hacer ahora.",
+  "picture": "[Imagen]"
 }

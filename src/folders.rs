@@ -21,6 +21,8 @@ pub struct Choices {
     pub accounts: BTreeMap<PathBuf, String>,
     /// What to call each account, by its configuration's folder name.
     pub names: BTreeMap<String, String>,
+    /// Where a session's terminal opens; nothing until you choose.
+    pub terminal: Option<crate::switcher::TerminalApp>,
 }
 
 fn file() -> Option<PathBuf> {

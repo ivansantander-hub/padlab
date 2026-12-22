@@ -11,10 +11,12 @@ use eframe::egui::{
     Vec2,
 };
 
-use super::switcher_view::{elide, focus, glide, legend, overlay, scroll_for};
+use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
 use crate::history::Line;
-use crate::panel::{Chat, Day, Screen, View};
+use crate::panel::{Chat, Day, Kind, Screen, View};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
+use crate::shot::Shot;
+use crate::switcher::TerminalApp;
 use crate::talk::Phase;
 use crate::ui::theme::{
     self, ACCENT, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
@@ -38,6 +40,13 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
     let Some((panel, board, error)) = open else {
         return;
     };
+    if panel.hidden {
+        return;
+    }
+    if let Some(selection) = &panel.zone {
+        show_zone(ctx, selection);
+        return;
+    }
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
@@ -51,6 +60,95 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
                 .show(ctx, |ui| draw(ui, panel, board, error.as_deref()));
         },
+    );
+}
+
+/// The whole screen, dark except the part that will be the picture.
+fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection) {
+    let (zone, cursor) = (selection.zone, selection.cursor);
+    let (width, height) = crate::shot::screen();
+    let size = Vec2::new(width as f32, height as f32);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("claude-zone"),
+        overlay(t!("panel_view.window_title"), Pos2::ZERO, size),
+        |ctx, _| {
+            // macOS makes a new window fit between the menu bar and the Dock.
+            if ctx.screen_rect().size() != size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::ZERO));
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    // Where the window really is: macOS may leave it under the menu bar.
+                    let window = ctx.input(|i| i.viewport().inner_rect);
+                    let origin = window.map_or(Vec2::ZERO, |r| r.min.to_vec2());
+                    let part = Rect::from_min_size(
+                        Pos2::new(zone.x * size.x, zone.y * size.y) - origin,
+                        Vec2::new(zone.width * size.x, zone.height * size.y),
+                    );
+                    let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
+                    draw_zone(ui.painter(), ctx.screen_rect(), part, cursor);
+                });
+        },
+    );
+}
+
+fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2) {
+    let shade = Color32::from_black_alpha(130);
+    for dark in [
+        Rect::from_min_max(all.min, Pos2::new(all.max.x, part.min.y)),
+        Rect::from_min_max(Pos2::new(all.min.x, part.max.y), all.max),
+        Rect::from_min_max(
+            Pos2::new(all.min.x, part.min.y),
+            Pos2::new(part.min.x, part.max.y),
+        ),
+        Rect::from_min_max(
+            Pos2::new(part.max.x, part.min.y),
+            Pos2::new(all.max.x, part.max.y),
+        ),
+    ] {
+        painter.rect_filled(dark, CornerRadius::ZERO, shade);
+    }
+    painter.rect_stroke(
+        part,
+        CornerRadius::same(4),
+        Stroke::new(2.0_f32, CYAN),
+        StrokeKind::Outside,
+    );
+    // A cross with a dark edge, to see it over anything.
+    for (width, color) in [
+        (4.0_f32, Color32::from_black_alpha(160)),
+        (2.0, Color32::WHITE),
+    ] {
+        for arm in [Vec2::new(13.0, 0.0), Vec2::new(0.0, 13.0)] {
+            painter.line_segment([cursor - arm, cursor + arm], Stroke::new(width, color));
+        }
+    }
+    // Away from the part, so it is never in the way.
+    let y = if part.max.y > all.max.y - 150.0 {
+        all.min.y + 60.0
+    } else {
+        all.max.y - 130.0
+    };
+    let bar = Rect::from_center_size(Pos2::new(all.center().x, y), Vec2::new(700.0, FOOTER));
+    painter.rect(
+        bar,
+        CornerRadius::same(16),
+        PANEL,
+        Stroke::new(1.0_f32, BORDER),
+        StrokeKind::Inside,
+    );
+    legend(
+        painter,
+        bar,
+        &[
+            ("R", MUTED, t!("panel_view.zone_cursor")),
+            ("RT", MUTED, t!("panel_view.zone_draw")),
+            ("L", MUTED, t!("panel_view.zone_move")),
+            ("A", GREEN, t!("panel_view.capture")),
+            ("B", RED, t!("panel_view.back")),
+        ],
     );
 }
 
@@ -91,6 +189,8 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
     );
     let note = match error {
         Some(error) => Some((elide(error, 92), RED)),
+        None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
+        None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
         None => screen
             .starting
             .then(|| (t!("panel_view.starting").to_string(), CYAN)),
@@ -714,6 +814,14 @@ fn draw_chat(
     let session = board.get(&chat.id).filter(|_| chat.past.is_none());
     let width = list.width() - 28.0;
     let state = session.map(Session::state);
+    if screen.sheet.is_some() {
+        let height = sheet_height(screen).min(list.height() * 0.72);
+        let under = Rect::from_min_max(Pos2::new(list.min.x, list.max.y - height), list.max);
+        draw_sheet(ui, painter, under, screen);
+        let view = Rect::from_min_max(list.min, Pos2::new(list.max.x, under.min.y - 6.0));
+        draw_lines(ui, painter, view, chat, state == Some(State::Working));
+        return;
+    }
     // What needs an answer, or the voice, stays under the conversation.
     let mut below = if screen.voice.is_some() {
         voice_blocks(painter, screen, width)
@@ -722,6 +830,15 @@ fn draw_chat(
     } else {
         Vec::new()
     };
+    if let Some(shot) = screen
+        .shot
+        .clone()
+        .filter(|_| state != Some(State::Waiting))
+    {
+        let hint = t!("panel_view.shot_hint").to_string();
+        let hint = painter.layout(hint, theme::semibold(13.5), MUTED, width - SHOT.x - 14.0);
+        below.insert(0, Block::Picture(texture(ui.ctx(), &shot), hint));
+    }
     let prompt = below.is_empty();
     if prompt {
         let hint = if chat.past.is_some() {
@@ -752,6 +869,12 @@ fn draw_chat(
     stack(painter, &below, start, width, &screen.list);
 
     let view = Rect::from_min_max(list.min, Pos2::new(list.max.x, under.min.y - 6.0));
+    draw_lines(ui, painter, view, chat, state == Some(State::Working));
+}
+
+/// What was said, its end at the bottom.
+fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Chat, working: bool) {
+    let width = view.width() - 28.0;
     let Some(lines) = &chat.lines else {
         empty(painter, view, t!("panel_view.loading"), "");
         return;
@@ -761,7 +884,6 @@ fn draw_chat(
         return;
     }
     let painter = painter.with_clip_rect(view);
-    let working = state == Some(State::Working);
     // From the end up, only what is seen; the rest just counts for the scroll.
     let laid: Vec<(Arc<Galley>, &Line)> = lines
         .iter()
@@ -826,6 +948,226 @@ fn draw_chat(
         }
         y -= 10.0;
     }
+}
+
+/// A row of a list over the conversation.
+struct Row {
+    /// The title of the section it starts.
+    section: Option<&'static str>,
+    title: String,
+    note: String,
+    /// Written as Claude's commands are.
+    code: bool,
+}
+
+const SECTION: f32 = 28.0;
+const SHEET_TITLE: f32 = 38.0;
+
+fn sheet_title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Terminal => t!("panel_view.sheet_terminal"),
+        Kind::Commands => t!("panel_view.sheet_commands"),
+        Kind::Models => t!("panel_view.sheet_models"),
+        Kind::Shots => t!("panel_view.sheet_shots"),
+    }
+}
+
+fn place_name(place: TerminalApp) -> &'static str {
+    match place {
+        TerminalApp::Orca => "Orca",
+        TerminalApp::Terminal => "Terminal",
+    }
+}
+
+fn sheet_rows(screen: &Screen) -> Vec<Row> {
+    let row = |title: &str, note: &str| Row {
+        section: None,
+        title: title.into(),
+        note: note.into(),
+        code: false,
+    };
+    let Some(sheet) = screen.sheet else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    match sheet.kind {
+        Kind::Terminal => rows.extend(screen.places.iter().map(|place| {
+            let note = match place {
+                TerminalApp::Orca => t!("panel_view.place_orca"),
+                TerminalApp::Terminal => t!("panel_view.place_terminal"),
+            };
+            row(place_name(*place), note)
+        })),
+        Kind::Shots => rows.extend([
+            row(
+                t!("panel_view.shot_window"),
+                t!("panel_view.shot_window_note"),
+            ),
+            row(
+                t!("panel_view.shot_screen"),
+                t!("panel_view.shot_screen_note"),
+            ),
+            row(t!("panel_view.shot_zone"), t!("panel_view.shot_zone_note")),
+            row(t!("panel_view.shot_last"), t!("panel_view.shot_last_note")),
+        ]),
+        Kind::Models => {
+            let models = screen.commands.iter().flat_map(|c| &c.models);
+            rows.extend(models.map(|m| row(&m.name, &m.note)));
+        }
+        Kind::Commands => {
+            let Some(commands) = &screen.commands else {
+                return rows;
+            };
+            for (i, command) in commands.list.iter().enumerate() {
+                let note = if command.note.is_empty() {
+                    t!("panel_view.own_menu")
+                } else {
+                    &command.note
+                };
+                rows.push(Row {
+                    section: match i {
+                        _ if i == commands.used => Some(t!("panel_view.all_commands")),
+                        0 => Some(t!("panel_view.used_commands")),
+                        _ => None,
+                    },
+                    code: true,
+                    ..row(&format!("/{}", command.name), note)
+                });
+            }
+            if screen.places.len() > 1 {
+                let now = screen.choices.terminal.map_or_else(
+                    || t!("panel_view.place_unset").to_string(),
+                    |place| t!("panel_view.place_now", app = place_name(place)),
+                );
+                rows.push(Row {
+                    section: Some("PadLab"),
+                    ..row(t!("panel_view.place_setting"), &now)
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// Commands are many, so only the one in focus says what it does.
+fn sheet_heights(rows: &[Row], at: usize) -> Vec<(f32, f32)> {
+    let of = |(i, row): (usize, &Row)| {
+        let above = if row.section.is_some() { SECTION } else { 0.0 };
+        let height = match (row.code, i == at) {
+            (false, _) => 56.0,
+            (true, true) if row.note.chars().count() > 85 => 78.0,
+            (true, true) => 60.0,
+            (true, false) => 36.0,
+        };
+        (above, height)
+    };
+    rows.iter().enumerate().map(of).collect()
+}
+
+fn sheet_height(screen: &Screen) -> f32 {
+    let rows = sheet_rows(screen);
+    let at = screen.sheet.map_or(0, |s| s.at);
+    let all: f32 = sheet_heights(&rows, at).iter().map(|(a, h)| a + h).sum();
+    SHEET_TITLE + all.max(110.0) + 6.0
+}
+
+fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
+    let Some(sheet) = screen.sheet else { return };
+    painter.line_segment(
+        [
+            Pos2::new(under.min.x + 8.0, under.min.y),
+            Pos2::new(under.max.x - 8.0, under.min.y),
+        ],
+        Stroke::new(1.0_f32, BORDER),
+    );
+    painter.text(
+        Pos2::new(under.min.x + 14.0, under.min.y + 21.0),
+        Align2::LEFT_CENTER,
+        sheet_title(sheet.kind),
+        theme::semibold(14.5),
+        TEXT,
+    );
+    let list = Rect::from_min_max(under.min + Vec2::new(0.0, SHEET_TITLE), under.max);
+    let rows = sheet_rows(screen);
+    if rows.is_empty() {
+        empty(painter, list, t!("panel_view.loading"), "");
+        return;
+    }
+    let letters = match sheet.kind {
+        Kind::Commands => screen.letters(),
+        _ => Vec::new(),
+    };
+    let list = letter_column(ui, painter, list, &letters, sheet.letters, "commands");
+    let painter = &painter.with_clip_rect(list);
+    let heights = sheet_heights(&rows, sheet.at);
+    let id = format!("sheet-{:?}", sheet.kind);
+    scrolled(
+        ui,
+        painter,
+        list,
+        &id,
+        &heights,
+        sheet.at,
+        false,
+        |i, rect| {
+            let row = &rows[i];
+            let x = rect.min.x + 14.0;
+            if let Some(section) = row.section {
+                painter.text(
+                    Pos2::new(x, rect.min.y - 11.0),
+                    Align2::LEFT_CENTER,
+                    section,
+                    theme::semibold(12.5),
+                    FAINT,
+                );
+            }
+            let font = if row.code {
+                theme::mono(14.5)
+            } else {
+                theme::semibold(15.0)
+            };
+            let color = if i == sheet.at || !row.code {
+                TEXT
+            } else {
+                MUTED
+            };
+            painter.text(
+                Pos2::new(x, rect.min.y + 18.0),
+                Align2::LEFT_CENTER,
+                &row.title,
+                font,
+                color,
+            );
+            if i == sheet.at || !row.code {
+                let mut job = egui::text::LayoutJob::simple(
+                    row.note.clone(),
+                    theme::semibold(13.0),
+                    MUTED,
+                    rect.width() - 28.0,
+                );
+                job.wrap.max_rows = if row.code { 2 } else { 1 };
+                let galley = painter.layout_job(job);
+                painter.galley(Pos2::new(x, rect.min.y + 32.0), galley, MUTED);
+            }
+        },
+    );
+}
+
+/// How big a picture is shown.
+const SHOT: Vec2 = Vec2::new(128.0, 80.0);
+
+fn texture(ctx: &egui::Context, shot: &Shot) -> egui::TextureHandle {
+    let id = egui::Id::new("panel-shot");
+    type Kept = (std::path::PathBuf, egui::TextureHandle);
+    if let Some((file, handle)) = ctx.data(|d| d.get_temp::<Kept>(id))
+        && file == shot.file
+    {
+        return handle;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(shot.size, &shot.pixels);
+    let handle = ctx.load_texture("panel-shot", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, (shot.file.clone(), handle.clone())));
+    handle
 }
 
 fn rows(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, board: &Board) {
@@ -970,6 +1312,8 @@ enum Block {
     Code(Arc<Galley>, bool),
     /// A question's options, each at its place.
     Options(Vec<(Rect, Arc<Galley>)>),
+    /// A picture that will be sent, and what to do with it.
+    Picture(egui::TextureHandle, Arc<Galley>),
 }
 
 impl Block {
@@ -977,6 +1321,7 @@ impl Block {
         match self {
             Block::Text(galley, _) => galley.size().y,
             Block::Code(galley, _) => galley.size().y + 20.0,
+            Block::Picture(..) => SHOT.y,
             Block::Options(list) => list.iter().map(|(r, _)| r.max.y).fold(0.0, f32::max),
         }
     }
@@ -1007,6 +1352,23 @@ impl Block {
                     );
                 }
                 painter.galley(at + Vec2::new(13.0, 10.0), Arc::clone(galley), TEXT);
+            }
+            Block::Picture(texture, hint) => {
+                let frame = Rect::from_min_size(at, SHOT);
+                painter.rect_filled(frame, CornerRadius::same(8), WELL);
+                // Whole, in the middle of its frame.
+                let size = texture.size_vec2();
+                let size = size * (SHOT.x / size.x).min(SHOT.y / size.y);
+                let place = Rect::from_center_size(frame.center(), size);
+                let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                painter.add(
+                    egui::epaint::RectShape::filled(place, CornerRadius::same(8), Color32::WHITE)
+                        .with_texture(texture.id(), whole),
+                );
+                let edge = Stroke::new(1.0_f32, BORDER);
+                painter.rect_stroke(frame, CornerRadius::same(8), edge, StrokeKind::Inside);
+                let beside = Pos2::new(frame.max.x + 14.0, frame.center().y - hint.size().y / 2.0);
+                painter.galley(beside, Arc::clone(hint), MUTED);
             }
             Block::Options(list) => {
                 for (i, (rect, galley)) in list.iter().enumerate() {
@@ -1048,6 +1410,7 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
         Phase::Silent => (t!("panel_view.talk_silent"), AMBER),
         Phase::Sent => (t!("panel_view.talk_sent"), GREEN),
         Phase::Trust => (t!("panel_view.talk_trust"), AMBER),
+        Phase::Draft => (t!("controller.draft_in_terminal"), AMBER),
         Phase::Failed if screen.has_terminal() => (t!("panel_view.talk_failed"), AMBER),
         Phase::Failed => (t!("panel_view.talk_failed_new"), AMBER),
     };
@@ -1145,7 +1508,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         match phase {
             Phase::Listening | Phase::Ready => items.push(("A", GREEN, t!("panel_view.send"))),
             Phase::Trust => items.push(("A", GREEN, t!("panel_view.trust"))),
-            Phase::Failed if screen.has_terminal() => {
+            Phase::Failed | Phase::Draft if screen.has_terminal() => {
                 items.push(("A", GREEN, t!("panel_view.open_terminal")));
             }
             _ => {}
@@ -1154,6 +1517,12 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             Phase::Listening => items.push(("Y", AMBER, t!("panel_view.stop"))),
             Phase::Ready | Phase::Silent => {
                 items.push(("Y", AMBER, t!("panel_view.keep_talking")));
+                if !voice.talk.view().text.is_empty() {
+                    items.push(("X", BLUE, t!("panel_view.erase_word")));
+                }
+                if screen.has_terminal() {
+                    items.push(("RT", MUTED, t!("panel_view.paste")));
+                }
             }
             _ => {}
         }
@@ -1161,6 +1530,11 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         return items;
     }
     let back = ("B", RED, t!("panel_view.back"));
+    if screen.sheet.is_some() {
+        items = sheet_buttons(screen);
+        items.push(back);
+        return items;
+    }
     let terminal = ("AA", GREEN, t!("panel_view.terminal"));
     let new = ("MENU", MUTED, t!("panel_view.new"));
     if let Some(chat) = &screen.chat {
@@ -1169,11 +1543,27 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         }
         let session = board.get(&chat.id);
         items = session.map_or_else(Vec::new, |s| answers(s, &screen.list));
+        let waits = session.is_some_and(|s| s.state() == State::Waiting);
+        let shoot = ("RT", MUTED, t!("panel_view.picture"));
+        if screen.shot.is_some() && !waits {
+            items.push(("A", GREEN, t!("panel_view.send")));
+            items.push(("Y", AMBER, t!("panel_view.answer")));
+            items.push(("X", BLUE, t!("panel_view.remove_picture")));
+            items.extend([shoot, back]);
+            return items;
+        }
         items.push(("Y", AMBER, t!("panel_view.answer")));
         if session.is_some_and(|s| s.state() == State::Working && s.job.is_some()) {
             items.push(("X", BLUE, t!("panel_view.interrupt")));
         }
         items.push(terminal);
+        if !waits && session.is_some_and(|s| s.job.is_some()) {
+            items.push(("MENU", MUTED, t!("panel_view.commands")));
+            items.push(shoot);
+            if screen.answer().is_some() {
+                items.push(("LT", MUTED, t!("panel_view.copy")));
+            }
+        }
         if others_wait(board, session) {
             items.push(("RB", MUTED, t!("panel_view.next")));
         }
@@ -1238,6 +1628,30 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         }
     }
     items
+}
+
+fn sheet_buttons(screen: &Screen) -> Vec<(&'static str, Color32, &'static str)> {
+    let Some(sheet) = screen.sheet else {
+        return Vec::new();
+    };
+    let choose = |label| vec![("A", GREEN, label)];
+    match sheet.kind {
+        Kind::Terminal => choose(t!("panel_view.always_here")),
+        Kind::Models => choose(t!("panel_view.choose")),
+        Kind::Shots => choose(t!("panel_view.capture")),
+        Kind::Commands if sheet.letters.is_some() => choose(t!("switcher_view.stay_here")),
+        Kind::Commands => {
+            let count = screen.commands.as_ref().map_or(0, |c| c.list.len());
+            if sheet.at >= count {
+                return choose(t!("panel_view.change"));
+            }
+            vec![
+                ("A", GREEN, t!("panel_view.run")),
+                ("Y", AMBER, t!("panel_view.with_words")),
+                ("DL", MUTED, t!("switcher_view.legend_letters")),
+            ]
+        }
+    }
 }
 
 /// The buttons that answer what a session asks, inside its conversation.

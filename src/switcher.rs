@@ -6,6 +6,8 @@
 
 // Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+use crate::letters::Letters;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppInfo {
     pub name: String,
@@ -151,14 +153,11 @@ pub struct Picker {
     /// then, from `alphabet`, all the others from A to Z.
     pub closed: usize,
     pub alphabet: usize,
-    /// The letter grid is open (Left among the closed apps), with this letter selected.
-    pub index: Option<usize>,
+    /// The column of letters has the focus (Left among the closed apps).
+    pub index: Option<Letters>,
     /// X was pressed once on the selection: a second X within [`CONFIRM`] closes it.
     pub closing: Option<std::time::Instant>,
 }
-
-/// Letters per row in the letter grid.
-pub const INDEX_COLUMNS: i32 = 7;
 
 /// How long the first X waits for the second one.
 pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(3);
@@ -203,14 +202,7 @@ impl Picker {
         stops.extend(self.zones.iter().copied());
         stops.push(self.closed);
         stops.push(self.alphabet);
-        let mut last = None;
-        for (i, app) in self.apps.iter().enumerate().skip(self.alphabet) {
-            let letter = initial(&app.name);
-            if last != Some(letter) {
-                stops.push(i);
-                last = Some(letter);
-            }
-        }
+        stops.extend(self.letters().iter().map(|(_, at)| *at));
         stops.retain(|&i| i < self.apps.len());
         stops.sort_unstable();
         stops.dedup();
@@ -237,53 +229,34 @@ impl Picker {
 
     /// The letters of the apps listed A to Z, each with where its apps start.
     pub fn letters(&self) -> Vec<(char, usize)> {
-        let mut out: Vec<(char, usize)> = Vec::new();
-        for (i, app) in self.apps.iter().enumerate().skip(self.alphabet) {
-            let letter = initial(&app.name);
-            if out.last().is_none_or(|(l, _)| *l != letter) {
-                out.push((letter, i));
-            }
-        }
-        out
+        let names = self.apps.iter().skip(self.alphabet);
+        crate::letters::of(names.map(|a| &*a.name), self.alphabet)
     }
 
-    /// Opens the letter grid on the selection's letter (only among the closed apps).
+    /// Goes to the column of letters, on the selection's (only among the closed apps).
     pub fn open_index(&mut self) -> bool {
         if self.in_entries || self.app < self.closed {
             return false;
         }
-        let letters = self.letters();
-        if letters.is_empty() {
-            return false;
-        }
-        let current = self.letter();
-        self.index = Some(
-            letters
-                .iter()
-                .position(|(l, _)| Some(*l) == current)
-                .unwrap_or(0),
-        );
-        true
+        self.index = Letters::open(&self.letters(), self.app);
+        self.index.is_some()
     }
 
-    /// Moves in the letter grid (`columns` wide): by one sideways, by a row up and down.
+    /// Up or down in the column; the list follows.
     pub fn move_index(&mut self, delta: i32) {
-        let len = self.letters().len();
-        if let Some(i) = self.index.as_mut()
-            && len > 0
-        {
-            let next = i64::try_from(*i).unwrap_or(0) + i64::from(delta);
-            *i = usize::try_from(next.clamp(0, i64::try_from(len - 1).unwrap_or(0))).unwrap_or(0);
+        let letters = self.letters();
+        if let Some(column) = self.index.as_mut().filter(|_| delta != 0) {
+            self.app = column.step(delta, &letters);
+            self.entry = 0;
         }
     }
 
-    /// Goes to the first app of the chosen letter and closes the grid.
-    pub fn pick_index(&mut self) {
-        if let Some(i) = self.index.take()
-            && let Some((_, at)) = self.letters().get(i)
+    /// Leaves the column: on the app it reached, or (`back`) on the one it came from.
+    pub fn leave_index(&mut self, back: bool) {
+        if let Some(column) = self.index.take()
+            && back
         {
-            self.app = *at;
-            self.entry = 0;
+            self.app = column.cancel();
         }
     }
 
@@ -423,8 +396,8 @@ impl Picker {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    activate, app_name, apps, close, entries, frontmost, go, go_to_session, installed, open,
-    open_session, running,
+    activate, app_name, apps, close, entries, front_window, frontmost, go, go_to_session, has_orca,
+    installed, open, open_session, running,
 };
 
 /// The letter an app is filed under (accents and case folded: «Ópera» goes with O).
@@ -503,8 +476,18 @@ pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, St
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn open_session(_: &crate::sessions::Job, _: &str, _: Option<&str>) -> Result<i32, String> {
+pub fn open_session(
+    _: &crate::sessions::Job,
+    _: &str,
+    _: Option<&str>,
+    _: Option<TerminalApp>,
+) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn has_orca() -> bool {
+    false
 }
 
 /// Bundle id → AppleScript name of the browsers whose tabs are listed.
@@ -515,6 +498,15 @@ const CHROMIUM: &[(&str, &str)] = &[
     ("company.thebrowser.Browser", "Arc"),
 ];
 const SAFARI: &str = "com.apple.Safari";
+
+/// Where a session's terminal opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalApp {
+    Orca,
+    Terminal,
+}
+
 pub const ORCA: &str = "com.stablyai.orca";
 
 /// Parses the `window<TAB>tab<TAB>active<TAB>title<TAB>url` lines the tab scripts print.
@@ -646,8 +638,8 @@ mod mac {
     use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
     use super::{
-        AppInfo, CHROMIUM, Choice, Entry, EntryKind, ICON, ORCA, SAFARI, Target, parse_orca,
-        parse_tabs,
+        AppInfo, CHROMIUM, Choice, Entry, EntryKind, ICON, ORCA, SAFARI, Target, TerminalApp,
+        parse_orca, parse_tabs,
     };
 
     type CFTypeRef = *const c_void;
@@ -795,8 +787,32 @@ mod mac {
         })
     }
 
-    /// Owner pids of the on-screen windows, front to back (no Screen Recording needed for pids).
+    /// Owner pids of the on-screen windows, front to back.
     fn window_order() -> Vec<i32> {
+        let mut order = Vec::new();
+        for (pid, _) in windows_in_order() {
+            if !order.contains(&pid) {
+                order.push(pid);
+            }
+        }
+        order
+    }
+
+    /// The window you are in, for `screencapture`: the front one of the app in front, or else of
+    /// any other app but this one.
+    pub fn front_window() -> Option<i64> {
+        let ours = i32::try_from(std::process::id()).ok();
+        let windows = windows_in_order();
+        let front = frontmost_pid();
+        let of = |test: &dyn Fn(i32) -> bool| windows.iter().find(|(pid, _)| test(*pid));
+        of(&|pid| Some(pid) == front && Some(pid) != ours)
+            .or_else(|| of(&|pid| Some(pid) != ours))
+            .map(|(_, number)| *number)
+    }
+
+    /// The ordinary windows on screen, front to back: owner and number (neither needs the Screen
+    /// Recording permission).
+    fn windows_in_order() -> Vec<(i32, i64)> {
         // SAFETY: Copy call (+1, released by `Cf`); dictionary values are borrowed while it lives.
         unsafe {
             let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
@@ -806,6 +822,7 @@ mod mac {
             let list = Cf(list);
             let pid_key = cfstr("kCGWindowOwnerPID");
             let layer_key = cfstr("kCGWindowLayer");
+            let number_key = cfstr("kCGWindowNumber");
             let mut order = Vec::new();
             for i in 0..CFArrayGetCount(list.0) {
                 let dict = CFArrayGetValueAtIndex(list.0, i);
@@ -820,9 +837,9 @@ mod mac {
                     continue;
                 }
                 if let Some(pid) = read(&pid_key).and_then(|p| i32::try_from(p).ok())
-                    && !order.contains(&pid)
+                    && let Some(number) = read(&number_key)
                 {
-                    order.push(pid);
+                    order.push((pid, number));
                 }
             }
             order
@@ -1166,8 +1183,46 @@ return out"#
         })
     }
 
+    /// Where an app is, open or not.
+    fn app_path(bundle: &str) -> Option<String> {
+        autoreleasepool(|_| {
+            // SAFETY: documented NSWorkspace / NSURL selectors; pointers checked.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+                let id = NSString::from_str(bundle);
+                let url: *mut AnyObject =
+                    msg_send![workspace.as_ref()?, URLForApplicationWithBundleIdentifier: &*id];
+                let path: *mut NSString = msg_send![url.as_ref()?, path];
+                Some(path.as_ref()?.to_string())
+            }
+        })
+    }
+
+    pub fn has_orca() -> bool {
+        app_path(ORCA).is_some()
+    }
+
+    /// Orca, opened first if it is closed.
+    fn open_orca() -> Option<AppInfo> {
+        let running = || apps().into_iter().find(|a| a.bundle == ORCA);
+        if let Some(app) = running() {
+            return Some(app);
+        }
+        let cli = std::path::PathBuf::from(app_path(ORCA)?).join("Contents/Resources/bin/orca");
+        // It waits until Orca can be asked for things.
+        run_orca(&cli, &["open"]).ok()?;
+        (0..40).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            running()
+        })
+    }
+
     fn orca(pid: i32, args: &[&str]) -> Result<String, String> {
         let cli = orca_cli(pid).ok_or_else(|| t!("switcher.orca_cli_not_found"))?;
+        run_orca(&cli, args)
+    }
+
+    fn run_orca(cli: &std::path::Path, args: &[&str]) -> Result<String, String> {
         let out = Command::new(cli)
             .args(args)
             .current_dir(std::env::temp_dir())
@@ -1223,20 +1278,9 @@ return out"#
 
     /// The name of the app with this bundle id (its file name in Finder), if installed.
     pub fn app_name(bundle: &str) -> Option<String> {
-        autoreleasepool(|_| {
-            // SAFETY: documented NSWorkspace / NSURL selectors; pointers checked.
-            unsafe {
-                let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-                let id = NSString::from_str(bundle);
-                let url: *mut AnyObject =
-                    msg_send![workspace.as_ref()?, URLForApplicationWithBundleIdentifier: &*id];
-                let path: *mut NSString = msg_send![url.as_ref()?, path];
-                let path = path.as_ref()?.to_string();
-                std::path::Path::new(&path)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-            }
-        })
+        let path = app_path(bundle)?;
+        let name = std::path::Path::new(&path).file_stem();
+        name.map(|s| s.to_string_lossy().into_owned())
     }
 
     fn frontmost_pid() -> Option<i32> {
@@ -1426,17 +1470,24 @@ return out"#
         Ok(app.pid)
     }
 
-    /// Shows a background session: the Orca tab that already does (its list of agents names the
-    /// tab after the session, `name`), else a new tab, in Orca when it was started there and Orca
-    /// is open (`terminal` is its handle), else in Terminal. Returns the app's pid.
+    /// Shows a background session, in Orca or in Terminal as you chose (`prefer`); without a
+    /// choice, in Orca when it was started there and Orca is open (`terminal` is its handle). In
+    /// Orca it goes to the tab that already shows it (its list of agents names the tab after the
+    /// session, `name`), or opens one. Returns the app's pid.
     pub fn open_session(
         job: &crate::sessions::Job,
         name: &str,
         terminal: Option<&str>,
+        prefer: Option<TerminalApp>,
     ) -> Result<i32, String> {
         let command = job.command();
-        if let Some(handle) = terminal
-            && let Some(app) = apps().into_iter().find(|a| a.bundle == ORCA)
+        let orca = match (prefer, terminal) {
+            (Some(TerminalApp::Orca), _) => open_orca(),
+            (None, Some(_)) => apps().into_iter().find(|a| a.bundle == ORCA),
+            _ => None,
+        };
+        let handle = terminal.unwrap_or_default();
+        if let Some(app) = orca
             && orca_tab(app.pid, handle, name, &job.cwd, &command).is_ok()
         {
             activate(app.pid)?;
@@ -1454,8 +1505,8 @@ return out"#
         Ok(app.pid)
     }
 
-    /// The Orca tab named after the session, or a new one running `command` in the worktree of the
-    /// terminal `handle`.
+    /// The Orca tab named after the session, or a new one running `command`: in the worktree of
+    /// the terminal `handle`, in the session's folder, or (when Orca does not have it) in any.
     fn orca_tab(
         pid: i32,
         handle: &str,
@@ -1468,21 +1519,28 @@ return out"#
         if let Some(handle) = super::tab_named(&list, name) {
             return go(&Target::OrcaTerminal { pid, handle });
         }
-        let worktree = list["result"]["terminals"]
-            .as_array()
-            .and_then(|l| l.iter().find(|t| t["handle"] == handle))
-            .and_then(|t| t["worktreeId"].as_str())
-            .map_or_else(|| format!("path:{cwd}"), |id| format!("id:{id}"));
-        let create = [
-            "terminal",
-            "create",
-            "--worktree",
-            &worktree,
-            "--command",
-            command,
-            "--focus",
-        ];
-        orca(pid, &create).map(drop)
+        let known = list["result"]["terminals"].as_array();
+        let worktree = |t: &serde_json::Value| Some(format!("id:{}", t["worktreeId"].as_str()?));
+        let its = known.and_then(|l| l.iter().find(|t| t["handle"] == handle));
+        let any = known.and_then(|l| l.iter().find_map(worktree));
+        let places = [its.and_then(worktree), Some(format!("path:{cwd}")), any];
+        let mut result = Err(String::new());
+        for place in places.iter().flatten() {
+            let create = [
+                "terminal",
+                "create",
+                "--worktree",
+                place,
+                "--command",
+                command,
+                "--focus",
+            ];
+            result = orca(pid, &create).map(drop);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
     }
 
     /// Selects the tab with this terminal device, in the terminals that can be asked for it.
@@ -1683,11 +1741,16 @@ mod tests {
         assert_eq!(p.app, 8);
         p.jump(-1);
         assert_eq!(p.app, 6);
-        // Left opens the letter grid on the current letter; moving and A go to that letter.
+        // Left goes to the letters, on the current one; the list follows them.
         assert!(p.open_index());
-        assert_eq!(p.index, Some(1)); // A, C, M → C
+        assert_eq!(p.index.map(|l| l.at), Some(1)); // A, C, M → C
         p.move_index(1);
-        p.pick_index();
+        assert_eq!(p.app, 8);
+        p.leave_index(true);
+        assert_eq!((p.app, p.index), (6, None), "B goes back");
+        p.open_index();
+        p.move_index(1);
+        p.leave_index(false);
         assert_eq!((p.app, p.index), (8, None));
         p.move_index(5); // nothing open: no effect
         p.app = 0;

@@ -203,7 +203,7 @@ fn chord_label_in(lang: Lang, key: &str, mods: &[Mod]) -> String {
 }
 
 /// The labels of the shipped bindings: `(id stored in profiles.json, catalog key)`.
-const LABELS: [(&str, &str); 25] = [
+const LABELS: [(&str, &str); 26] = [
     ("arrow_up", "keymap.label_arrow_up"),
     ("arrow_down", "keymap.label_arrow_down"),
     ("arrow_left", "keymap.label_arrow_left"),
@@ -221,6 +221,7 @@ const LABELS: [(&str, &str); 25] = [
     ("paste", "keymap.label_paste"),
     ("voice_control", "keymap.label_voice_control"),
     ("copy", "keymap.label_copy"),
+    ("erase_word", "keymap.label_erase_word"),
     ("ctrl_c_cancel", "keymap.label_ctrl_c_cancel"),
     ("approve_option_1", "keymap.label_approve_option_1"),
     ("page_up", "keymap.label_page_up"),
@@ -422,6 +423,39 @@ impl Profile {
         }
     }
 
+    /// Version 1 had copy on LT+Menu and nothing to erase. Shipped profiles whose LT buttons
+    /// were not changed get the new ones.
+    fn gather_editing(&mut self) {
+        if !self.is_preset() {
+            return;
+        }
+        let has = |control, act: Act| {
+            let mut layer = self.layer.iter();
+            layer.any(|b| b.control == control && b.act == act)
+        };
+        let untouched = has(Control::X, Act::VoiceControl)
+            && has(Control::Y, option_1())
+            && has(Control::Menu, key("c", &[Mod::Primary]))
+            && has(Control::A, key("v", &[Mod::Primary]))
+            && !self.layer.iter().any(|b| b.control == Control::View);
+        if !untouched && !self.layer.is_empty() {
+            return;
+        }
+        if untouched {
+            self.layer.retain(|b| {
+                !matches!(
+                    b.control,
+                    Control::A | Control::X | Control::Y | Control::Menu
+                )
+            });
+            self.layer.extend([
+                bind(Control::Menu, "approve_option_1", option_1()),
+                bind(Control::View, "voice_control", Act::VoiceControl),
+            ]);
+        }
+        self.layer.splice(0..0, editing());
+    }
+
     pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
         let in_layer = if layer {
             self.layer.iter().find(|b| b.control == control)
@@ -488,6 +522,27 @@ fn arrows() -> Vec<Binding> {
     ]
 }
 
+/// Copy, paste and erase, on LT with the face buttons.
+fn editing() -> Vec<Binding> {
+    // By words, which terminals understand too. In other systems that is Ctrl+Backspace.
+    let word = if cfg!(target_os = "macos") {
+        Mod::Alt
+    } else {
+        Mod::Ctrl
+    };
+    vec![
+        bind(Control::A, "paste", key("v", &[Mod::Primary])),
+        bind(Control::Y, "copy", key("c", &[Mod::Primary])),
+        bind(Control::X, "erase_word", key("backspace", &[word])),
+    ]
+}
+
+fn option_1() -> Act {
+    Act::Seq {
+        keys: vec!["1".into()],
+    }
+}
+
 /// The profiles PadLab ships with (and that «Reset» brings back).
 pub fn default_profiles() -> Vec<Profile> {
     let mut claude = vec![
@@ -518,18 +573,11 @@ pub fn default_profiles() -> Vec<Profile> {
         bind(Control::R3, "jump_mode", Act::JumpMode),
         Binding::plain(Control::L3, click(Click::Right)),
     ]);
-    let claude_layer = vec![
-        bind(Control::A, "paste", key("v", &[Mod::Primary])),
-        bind(Control::X, "voice_control", Act::VoiceControl),
-        bind(Control::Menu, "copy", key("c", &[Mod::Primary])),
+    let mut claude_layer = editing();
+    claude_layer.extend([
         bind(Control::B, "ctrl_c_cancel", key("c", &[Mod::Ctrl])),
-        bind(
-            Control::Y,
-            "approve_option_1",
-            Act::Seq {
-                keys: vec!["1".into()],
-            },
-        ),
+        bind(Control::Menu, "approve_option_1", option_1()),
+        bind(Control::View, "voice_control", Act::VoiceControl),
         bind(Control::Up, "page_up", key("page_up", &[])),
         bind(Control::Down, "page_down", key("page_down", &[])),
         bind(
@@ -544,7 +592,7 @@ pub fn default_profiles() -> Vec<Profile> {
         ),
         bind(Control::Rb, "app_switch", Act::AppSwitch),
         bind(Control::Lb, "window_cycle", Act::WindowCycle),
-    ];
+    ]);
     let mut mouse = vec![
         Binding::plain(Control::A, click(Click::Left)),
         Binding::plain(Control::B, click(Click::Right)),
@@ -570,7 +618,7 @@ pub fn default_profiles() -> Vec<Profile> {
             description: String::new(),
             preset: Some("mouse_only".into()),
             base: mouse,
-            layer: Vec::new(),
+            layer: editing(),
         },
     ]
 }
@@ -586,31 +634,46 @@ pub fn file() -> Option<std::path::PathBuf> {
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    /// 2 since copy, paste and erase are together on LT.
     version: u32,
     profiles: Vec<Profile>,
 }
 
 /// The saved profiles, or the defaults when there is no file (or it does not parse).
 pub fn load() -> Vec<Profile> {
-    path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|text| parse(&text))
-        .unwrap_or_else(default_profiles)
+    let text = path().and_then(|p| std::fs::read_to_string(p).ok());
+    let Some((saved, version)) = text.as_deref().and_then(read) else {
+        return default_profiles();
+    };
+    if version < VERSION {
+        save(&saved);
+    }
+    saved
 }
 
 /// Reads `profiles.json`. Files from earlier versions stored the Spanish default names, labels
 /// and descriptions as text; those are recognised and turned into ids, so they are translated.
 pub fn parse(text: &str) -> Option<Vec<Profile>> {
+    read(text).map(|(profiles, _)| profiles)
+}
+
+const VERSION: u32 = 2;
+
+/// The profiles in a file, and the version that wrote it.
+fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
     let mut saved: Saved = serde_json::from_str(text).ok()?;
     for profile in &mut saved.profiles {
         profile.normalize();
+        if saved.version < 2 {
+            profile.gather_editing();
+        }
     }
-    (!saved.profiles.is_empty()).then_some(saved.profiles)
+    (!saved.profiles.is_empty()).then_some((saved.profiles, saved.version))
 }
 
 pub fn to_json(profiles: &[Profile]) -> String {
     let saved = Saved {
-        version: 1,
+        version: VERSION,
         profiles: profiles.to_vec(),
     };
     serde_json::to_string_pretty(&saved).unwrap_or_default()
@@ -826,6 +889,38 @@ mod tests {
         assert!(json.contains(r#""control": "lb""#));
         assert!(json.contains(r#""type": "key""#));
         assert!(json.contains(r#""mods": ["#));
+    }
+
+    #[test]
+    fn old_files_get_copy_paste_and_erase_unless_you_changed_them() {
+        let old = |x: &str| {
+            format!(
+                r#"{{"version": 1, "profiles": [{{"preset": "claude_orca", "layer": [
+                {{"control": "a", "act": {{"type": "key", "key": "v", "mods": ["primary"]}}}},
+                {{"control": "x", "act": {{"type": "{x}"}}}},
+                {{"control": "y", "act": {{"type": "seq", "keys": ["1"]}}}},
+                {{"control": "menu", "act": {{"type": "key", "key": "c", "mods": ["primary"]}}}},
+                {{"control": "rb", "act": {{"type": "app_switch"}}}}]}},
+                {{"preset": "mouse_only"}}]}}"#
+            )
+        };
+        let act = |p: &Profile, c| p.action(c, true).map(|b| b.act.clone());
+        let new = parse(&old("voice_control")).unwrap_or_default();
+        let shipped = default_profiles();
+        for control in [
+            Control::A,
+            Control::X,
+            Control::Y,
+            Control::Menu,
+            Control::Rb,
+        ] {
+            assert_eq!(act(&new[0], control), act(&shipped[0], control));
+        }
+        assert_eq!(act(&new[0], Control::View), Some(Act::VoiceControl));
+        assert_eq!(act(&new[1], Control::X), act(&shipped[1], Control::X));
+        let mine = parse(&old("dictation")).unwrap_or_default();
+        assert_eq!(act(&mine[0], Control::X), Some(Act::Dictation));
+        assert_eq!(act(&mine[0], Control::Y), Some(option_1()));
     }
 
     #[test]

@@ -1,0 +1,6 @@
+{
+  "no_last": "There is no saved screenshot.",
+  "failed": "The screenshot could not be taken.",
+  "no_window": "There is no window behind.",
+  "no_permission": "Turn PadLab on in Settings > Privacy > Screen Recording, and open it again."
+}

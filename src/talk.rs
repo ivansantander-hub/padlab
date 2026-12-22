@@ -23,6 +23,8 @@ pub enum Phase {
     Sent,
     /// Claude asks whether you trust this folder before working in it.
     Trust,
+    /// Its prompt has a draft of yours, and what goes first needs it empty.
+    Draft,
     /// The session did not open, or its voice did not start.
     Failed,
 }
@@ -44,6 +46,9 @@ pub struct Place {
     pub size: (u16, u16),
     /// Only write it down: what was said is in the view, and nothing is sent there.
     pub write_only: bool,
+    /// Put before what you said when it is sent: a command, or a picture's path. Not earlier,
+    /// because Claude does not listen while its prompt starts with «/».
+    pub before: String,
 }
 
 /// A terminal for a prompt nobody else shows: wide and tall enough for a long message.
@@ -54,6 +59,9 @@ enum Order {
     Listen,
     Stop,
     Send,
+    /// Erase the last word.
+    Erase,
+    Paste,
 }
 
 /// A conversation by voice. Dropping it cancels: what was not sent is erased.
@@ -111,6 +119,16 @@ impl Talk {
         let _ = self.orders.send(order);
     }
 
+    /// Erases the last word, once it stopped listening.
+    pub fn erase(&self) {
+        let _ = self.orders.send(Order::Erase);
+    }
+
+    /// Adds what is in the clipboard.
+    pub fn paste(&self) {
+        let _ = self.orders.send(Order::Paste);
+    }
+
     /// A: send it, once Claude finishes the text; or trust the folder.
     pub fn send(&self) {
         let _ = self.orders.send(Order::Send);
@@ -134,15 +152,12 @@ fn converse(_: &Place, _: &Receiver<Order>, _: &dyn Fn(Phase, &str)) -> std::io:
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// Opens the prompt in a terminal nobody sees, and keeps its screen up to date.
 #[cfg(unix)]
-fn converse(
-    place: &Place,
-    inbox: &Receiver<Order>,
-    set: &dyn Fn(Phase, &str),
-) -> std::io::Result<()> {
-    use std::io::{Read, Write};
+fn open(place: &Place) -> std::io::Result<(terminal::Terminal, Arc<Mutex<vt100::Parser>>)> {
+    use std::io::Read;
 
-    let mut terminal = terminal::Terminal::open(&place.command, place.size)?;
+    let terminal = terminal::Terminal::open(&place.command, place.size)?;
     let screen = Arc::new(Mutex::new(vt100::Parser::new(CANVAS.0, CANVAS.1, 0)));
     let mut output = terminal.file.try_clone()?;
     let painted = Arc::clone(&screen);
@@ -154,6 +169,25 @@ fn converse(
             }
         }
     });
+    Ok((terminal, screen))
+}
+
+/// Text as if it was pasted, so nothing in it is taken for a key.
+fn pasted(text: &str) -> Vec<u8> {
+    let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let text: String = text.chars().filter(kept).collect();
+    format!("\x1b[200~{text}\x1b[201~").into_bytes()
+}
+
+#[cfg(unix)]
+fn converse(
+    place: &Place,
+    inbox: &Receiver<Order>,
+    set: &dyn Fn(Phase, &str),
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let (mut terminal, screen) = open(place)?;
     let look = || {
         screen
             .lock()
@@ -195,6 +229,28 @@ fn converse(
                 accept_trust(&mut terminal.file, &screen)?;
                 Some(Phase::Opening)
             }
+            Ok(Order::Erase) if phase == Phase::Ready && text != draft => {
+                terminal.file.write_all(b"\x17")?; // Ctrl+W
+                changed = now;
+                None
+            }
+            Ok(Order::Paste) if matches!(phase, Phase::Ready | Phase::Silent) => {
+                let copied = crate::clipboard::text();
+                let copied = copied.trim();
+                if copied.is_empty() {
+                    None
+                } else {
+                    // Apart from what was said.
+                    let space = if text.is_empty() { "" } else { " " };
+                    terminal
+                        .file
+                        .write_all(&pasted(&format!("{space}{copied}")))?;
+                    changed = now;
+                    Some(Phase::Ready)
+                }
+            }
+            // Everything was erased: nothing to send.
+            Ok(Order::Send) if phase == Phase::Ready && text.is_empty() => None,
             Ok(Order::Send) if phase != Phase::Silent => {
                 send = true;
                 (phase == Phase::Listening).then_some(Phase::Transcribing)
@@ -209,7 +265,12 @@ fn converse(
         .or_else(|| match phase {
             Phase::Opening if prompt.open && spent > Duration::from_millis(400) && steady => {
                 draft.clone_from(&text);
-                Some(Phase::Listening)
+                let mixed = !place.before.is_empty() && !text.is_empty();
+                Some(if mixed {
+                    Phase::Draft
+                } else {
+                    Phase::Listening
+                })
             }
             Phase::Opening if trust_question(&screen).is_some() && spent > SETTLED => {
                 Some(Phase::Trust)
@@ -236,17 +297,27 @@ fn converse(
                 heard |= prompt.busy;
                 terminal.file.write_all(b" ")?;
             }
-            Phase::Ready if send && place.write_only => {
+            Phase::Ready if send && steady && place.write_only => {
                 set(Phase::Sent, &text);
                 return Ok(());
             }
+            // What was just erased or pasted has to show first.
+            Phase::Ready if send && !steady => {}
             Phase::Ready if send => {
+                if !place.before.is_empty() && !put_first(&mut terminal.file, &look, place)? {
+                    set(Phase::Failed, "");
+                    return erase(&mut terminal.file, &look, &draft);
+                }
                 terminal.file.write_all(b"\r")?;
                 std::thread::sleep(Duration::from_millis(600));
-                set(Phase::Sent, &text);
+                set(Phase::Sent, &shown_with(&place.before, &text));
                 return Ok(());
             }
             Phase::Silent => send = false,
+            Phase::Draft => {
+                set(Phase::Draft, "");
+                return Ok(());
+            }
             Phase::Failed => {
                 set(Phase::Failed, "");
                 return erase(&mut terminal.file, &look, &draft);
@@ -261,8 +332,42 @@ fn converse(
         };
         // The words appear as they are heard, before they are final.
         let live = prompt.busy && prompt.hearing != suggestion;
-        set(shown, if live { &prompt.hearing } else { &text });
+        let said = if live { &prompt.hearing } else { &text };
+        set(shown, &shown_with(&place.before, said));
     }
+}
+
+/// What you said, after its command. A picture is drawn apart, so its path is not shown.
+fn shown_with(before: &str, said: &str) -> String {
+    let path = before.matches('/').count() > 1;
+    format!("{}{said}", if path { "" } else { before })
+}
+
+/// Writes what goes before the text, at its start, and waits for it to show.
+#[cfg(unix)]
+fn put_first(
+    terminal: &mut std::fs::File,
+    look: &dyn Fn() -> Prompt,
+    place: &Place,
+) -> std::io::Result<bool> {
+    use std::io::Write;
+
+    let said = look().text;
+    // Ctrl+A: the start of the line.
+    terminal.write_all(b"\x01")?;
+    std::thread::sleep(Duration::from_millis(100));
+    terminal.write_all(&pasted(&place.before))?;
+    let end = Instant::now() + STARTING;
+    while Instant::now() < end {
+        std::thread::sleep(REPEAT);
+        let text = look().text;
+        if text != said && text.ends_with(&said) {
+            // A picture takes a moment more to become one.
+            std::thread::sleep(SETTLED);
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether Claude asks to trust the folder, and if the answer in focus is yes.
@@ -295,28 +400,104 @@ fn accept_trust(
     Ok(())
 }
 
+/// How sending something without the voice ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Typed {
+    Sent,
+    /// It opened a menu of its own, which waits in the session's terminal.
+    Menu,
+    /// Nothing was sent: the prompt had a draft of yours.
+    Draft,
+    /// Nothing was sent: the prompt did not show up.
+    Busy,
+}
+
+/// Writes something in a session's prompt and sends it.
+pub fn type_in(place: &Place, text: &str) -> std::io::Result<Typed> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+
+        let (mut terminal, screen) = open(place)?;
+        let look = || {
+            let screen = screen.lock().ok()?;
+            Prompt::read(screen.screen())
+        };
+        // Waits until the prompt is like this for a moment.
+        let settles = |ready: &dyn Fn(&Prompt) -> bool, patience: Duration| {
+            let end = Instant::now() + patience;
+            let mut since: Option<Instant> = None;
+            loop {
+                let prompt = look().filter(|p| ready(p));
+                match (prompt, since) {
+                    (Some(p), Some(at)) if at.elapsed() >= SETTLED => return Some(p),
+                    (Some(_), None) => since = Some(Instant::now()),
+                    (None, _) => since = None,
+                    _ => {}
+                }
+                if Instant::now() > end {
+                    return None;
+                }
+                std::thread::sleep(REPEAT);
+            }
+        };
+        let Some(before) = settles(&|_| true, OPENING) else {
+            return Ok(Typed::Busy);
+        };
+        if !before.text.is_empty() {
+            return Ok(Typed::Draft);
+        }
+        terminal.file.write_all(&pasted(text))?;
+        if settles(&|p| !p.text.is_empty(), OPENING).is_none() {
+            return Ok(Typed::Busy);
+        }
+        terminal.file.write_all(b"\r")?;
+        std::thread::sleep(SETTLED);
+        // Changing the model asks again; you already chose.
+        let asks = screen.lock().is_ok_and(|s| confirms_model(s.screen()));
+        if asks && text.starts_with("/model ") {
+            terminal.file.write_all(b"\r")?;
+        }
+        let sent = settles(&|p| p.text.is_empty(), Duration::from_secs(3));
+        Ok(if sent.is_some() {
+            Typed::Sent
+        } else {
+            Typed::Menu
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (place, text);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Claude asks whether to change the model, with «yes» in focus.
+#[cfg(unix)]
+fn confirms_model(screen: &vt100::Screen) -> bool {
+    let (_, cols) = screen.size();
+    let mut rows = screen.rows(0, cols);
+    rows.any(|r| r.trim_start().starts_with("❯ 1. Yes, switch"))
+}
+
 /// Opens a session, presses a key in it and leaves.
 pub fn press(place: &Place, key: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::io::{Read, Write};
+        use std::io::Write;
 
-        let mut terminal = terminal::Terminal::open(&place.command, place.size)?;
-        let mut output = terminal.file.try_clone()?;
-        let (drawn, screen) = channel();
-        std::thread::spawn(move || {
-            let mut parser = vt100::Parser::new(CANVAS.0, CANVAS.1, 0);
-            let mut buffer = [0_u8; 8192];
-            while let Ok(n @ 1..) = output.read(&mut buffer) {
-                parser.process(&buffer[..n]);
-                let _ = drawn.send(Prompt::read(parser.screen()).is_some());
-            }
-        });
+        let (mut terminal, screen) = open(place)?;
+        let shown = || {
+            screen
+                .lock()
+                .is_ok_and(|s| Prompt::read(s.screen()).is_some())
+        };
         let end = Instant::now() + OPENING;
-        while !screen.recv_timeout(OPENING).unwrap_or(false) {
+        while !shown() {
             if Instant::now() > end || terminal.ended() {
                 return Err(std::io::ErrorKind::TimedOut.into());
             }
+            std::thread::sleep(REPEAT);
         }
         std::thread::sleep(Duration::from_millis(400));
         terminal.file.write_all(key)?;
@@ -572,6 +753,7 @@ mod tests {
             command: command.into(),
             size: SIZE,
             write_only: false,
+            before: String::new(),
         }
     }
 
@@ -590,6 +772,55 @@ mod tests {
         wait(&talk, Phase::Listening);
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(talk.view().text, "run the");
+    }
+
+    /// A prompt that shows what is pasted until Enter, and then `after`.
+    fn typing(first: &str, after: &str) -> Place {
+        place(&format!(
+            r#"stty raw -echo; r=────────
+            p() {{ printf '\033[2J\033[H\r\n%s\r\n❯ %s\r\n%s\r\n' $r "$1" $r; }}
+            p '{first}'; t=''
+            while k=$(dd bs=1 count=1 2>/dev/null; echo .); do
+              [ "$k" = "$(printf '\r.')" ] && break; t="$t${{k%.}}"
+              case "$t" in *201~) t=${{t#*200~}}; t=${{t%???????}}; p "$t";; esac
+            done
+            {after}; sleep 9"#
+        ))
+    }
+
+    #[test]
+    fn types_and_says_how_it_ended() {
+        let type_it = |first, after| type_in(&typing(first, after), "/compact now").ok();
+        assert_eq!(type_it("", "p ''"), Some(Typed::Sent));
+        let menu = r"printf '\033[2J\033[HChoose\r\n❯ 1. One\r\n'";
+        assert_eq!(type_it("", menu), Some(Typed::Menu));
+        assert_eq!(type_it("a draft", "p ''"), Some(Typed::Draft));
+    }
+
+    #[test]
+    fn a_draft_is_never_mixed_with_a_command() {
+        let mut place = typing("a draft", "p ''");
+        place.before = "/compact ".into();
+        wait(&Talk::start(place), Phase::Draft);
+        assert_eq!(pasted("a\x1b[201~\rb"), b"\x1b[200~a[201~b\x1b[201~");
+    }
+
+    #[test]
+    fn puts_the_command_before_what_you_said() {
+        // After listening, it writes the text and waits for the paste that goes first.
+        let fake = FAKE.replace("while", "stty min 0 time 5; while");
+        let mut place = place(&format!(
+            r#"{fake}; p 'run the tests' ''; t=''
+            while :; do t="$t$(dd bs=1 count=1 2>/dev/null)"; case "$t" in *201~) break;; esac; done
+            case "$t" in *'[200~/compact '*) p '/compact run the tests' '';; esac; sleep 9"#
+        ));
+        place.before = "/compact ".into();
+        let talk = Talk::start(place);
+        wait(&talk, Phase::Listening);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(talk.view().text, "/compact run the");
+        talk.send();
+        assert_eq!(wait(&talk, Phase::Sent).text, "/compact run the tests");
     }
 
     #[test]

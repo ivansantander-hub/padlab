@@ -7,5 +7,6 @@
   "read.other": "read {count} files",
   "used.one": "used {count} tool",
   "used.other": "used {count} tools",
-  "interrupted": "You stopped it. Say what to do now."
+  "interrupted": "You stopped it. Say what to do now.",
+  "picture": "[Picture]"
 }

@@ -341,6 +341,7 @@ impl Job {
                 .and_then(crate::talk::size_of)
                 .unwrap_or(crate::talk::SIZE),
             write_only: false,
+            before: String::new(),
         }
     }
 

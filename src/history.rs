@@ -102,7 +102,7 @@ fn glance(file: &Path, config: &Path) -> Option<Past> {
         let said = lines(&entries);
         let last = |you: bool| {
             said.iter().rev().find_map(|l| match l {
-                Line::You(text) if you => Some(text.clone()),
+                Line::You(text) if you && !text.starts_with('/') => Some(text.clone()),
                 Line::Claude(text) if !you => Some(text.clone()),
                 _ => None,
             })
@@ -239,6 +239,11 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                     }
                 }
             }
+            // Commands and what they answer.
+            Some("user" | "system") if command(e).is_some() => {
+                work.told(&mut out);
+                out.extend(command(e));
+            }
             Some("user") => {
                 let text = said(content);
                 if text.starts_with("[Request interrupted") {
@@ -264,6 +269,57 @@ fn lines(entries: &[Value]) -> Vec<Line> {
     out
 }
 
+/// A command you ran, or what it said.
+fn command(entry: &Value) -> Option<Line> {
+    let text = entry["content"]
+        .as_str()
+        .or_else(|| entry["message"]["content"].as_str())?;
+    let part = |tag: &str| {
+        let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    if !text.trim_start().starts_with('<') {
+        return None;
+    }
+    if let Some(name) = part("command-name").filter(|n| n.starts_with('/')) {
+        let arguments = part("command-args").unwrap_or_default();
+        return Some(Line::You(format!("{name} {arguments}").trim().to_string()));
+    }
+    // Without the drawing /context makes with these.
+    let answer = without_colors(part("local-command-stdout")?);
+    let answer: Vec<&str> = answer
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "⛁⛀⛶⛝".contains(c)))
+        .filter(|l| !l.is_empty())
+        .collect();
+    (!answer.is_empty()).then(|| Line::Work(plain(&answer.join("\n"))))
+}
+
+/// Without the terminal's color codes.
+fn without_colors(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |out, part| {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        out + end.map_or("", |i| &part[i + 1..])
+    })
+}
+
+/// Pictures are said, not drawn.
+fn pictures(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("[Image #") {
+        let Some(end) = rest[at..].find(']') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(t!("history.picture"));
+        rest = &rest[at + end + 1..];
+    }
+    out + rest
+}
+
 fn by_you(origin: &Value) -> bool {
     origin["kind"].as_str().is_none_or(|kind| kind == "human")
 }
@@ -285,7 +341,7 @@ fn said(content: &Value) -> String {
     if text.starts_with('<') {
         return String::new();
     }
-    plain(text)
+    pictures(&plain(text))
 }
 
 fn without(text: &str, open: &str, close: &str) -> String {
@@ -362,13 +418,16 @@ mod tests {
             user("Fix it<system-reminder>secret</system-reminder>"),
             meta,
             notice,
-            user("<command-name>/model</command-name>"),
+            user("<command-name>/model</command-name>\n<command-args>opus</command-args>"),
+            json!({"type": "system", "content":
+                "<local-command-stdout>\u{1b}[1mSet to Opus\u{1b}[22m\n⛁ ⛶\n⛁ ⛶  13% used</local-command-stdout>"}),
             claude(&json!([
                 tool("Edit", json!({"file_path": "/a"})),
                 tool("Bash", json!({}))
             ])),
             claude(&json!([tool("Edit", json!({"file_path": "/a"}))])),
             json!({"type": "user", "message": {"content": [{"type": "tool_result"}]}}),
+            user("[Image #1] look"),
             json!({"type": "attachment", "attachment": {"type": "queued_command",
                 "prompt": "and hurry", "origin": {"kind": "human"}}}),
             claude(&json!([{"type": "thinking"}, {"type": "text",
@@ -383,7 +442,10 @@ mod tests {
             lines(&entries),
             [
                 Line::You("Fix it".into()),
+                Line::You("/model opus".into()),
+                Line::Work("Set to Opus\n13% used".into()),
                 work,
+                Line::You(format!("{} look", t!("history.picture"))),
                 Line::You("and hurry".into()),
                 Line::Claude("Done\nTwo things in a:\n• one\nlet **x**;".into()),
             ]

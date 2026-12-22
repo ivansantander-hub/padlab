@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 
 use crate::claude_hooks::Event as ClaudeEvent;
+use crate::letters::Letters;
 use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
 use crate::ui::theme::{
     self, ACCENT, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
@@ -389,6 +390,7 @@ fn draw_apps(
     list: Rect,
     picker: &Picker,
 ) {
+    let list = letter_column(ui, painter, list, &picker.letters(), picker.index, "apps");
     let top = |i: usize| -> f32 {
         let titles = (1..=i).filter(|&j| zone_title(picker, j).is_some()).count();
         i as f32 * APP_ROW + titles as f32 * ZONE_GAP
@@ -497,12 +499,8 @@ fn draw_apps(
             _ => {}
         }
     }
-    if picker.index.is_some() {
-        draw_index(painter, list, picker);
-        return;
-    }
     // Among the apps from A to Z, the letter of the selection shows big, as on a phone's index.
-    if let Some(letter) = picker.letter() {
+    if let Some(letter) = picker.letter().filter(|_| picker.index.is_none()) {
         let badge = Rect::from_min_size(
             Pos2::new(list.max.x - 76.0, list.min.y + 8.0),
             Vec2::splat(64.0),
@@ -524,55 +522,49 @@ fn draw_apps(
     }
 }
 
-/// The letter grid over the list: every letter that has apps, the selected one lit.
-fn draw_index(painter: &egui::Painter, list: Rect, picker: &Picker) {
-    let letters = picker.letters();
-    let columns = usize::try_from(crate::switcher::INDEX_COLUMNS).unwrap_or(7);
-    let rows = letters.len().div_ceil(columns).max(1);
-    painter.rect_filled(list.expand(4.0), CornerRadius::same(14), PANEL);
-    painter.text(
-        Pos2::new(list.center().x, list.min.y + 22.0),
-        Align2::CENTER_CENTER,
-        t!("switcher_view.go_to_letter"),
-        theme::semibold(14.0),
-        MUTED,
+/// The column of letters at the left of a list, while it has the focus: every letter that has
+/// something, the one in focus lit. Returns the room left for the list.
+pub(super) fn letter_column(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    list: Rect,
+    letters: &[(char, usize)],
+    column: Option<Letters>,
+    id: &str,
+) -> Rect {
+    const WIDTH: f32 = 46.0;
+    let open = glide(
+        ui,
+        &format!("{id}-letters"),
+        if column.is_some() { 1.0 } else { 0.0 },
     );
-    let area = Rect::from_min_max(
-        Pos2::new(list.min.x + 24.0, list.min.y + 46.0),
-        Pos2::new(list.max.x - 24.0, list.max.y - 12.0),
-    );
-    let cell = (area.width() / columns as f32)
-        .min(area.height() / rows as f32)
-        .min(64.0);
-    let grid = Vec2::new(cell * columns as f32, cell * rows as f32);
-    let origin = Pos2::new(area.center().x - grid.x / 2.0, area.min.y);
+    let rest = Rect::from_min_max(Pos2::new(list.min.x + WIDTH * open, list.min.y), list.max);
+    let Some(column) = column else { return rest };
+    let row = (list.height() / letters.len().max(1) as f32).min(30.0);
+    let height = row * letters.len() as f32;
+    let top = Pos2::new(list.min.x, list.center().y - height / 2.0);
+    let rail = Rect::from_min_size(top, Vec2::new(WIDTH - 10.0, height));
+    painter.rect_filled(rail, CornerRadius::same(12), WELL.gamma_multiply(open));
+    let place = |at: f32| Pos2::new(rail.center().x, top.y + (at + 0.5) * row);
+    let at = glide(ui, &format!("{id}-letter"), column.at as f32);
+    let mark = Rect::from_center_size(place(at), Vec2::new(rail.width(), row.max(24.0)));
+    painter.rect_filled(mark, CornerRadius::same(9), ACCENT.gamma_multiply(open));
     for (i, (letter, _)) in letters.iter().enumerate() {
-        let (row, column) = (i / columns, i % columns);
-        let rect = Rect::from_min_size(
-            origin + Vec2::new(column as f32 * cell, row as f32 * cell),
-            Vec2::splat(cell),
-        )
-        .shrink(4.0);
-        let selected = picker.index == Some(i);
-        painter.rect(
-            rect,
-            CornerRadius::same(12),
-            if selected {
-                ACCENT.gamma_multiply(0.35)
-            } else {
-                WELL
-            },
-            Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }),
-            StrokeKind::Inside,
-        );
+        let selected = i == column.at;
+        let size = if selected {
+            17.0
+        } else {
+            13.0_f32.min(row * 0.7)
+        };
         painter.text(
-            rect.center(),
+            place(i as f32),
             Align2::CENTER_CENTER,
             letter.to_string(),
-            theme::heavy(if selected { 24.0 } else { 20.0 }),
-            if selected { TEXT } else { MUTED },
+            theme::heavy(size),
+            if selected { Color32::WHITE } else { MUTED }.gamma_multiply(open),
         );
     }
+    rest
 }
 
 /// A row of the entries list: a section title or an entry (by its index in the app's list).
@@ -824,8 +816,8 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, t!("switcher_view.legend_move"))];
     let opening = !picker.in_entries && picker.selected_app().is_some_and(AppInfo::is_closed);
     if picker.index.is_some() {
-        items.push(("A", GREEN, t!("switcher_view.go_to_letter")));
-        items.push(("B", RED, t!("switcher_view.legend_close_letters")));
+        items.push(("A", GREEN, t!("switcher_view.stay_here")));
+        items.push(("B", RED, t!("switcher_view.legend_back")));
     } else if opening {
         items.push(("A", GREEN, t!("switcher_view.legend_open")));
         items.push(("DL", MUTED, t!("switcher_view.legend_letters")));
@@ -884,6 +876,11 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
         if *button == "L" {
             painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
             painter.circle_filled(center, 4.0, MUTED);
+        } else if *button == "R" {
+            // The other stick, with its letter.
+            painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
+            let font = theme::heavy(10.0);
+            painter.text(center, Align2::CENTER_CENTER, "R", font, MUTED);
         } else if *button == "DL" {
             // The d-pad, with its left arm lit.
             let arm = |dx: f32, dy: f32| {

@@ -48,5 +48,6 @@
   "key_page_up": "Page Up",
   "key_page_down": "Page Down",
   "key_home": "Home",
-  "key_end": "End"
+  "key_end": "End",
+  "label_erase_word": "Erase word (hold to keep erasing)"
 }
