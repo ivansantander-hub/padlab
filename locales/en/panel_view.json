@@ -181,8 +181,12 @@
   "removed": "removed",
   "hidden.one": "{count} hidden",
   "hidden.other": "{count} hidden",
-  "show_away": "Show hidden",
-  "hide_away": "Hide",
+  "hidden_ones": "Hidden",
+  "put_aside": "Hide",
+  "bring_back": "Bring back",
+  "waiting_here": "It needs an answer: open it to give it here.",
+  "looking": "Reading what it asks…",
+  "later": "Later",
   "copy_paste": "LT + Y copy · LT + A paste",
   "background_task": "background task"
 }

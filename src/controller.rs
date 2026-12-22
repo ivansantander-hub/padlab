@@ -892,6 +892,36 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 p.set_past(past, |f| known.iter().any(|k| k == f))
             });
         }
+        Task::Question(id) => {
+            let job = session(&status, &id).and_then(|s| s.job);
+            let asked = job.map(|j| {
+                let place = crate::talk::Place {
+                    size: crate::menu::SIZE,
+                    ..j.place()
+                };
+                crate::talk::question(&place, j.shown_size())
+            });
+            with_panel(&status, |p| {
+                if !p.chat.as_ref().is_some_and(|c| c.id == id) {
+                    return;
+                }
+                p.looking = false;
+                p.menu = asked.and_then(Result::ok).flatten();
+                if p.menu.is_none() {
+                    // It was not asking, or could not be read: not at every moment.
+                    p.look_at = Some(Instant::now() + crate::panel::LOOK * 5);
+                }
+            });
+            sync_sessions(&status);
+        }
+        Task::PutAside(file, archived) => {
+            if let Err(error) = crate::history::put_aside(&file, archived) {
+                let error = t!("controller.not_put_aside", error = error);
+                report(&status, |s| s.error = Some(error));
+                // As it really is.
+                with_panel(&status, crate::panel::Screen::read_past);
+            }
+        }
         Task::Read => read_chat(&status),
         Task::Browse(path, focus) => {
             let names = crate::folders::inside(&path);
@@ -2731,6 +2761,106 @@ mod tests {
     /// it, finds it in the history and goes on with it. It uses your own account
     /// (`CLAUDE_CONFIG_DIR`, or `~/.claude`), a temporary folder and the microphone for a second:
     /// `cargo test -- --ignored runs_a_real_agent --nocapture`.
+    /// Without hooks no request arrives: the panel has to read the question itself.
+    #[test]
+    #[ignore = "needs Claude Code with your account"]
+    fn answers_a_real_question_without_its_terminal() {
+        use crate::panel::Task;
+
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::folders::home().join(".claude"));
+        // One this account already trusts.
+        let folder = std::env::var("PADLAB_TEST_FOLDER")
+            .unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").into());
+        let made = format!("/private/tmp/padlab-made-{}", std::process::id());
+        let touch = format!("touch {made}");
+        let command = crate::agents::command(
+            &config,
+            &format!(
+                "--bg --model haiku --permission-mode default \
+                 --settings '{{\"disableAllHooks\":true}}' \
+                 'Run exactly this Bash command and nothing else: {touch}'"
+            ),
+        );
+        let out = crate::agents::shell(&format!("cd '{folder}' && {command}")).output();
+        let out = out.unwrap_or_else(|e| panic!("{e}"));
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let job = out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("backgrounded · "));
+        let job: String = job
+            .unwrap_or_else(|| panic!("{out}"))
+            .chars()
+            .take(8)
+            .collect();
+
+        let status = Arc::new(Mutex::new(Status::default()));
+        let wait = |what: &str, ready: &dyn Fn(&Status) -> bool| {
+            let end = Instant::now() + Duration::from_secs(40);
+            loop {
+                sync_sessions(&status);
+                if status.lock().is_ok_and(|s| ready(&s)) {
+                    break println!("{what}");
+                }
+                assert!(Instant::now() < end, "timed out: {what}");
+                thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let of = |s: &Status| {
+            let ours = |x: &&crate::sessions::Session| x.job.as_ref().is_some_and(|j| j.id == job);
+            s.board.sessions.iter().find(ours).cloned()
+        };
+        wait("waits for an answer", &|s| {
+            of(s).is_some_and(|x| x.asks_elsewhere())
+        });
+        let id = status
+            .lock()
+            .ok()
+            .and_then(|s| of(&s))
+            .unwrap_or_default()
+            .id;
+        let ask = || {
+            open_panel(&status);
+            with_panel(&status, |p| {
+                let mut chat = crate::panel::Chat::default();
+                chat.id.clone_from(&id);
+                p.chat = Some(chat);
+            });
+            run_task(&status, Task::Question(id.clone()));
+            wait("shows the question", &|s| {
+                let menu = s.panel.as_ref().and_then(|p| p.menu.as_ref());
+                let rows = menu.map(|m| m.view().rows).unwrap_or_default();
+                let text = |r: &Vec<crate::menu::Piece>| {
+                    r.iter().map(|p| format!("{} ", p.text)).collect::<String>()
+                };
+                let text: String = rows.iter().map(|r| text(r) + "\n").collect();
+                text.contains(&touch) && text.contains("Yes") && {
+                    println!("{text}");
+                    true
+                }
+            });
+        };
+        ask();
+        // Leaving it says neither yes nor no.
+        with_panel(&status, |p| p.menu = None);
+        thread::sleep(Duration::from_secs(3));
+        wait("still waits", &|s| {
+            of(s).is_some_and(|x| x.asks_elsewhere())
+        });
+        assert!(!std::path::Path::new(&made).exists());
+        ask();
+        with_panel(&status, |p| p.menu.as_ref().map(|m| m.press(b"\r")));
+        wait("does it", &|_| std::path::Path::new(&made).exists());
+        wait("the question closes", &|s| {
+            let menu = s.panel.as_ref().and_then(|p| p.menu.as_ref());
+            menu.is_none_or(|m| m.view().closed)
+        });
+        let remove = crate::agents::command(&config, &format!("rm {job}"));
+        let _ = crate::agents::shell(&remove).output();
+        let _ = std::fs::remove_file(&made);
+    }
+
     #[test]
     #[ignore = "needs Claude Code with your account"]
     fn runs_a_real_agent() {
