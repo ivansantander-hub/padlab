@@ -10,5 +10,6 @@
   "device_voice": "Voice",
   "today_line": "Today: {percent} % with the controller",
   "today_switches": " · {rate} hand switches/h",
-  "action_claude_answer": "Answer Claude"
+  "action_claude_answer": "Answer Claude",
+  "action_claude_agent": "Claude agents started"
 }

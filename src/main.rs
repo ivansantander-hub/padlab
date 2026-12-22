@@ -9,16 +9,21 @@
 #[macro_use]
 mod i18n;
 mod activity;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod agents;
 mod analysis;
 mod app;
 mod claude_hooks;
 mod controller;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
+mod folders;
+mod history;
 mod input;
 mod jump;
 mod keymap;
 mod media;
+mod panel;
 mod rumble;
 mod sessions;
 mod switcher;
@@ -161,6 +166,23 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        // The past conversations the panel lists, of every account.
+        Some("history") => {
+            let choices = folders::Choices::load();
+            let accounts = agents::accounts(&choices.names);
+            let configs: Vec<_> = accounts.iter().map(|a| a.config.clone()).collect();
+            for past in history::list(&configs) {
+                let account = accounts.iter().find(|a| a.config == past.config);
+                println!(
+                    "{}  {:<10} {} · {}",
+                    past.id,
+                    account.map_or("-", |a| a.name.as_str()),
+                    past.title,
+                    agents::file_name(&past.folder),
+                );
+            }
+            ExitCode::SUCCESS
+        }
         // Listens for five seconds in a background session, as Y does in the panel, and prints
         // what Claude understood; `send` also sends it.
         Some("talk") => {
@@ -172,7 +194,7 @@ fn main() -> ExitCode {
                 eprintln!("{}", t!("switcher.session_without_window"));
                 return ExitCode::FAILURE;
             };
-            let talk = talk::Talk::start(job.command());
+            let talk = talk::Talk::start(job.place());
             let mut shown = Phase::Opening;
             let mut text = String::new();
             let mut since = std::time::Instant::now();
@@ -196,7 +218,7 @@ fn main() -> ExitCode {
                         return ExitCode::SUCCESS;
                     }
                     Phase::Sent => return ExitCode::SUCCESS,
-                    Phase::Failed => return ExitCode::FAILURE,
+                    Phase::Failed | Phase::Trust => return ExitCode::FAILURE,
                     _ => {}
                 }
             }

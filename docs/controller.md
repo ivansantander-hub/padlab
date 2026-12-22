@@ -73,19 +73,44 @@ are doing. Sessions waiting for you come first (the oldest on top), then the one
 the ones working and the idle ones; a session's subagents are counted in its own row. The order
 does not change while the panel is open.
 
-| Button | Does |
+| Button | In the open sessions |
 |---|---|
 | Stick / d-pad ↑↓ | Choose a session |
-| A | Approve; choose the option of a question; or go to the session when it asks nothing |
-| Hold A | Approve something risky (deletes, force pushes, `sudo`, deploys…) or too long to show in full |
-| X | Reject, and Claude goes on another way; in a multiple-choice question, mark an option |
-| ← → | Options of a question |
+| A | Open its conversation, here in the panel |
+| A twice | Go to its terminal |
+| Hold A | Approve what it asks, or choose the option in focus, without opening it |
+| X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
+| ← → | Options of a question; otherwise, show one account only |
 | RB | Next session that waits for you |
+| LT / RT | Open sessions / history |
+| Menu (☰) | New agent |
 | B / LB | Close |
 
+**Conversation.** Shows what you and Claude said, with what it did in between, and follows it live.
+↑↓ scrolls, Y talks, A approves (a moment later, in case it is the first of two), X rejects or, in a
+background session that is working, stops it. Something risky (deletes, force pushes, `sudo`,
+deploys…) or too long to show in full needs A held here too; in a multiple-choice question X marks
+an option.
+
+**History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
+by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
+keeps its conversation there.
+
+**New agent.** Choose a folder, say what you want and A starts it in the background
+(`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
+account used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
+→ goes in, ← goes up, A adds. X twice takes a folder off the list; nothing is deleted. The first
+time in a folder Claude asks whether you trust it, and the panel asks you.
+
+**Accounts.** Each Claude Code configuration (`~/.claude`, and any `~/.claude-*` used with
+`CLAUDE_CONFIG_DIR`) is an account, named after its folder. With only one, accounts are not shown.
+To name them, edit `claude.json` in PadLab's settings folder (`~/Library/Application
+Support/PadLab`), where the folder choices are saved too:
+`{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
+
 **Talking.** With a background session you never leave the panel: Y listens, what you say appears
-in its row as Claude writes it down, and then A sends it, Y goes on talking and B cancels (a draft
+as Claude writes it down, and then A sends it, Y goes on talking and B cancels (a draft
 the session already had stays). PadLab opens the session in a terminal nobody sees and uses
 Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
@@ -99,15 +124,17 @@ has waited a few seconds, a small notice says which one («LB LB» to answer).
 It works with Claude Code's hooks (connect them as described below), which carry each request and
 its answer through a Unix socket only your user can open; nothing leaves the Mac. With PadLab
 closed or the panel unused, Claude Code behaves as always. `claude -p` and the Agent SDK are left
-alone. Which sessions are open and busy comes from Claude Code's own `sessions` folder, which is
-not documented and could change. Going to a session shows its exact tab in Orca, Terminal and
+alone. Which sessions are open and busy comes from Claude Code's own `sessions` folder, and the
+conversations from its `projects` folder; neither is documented and both could change. Going to a session shows its exact tab in Orca, Terminal and
 iTerm, and its window in other apps; a background session shows the Orca tab that already has it, or opens in
 a new one with `claude attach`.
 
-`padlab sessions` lists them, `padlab show-session <pid>` goes to one, and `padlab --panel`
-(`--panel=risky|question|done|many|empty`) shows the panel with sample sessions.
+`padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
+one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
+`dictate|trust|browse`) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
-terminal against real Claude Code sessions.
+terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
+reads, stops, closes and resumes an agent with your account.
 
 ## Jump mode
 

@@ -17,5 +17,7 @@
   "nothing_that_way": "Nada más en esa dirección",
   "remove_session": "Eliminar sesión (Ctrl+X)",
   "claude_waits": "{session} te necesita: doble LB para responder",
-  "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas"
+  "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas",
+  "folder_closed": "No pude abrir la carpeta: {error}",
+  "not_stopped": "No pude detenerlo. Prueba en su terminal."
 }

@@ -31,7 +31,7 @@ switcher, jump-to-click and Claude Code voice.
 | 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, a panel to approve and answer every Claude Code session, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
 | 📊 **Usage** | How much of your day goes through keyboard, trackpad, mouse, pad and voice — counts only, never keys. |
 
-<p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="560"><br><sub>Claude panel · every session, answered from the couch</sub></p>
+<p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="820"><br><sub>Claude panel · every session and its conversation, answered from the couch</sub></p>
 
 <table>
 <tr>
@@ -54,7 +54,7 @@ switcher, jump-to-click and Claude Code voice.
 | **Right stick · RT** | Mouse · click and drag |
 | **Left stick** | Scroll |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
-| **LB twice** | Claude panel: every Claude Code session, what it asks, and A approves, X rejects, Y answers by voice |
+| **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, start and close agents, and go back to past ones, in all your accounts |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy, paste, Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off |

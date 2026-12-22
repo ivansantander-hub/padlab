@@ -63,16 +63,16 @@ pub fn install(ctx: &egui::Context) {
         include_bytes!("../../assets/fonts/jetbrains-mono-5.2.5-latin-500-normal.ttf"),
     );
     // egui's own fonts stay as fallbacks for symbols outside the Latin subsets.
-    let fallbacks = fonts
+    let mut fallbacks = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".into());
+    // Arrows, checks and lines that Claude writes.
+    fallbacks.push("Hack".into());
+    let mut body = vec!["inter".to_string()];
+    body.extend(fallbacks.iter().cloned());
+    fonts.families.insert(FontFamily::Proportional, body);
     fonts
         .families
         .entry(FontFamily::Monospace)

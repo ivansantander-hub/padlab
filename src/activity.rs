@@ -525,6 +525,7 @@ pub fn action_name(stored: &str) -> &str {
         "close" => t!("activity.action_close"),
         "switcher" => t!("activity.action_switcher"),
         "claude_voice" => t!("activity.action_claude_voice"),
+        "claude_agent" => t!("activity.action_claude_agent"),
         "claude_answer" => t!("activity.action_claude_answer"),
         "jump_click" => t!("activity.action_jump_click"),
         "remove_session" => t!("controller.remove_session"),

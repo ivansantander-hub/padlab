@@ -1,0 +1,15 @@
+{
+  "sample_account_work": "Work",
+  "sample_account_home": "Personal",
+  "sample_past_map": "Editable button map",
+  "sample_past_map_end": "“Restore” goes back to the factory map.",
+  "sample_past_login": "Login error",
+  "sample_past_login_end": "The session expired early because of the time zone. It is fixed, with tests.",
+  "sample_past_script": "Monday's video script",
+  "sample_past_script_end": "It has three parts: the problem, the proof on screen and the closing question.",
+  "sample_past_report": "Export reports",
+  "sample_past_report_end": "The “Export” button respects the filters in use.",
+  "sample_past_you": "Go ahead.",
+  "sample_chat_you": "Prepare version 0.8",
+  "sample_chat_claude": "Version 0.8 is ready: I changed the number, the notes and the screenshots. All 85 tests pass.\nOnly the push is left."
+}

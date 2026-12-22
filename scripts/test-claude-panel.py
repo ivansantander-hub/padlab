@@ -97,6 +97,9 @@ def run_case(name, binary, results):
     good = code == 0 and check(project, text)
     results[name] = (good, "" if good else f"test: {code}\n{''.join(said)[-900:]}\n{text[-700:]}")
     shutil.rmtree(home, ignore_errors=True)
+    # Claude saves the conversation under its folder's name; `home` is unique, so this is ours.
+    for saved in (CONFIG / "projects").glob(f"*{re.sub(r'[^A-Za-z0-9]', '-', home.name)}-project"):
+        shutil.rmtree(saved, ignore_errors=True)
 
 
 def main():

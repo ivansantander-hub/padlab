@@ -1,6 +1,6 @@
-//! Talking to a background session without leaving the Claude panel: PadLab opens the session
-//! in a terminal nobody sees (`claude attach`), holds Space there so Claude's own voice listens,
-//! and reads from its screen what Claude understood.
+//! Talking to Claude without leaving the panel: PadLab opens a background session (`claude
+//! attach`), or an empty prompt for a new agent, in a terminal nobody sees, holds Space there so
+//! Claude's own voice listens, and reads from its screen what Claude understood.
 
 // Pseudo-terminals are Unix only; elsewhere this only builds.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
@@ -21,6 +21,8 @@ pub enum Phase {
     /// It heard nothing.
     Silent,
     Sent,
+    /// Claude asks whether you trust this folder before working in it.
+    Trust,
     /// The session did not open, or its voice did not start.
     Failed,
 }
@@ -31,6 +33,21 @@ pub struct View {
     /// What Claude understood so far.
     pub text: String,
 }
+
+/// Where Claude listens.
+#[derive(Clone, Debug)]
+pub struct Place {
+    /// The shell command that shows its prompt.
+    pub command: String,
+    /// Rows and columns of the terminal. Claude draws a session for the last one that joined, so
+    /// it takes the size of the one already showing it: neither redraws for the other.
+    pub size: (u16, u16),
+    /// Only write it down: what was said is in the view, and nothing is sent there.
+    pub write_only: bool,
+}
+
+/// A terminal for a prompt nobody else shows: wide and tall enough for a long message.
+pub const SIZE: (u16, u16) = (60, 160);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Order {
@@ -47,8 +64,8 @@ pub struct Talk {
 }
 
 impl Talk {
-    /// Opens the session with this shell command and starts to listen.
-    pub fn start(command: String) -> Talk {
+    /// Opens the prompt and starts to listen.
+    pub fn start(place: Place) -> Talk {
         let view = Arc::new(Mutex::new(View::default()));
         let (orders, inbox) = channel();
         let shared = Arc::clone(&view);
@@ -61,7 +78,7 @@ impl Talk {
                     };
                 }
             };
-            if converse(&command, &inbox, &set).is_err() {
+            if converse(&place, &inbox, &set).is_err() {
                 set(Phase::Failed, "");
             }
         });
@@ -94,7 +111,7 @@ impl Talk {
         let _ = self.orders.send(order);
     }
 
-    /// A: send it, once Claude finishes the text.
+    /// A: send it, once Claude finishes the text; or trust the folder.
     pub fn send(&self) {
         let _ = self.orders.send(Order::Send);
     }
@@ -108,24 +125,25 @@ const STARTING: Duration = Duration::from_secs(4);
 /// The text must stay the same this long to be final.
 const SETTLED: Duration = Duration::from_millis(700);
 const TRANSCRIBING: Duration = Duration::from_secs(12);
-const ROWS: u16 = 40;
-const COLS: u16 = 110;
+/// The screen we read is larger than any window: if Claude draws for another terminal, nothing
+/// is cut or written over.
+const CANVAS: (u16, u16) = (200, 500);
 
 #[cfg(not(unix))]
-fn converse(_: &str, _: &Receiver<Order>, _: &dyn Fn(Phase, &str)) -> std::io::Result<()> {
+fn converse(_: &Place, _: &Receiver<Order>, _: &dyn Fn(Phase, &str)) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(unix)]
 fn converse(
-    command: &str,
+    place: &Place,
     inbox: &Receiver<Order>,
     set: &dyn Fn(Phase, &str),
 ) -> std::io::Result<()> {
     use std::io::{Read, Write};
 
-    let mut terminal = terminal::Terminal::open(command, ROWS, COLS)?;
-    let screen = Arc::new(Mutex::new(vt100::Parser::new(ROWS, COLS, 0)));
+    let mut terminal = terminal::Terminal::open(&place.command, place.size)?;
+    let screen = Arc::new(Mutex::new(vt100::Parser::new(CANVAS.0, CANVAS.1, 0)));
     let mut output = terminal.file.try_clone()?;
     let painted = Arc::clone(&screen);
     std::thread::spawn(move || {
@@ -168,10 +186,14 @@ fn converse(
         let steady = now.duration_since(changed) >= SETTLED;
         let next = match order {
             Err(RecvTimeoutError::Disconnected) => {
-                if phase != Phase::Opening {
+                if phase != Phase::Opening && !place.write_only {
                     erase(&mut terminal.file, &look, &draft)?;
                 }
                 return Ok(());
+            }
+            Ok(Order::Send) if phase == Phase::Trust => {
+                accept_trust(&mut terminal.file, &screen)?;
+                Some(Phase::Opening)
             }
             Ok(Order::Send) if phase != Phase::Silent => {
                 send = true;
@@ -188,6 +210,9 @@ fn converse(
             Phase::Opening if prompt.open && spent > Duration::from_millis(400) && steady => {
                 draft.clone_from(&text);
                 Some(Phase::Listening)
+            }
+            Phase::Opening if trust_question(&screen).is_some() && spent > SETTLED => {
+                Some(Phase::Trust)
             }
             Phase::Opening if spent > OPENING || terminal.ended() => Some(Phase::Failed),
             Phase::Listening if !heard && spent > STARTING => Some(Phase::Failed),
@@ -211,6 +236,10 @@ fn converse(
                 heard |= prompt.busy;
                 terminal.file.write_all(b" ")?;
             }
+            Phase::Ready if send && place.write_only => {
+                set(Phase::Sent, &text);
+                return Ok(());
+            }
             Phase::Ready if send => {
                 terminal.file.write_all(b"\r")?;
                 std::thread::sleep(Duration::from_millis(600));
@@ -233,6 +262,71 @@ fn converse(
         // The words appear as they are heard, before they are final.
         let live = prompt.busy && prompt.hearing != suggestion;
         set(shown, if live { &prompt.hearing } else { &text });
+    }
+}
+
+/// Whether Claude asks to trust the folder, and if the answer in focus is yes.
+#[cfg(unix)]
+fn trust_question(screen: &Mutex<vt100::Parser>) -> Option<bool> {
+    let screen = screen.lock().ok()?;
+    let rows: Vec<String> = screen.screen().rows(0, CANVAS.1).collect();
+    let asks = rows.iter().any(|r| r.to_lowercase().contains("trust"));
+    let focused = rows.iter().find(|r| r.trim_start().starts_with('❯'))?;
+    let other = rows.iter().any(|r| r.trim_start().starts_with("No, exit"));
+    let yes = focused.contains("Yes, I trust");
+    (asks && (focused.contains("No, exit") || (yes && other))).then_some(yes)
+}
+
+#[cfg(unix)]
+fn accept_trust(
+    terminal: &mut std::fs::File,
+    screen: &Mutex<vt100::Parser>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    for _ in 0..4 {
+        match trust_question(screen) {
+            Some(true) => return terminal.write_all(b"\r"),
+            Some(false) => terminal.write_all(b"\x1b[B")?,
+            None => {}
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+/// Opens a session, presses a key in it and leaves.
+pub fn press(place: &Place, key: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::{Read, Write};
+
+        let mut terminal = terminal::Terminal::open(&place.command, place.size)?;
+        let mut output = terminal.file.try_clone()?;
+        let (drawn, screen) = channel();
+        std::thread::spawn(move || {
+            let mut parser = vt100::Parser::new(CANVAS.0, CANVAS.1, 0);
+            let mut buffer = [0_u8; 8192];
+            while let Ok(n @ 1..) = output.read(&mut buffer) {
+                parser.process(&buffer[..n]);
+                let _ = drawn.send(Prompt::read(parser.screen()).is_some());
+            }
+        });
+        let end = Instant::now() + OPENING;
+        while !screen.recv_timeout(OPENING).unwrap_or(false) {
+            if Instant::now() > end || terminal.ended() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        terminal.file.write_all(key)?;
+        std::thread::sleep(Duration::from_millis(600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (place, key);
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -306,8 +400,10 @@ impl Prompt {
             let all = lines.collect::<Vec<_>>().join(" ").replace('❯', " ");
             all.split_whitespace().collect::<Vec<_>>().join(" ")
         };
+        // As wide as the box, which may be narrower than the screen.
+        let box_width = plain[top - 1].trim().chars().count();
         let status = top.checked_sub(2).map_or("", |i| plain[i].as_str());
-        let aside = status.len() - status.trim_start().len() > usize::from(cols) / 3;
+        let aside = status.len() - status.trim_start().len() > box_width / 3;
         Some(Prompt {
             open: true,
             text: words(false),
@@ -320,13 +416,40 @@ impl Prompt {
     }
 }
 
+/// The size of a process's terminal.
+#[cfg(unix)]
+pub fn size_of(pid: i32) -> Option<(u16, u16)> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "tty=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let tty = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if tty.is_empty() || tty.contains('?') {
+        return None;
+    }
+    let file = std::fs::File::open(format!("/dev/{tty}")).ok()?;
+    // SAFETY: a zeroed winsize is valid, and the pointer lives through the call.
+    let (done, size) = unsafe {
+        use std::os::fd::AsRawFd;
+        let mut size: libc::winsize = std::mem::zeroed();
+        let done = libc::ioctl(file.as_raw_fd(), libc::TIOCGWINSZ as _, &raw mut size);
+        (done, size)
+    };
+    (done == 0 && size.ws_row >= 10 && size.ws_col >= 40).then_some((size.ws_row, size.ws_col))
+}
+
+#[cfg(not(unix))]
+pub fn size_of(_: i32) -> Option<(u16, u16)> {
+    None
+}
+
 #[cfg(unix)]
 mod terminal {
     use std::fs::File;
     use std::io::{Error, Result};
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Stdio};
 
     /// A command running in a terminal nobody sees; closed on drop.
     pub struct Terminal {
@@ -335,7 +458,7 @@ mod terminal {
     }
 
     impl Terminal {
-        pub fn open(command: &str, rows: u16, cols: u16) -> Result<Terminal> {
+        pub fn open(command: &str, (rows, cols): (u16, u16)) -> Result<Terminal> {
             let mut size = libc::winsize {
                 ws_row: rows,
                 ws_col: cols,
@@ -364,11 +487,8 @@ mod terminal {
                 use std::os::fd::AsRawFd;
                 libc::fcntl(ours.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
             }
-            // An app opened from the Dock does not have the shell's PATH.
-            let path = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin\"";
-            let mut shell = Command::new("/bin/sh");
+            let mut shell = crate::agents::shell(command);
             shell
-                .args(["-c", &format!("export {path}; {command}")])
                 .env("TERM", "xterm-256color")
                 .stdin(Stdio::from(theirs.try_clone()?))
                 .stdout(Stdio::from(theirs.try_clone()?))
@@ -447,6 +567,14 @@ mod tests {
       case "$k" in ' .') p "$(printf 'run \033[2mthe\033[0m')" 'listening…';; *) break;; esac
     done"#;
 
+    fn place(command: &str) -> Place {
+        Place {
+            command: command.into(),
+            size: SIZE,
+            write_only: false,
+        }
+    }
+
     fn wait(talk: &Talk, phase: Phase) -> View {
         let end = Instant::now() + Duration::from_secs(8);
         while talk.view().phase != phase {
@@ -458,7 +586,7 @@ mod tests {
 
     #[test]
     fn listens_in_a_hidden_terminal() {
-        let talk = Talk::start(FAKE.into());
+        let talk = Talk::start(place(FAKE));
         wait(&talk, Phase::Listening);
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(talk.view().text, "run the");
@@ -466,6 +594,29 @@ mod tests {
 
     #[test]
     fn says_when_the_session_does_not_open() {
-        assert_eq!(wait(&Talk::start("exit 1".into()), Phase::Failed).text, "");
+        let talk = Talk::start(place("exit 1"));
+        assert_eq!(wait(&talk, Phase::Failed).text, "");
+    }
+
+    #[test]
+    fn trusts_a_folder_only_when_you_say_so() {
+        // Asks like Claude does, with «No» in focus; then says which answer it got.
+        let ask = r#"stty raw -echo
+        printf 'Trust this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n'
+        dd bs=1 count=3 2>/dev/null >/dev/null
+        printf '\033[HTrust this folder?\r\n   No, exit\r\n ❯ Yes, I trust this folder\r\n'
+        r=────────; [ "$(dd bs=1 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')" = 13 ] &&
+        printf '\033[2J\033[H\r\n%s\r\n❯ trusted\r\n%s\r\n' $r $r; sleep 9"#;
+        let talk = Talk::start(place(ask));
+        wait(&talk, Phase::Trust);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(talk.view().phase, Phase::Trust, "it waits for you");
+        talk.send();
+        assert_eq!(wait(&talk, Phase::Opening).phase, Phase::Opening);
+        let end = Instant::now() + Duration::from_secs(5);
+        while talk.view().text != "trusted" {
+            assert!(Instant::now() < end, "{:?}", talk.view());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

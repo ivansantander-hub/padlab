@@ -17,5 +17,7 @@
   "nothing_that_way": "Nothing else in that direction",
   "remove_session": "Remove session (Ctrl+X)",
   "claude_waits": "{session} needs you: double LB to answer",
-  "speak_to_claude": "Speak. Y stops · A sends and goes back"
+  "speak_to_claude": "Speak. Y stops · A sends and goes back",
+  "folder_closed": "Could not open the folder: {error}",
+  "not_stopped": "Could not stop it. Try its terminal."
 }

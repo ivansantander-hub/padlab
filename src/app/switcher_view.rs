@@ -875,7 +875,7 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
                     .x
         })
         .collect();
-    let gap = 22.0;
+    let gap = if items.len() > 5 { 14.0 } else { 22.0 };
     let total: f32 = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
     let mut x = footer.center().x - total / 2.0;
     let y = footer.center().y;
@@ -893,6 +893,22 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
                 painter.rect_filled(arm(dx, dy), CornerRadius::same(1), FAINT);
             }
             painter.rect_filled(arm(-6.5, 0.0), CornerRadius::same(1), TEXT);
+        } else if matches!(*button, "→" | "←") {
+            painter.circle_filled(center, 11.0, *color);
+            let ink = Stroke::new(1.8_f32, Color32::from_rgb(12, 14, 18));
+            let way = if *button == "→" { 1.0 } else { -1.0 };
+            let tip = center + Vec2::new(5.0 * way, 0.0);
+            painter.line_segment([center - Vec2::new(5.0 * way, 0.0), tip], ink);
+            for dy in [-3.5, 3.5] {
+                painter.line_segment([tip, tip + Vec2::new(-3.5 * way, dy)], ink);
+            }
+        } else if *button == "MENU" {
+            painter.circle_filled(center, 11.0, *color);
+            let ink = Stroke::new(1.6_f32, Color32::from_rgb(12, 14, 18));
+            for dy in [-3.5, 0.0, 3.5] {
+                let line = [center + Vec2::new(-4.5, dy), center + Vec2::new(4.5, dy)];
+                painter.line_segment(line, ink);
+            }
         } else {
             painter.circle_filled(center, 11.0, *color);
             painter.text(

@@ -1,0 +1,15 @@
+{
+  "sample_account_work": "Trabajo",
+  "sample_account_home": "Personal",
+  "sample_past_map": "Mapa de botones editable",
+  "sample_past_map_end": "«Restaurar» vuelve al mapa de fábrica.",
+  "sample_past_login": "Error al iniciar sesión",
+  "sample_past_login_end": "La sesión vencía antes de tiempo por la zona horaria. Ya está corregido y con pruebas.",
+  "sample_past_script": "Guion del video del lunes",
+  "sample_past_script_end": "Va en tres partes: el problema, la prueba en pantalla y la pregunta final.",
+  "sample_past_report": "Exportar reportes",
+  "sample_past_report_end": "El botón «Exportar» respeta los filtros que tengas puestos.",
+  "sample_past_you": "Dale, hazlo.",
+  "sample_chat_you": "Prepara la versión 0.8",
+  "sample_chat_claude": "La versión 0.8 está lista: cambié el número, las notas y las capturas. Las 85 pruebas pasan.\nFalta subirla."
+}

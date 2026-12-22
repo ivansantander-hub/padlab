@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::claude_hooks::{Message, Origin, Reply};
-use crate::talk::{Phase, Talk};
+use crate::talk::Place;
 
 /// How long A must be held to approve something risky or not shown in full.
 pub const HOLD: Duration = Duration::from_millis(900);
@@ -143,7 +143,7 @@ fn questions(input: &Value) -> Option<Vec<Question>> {
 
 /// Text safe to show: control characters and the ones that reorder text would let a command look
 /// like another, so they are drawn as a mark.
-fn visible(text: &str) -> String {
+pub fn visible(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\n' => '\n',
@@ -243,6 +243,8 @@ pub struct Request {
 #[derive(Clone, Debug, Default)]
 pub struct Session {
     pub id: String,
+    /// The Claude Code configuration it belongs to; empty until the registry says it.
+    pub config: PathBuf,
     pub pid: i32,
     /// Its folder's name.
     pub folder: String,
@@ -261,14 +263,18 @@ pub struct Session {
     pub origin: Origin,
 }
 
+/// Claude marks a forked session with a sign the font does not have.
+pub fn title(name: &str) -> String {
+    name.replace('⑂', t!("panel_view.fork"))
+}
+
 impl Session {
     /// What tells it apart from the others: its title, or its folder while it has none.
     pub fn title(&self) -> String {
         if self.name.is_empty() {
             return self.folder.clone();
         }
-        // Claude marks a forked session with a sign the font does not have.
-        self.name.replace('⑂', t!("panel_view.fork"))
+        title(&self.name)
     }
 
     pub fn state(&self) -> State {
@@ -300,6 +306,7 @@ impl Session {
 pub struct Listed {
     pub pid: i32,
     pub id: String,
+    pub config: PathBuf,
     pub cwd: String,
     pub name: String,
     pub job: Option<Job>,
@@ -325,15 +332,21 @@ impl Job {
         format!("attach {}", self.id)
     }
 
-    /// The shell command that opens it, with its own account's configuration.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn command(&self) -> String {
-        let arguments = self.arguments();
-        if self.config.ends_with(".claude") {
-            return format!("env -u CLAUDE_CONFIG_DIR claude {arguments}");
+    /// Where to type in it without a window.
+    pub fn place(&self) -> Place {
+        let shown = crate::claude_hooks::showing(&self.arguments());
+        Place {
+            command: self.command(),
+            size: shown
+                .and_then(crate::talk::size_of)
+                .unwrap_or(crate::talk::SIZE),
+            write_only: false,
         }
-        let config = self.config.to_string_lossy().replace('\'', "'\\''");
-        format!("CLAUDE_CONFIG_DIR='{config}' claude {arguments}")
+    }
+
+    /// The shell command that opens it, with its own account's configuration.
+    pub fn command(&self) -> String {
+        crate::agents::command(&self.config, &self.arguments())
     }
 }
 
@@ -355,6 +368,7 @@ impl Listed {
                     || (untitled && v["promptedAt"].is_null())),
             pid: i32::try_from(v["pid"].as_i64()?).ok()?,
             id: v["sessionId"].as_str()?.to_string(),
+            config: config.to_path_buf(),
             cwd: cwd.to_string(),
             name: if untitled {
                 String::new()
@@ -559,6 +573,7 @@ impl Board {
                 }
             };
             session.pid = l.pid;
+            session.config.clone_from(&l.config);
             session.folder = folder_of(&l.cwd);
             session.job = l.job.clone();
             session.name = one_line(&l.name);
@@ -658,13 +673,16 @@ pub struct Panel {
     shown: Option<(u64, Instant)>,
     /// A is being held to approve, since when.
     pub hold: Option<Instant>,
-    /// Talking to the selected session, here in the panel.
-    pub talk: Option<Talk>,
+    /// Only the sessions of this account.
+    pub account: Option<PathBuf>,
+    /// Stay in this session after answering it: its conversation is open.
+    pub stay: bool,
 }
 
 impl Panel {
-    pub fn open(board: &Board, now: Instant) -> Panel {
-        let mut list: Vec<&Session> = board.sessions.iter().collect();
+    pub fn open(board: &Board, account: Option<PathBuf>, now: Instant) -> Panel {
+        let of = |s: &&Session| account.as_ref().is_none_or(|a| s.config == *a);
+        let mut list: Vec<&Session> = board.sessions.iter().filter(of).collect();
         // What waits for you first (longest first), then what finished, then the rest.
         list.sort_by_key(|s| {
             let rank = match s.state() {
@@ -685,6 +703,7 @@ impl Panel {
         });
         let mut panel = Panel {
             order: list.iter().map(|s| s.id.clone()).collect(),
+            account: account.clone(),
             ..Panel::default()
         };
         panel.refresh(board, now);
@@ -700,7 +719,8 @@ impl Panel {
         let current = self.order.get(self.selected).cloned();
         self.order.retain(|id| board.get(id).is_some());
         for s in &board.sessions {
-            if !self.order.contains(&s.id) {
+            let of = self.account.as_ref().is_none_or(|a| s.config == *a);
+            if of && !self.order.contains(&s.id) {
                 self.order.push(s.id.clone());
             }
         }
@@ -762,12 +782,16 @@ impl Panel {
         }
     }
 
-    /// A: approve, choose an option, or go to a session that asks nothing.
-    pub fn accept(&mut self, board: &mut Board, now: Instant) -> Option<Leave> {
-        let session = self.session(board)?;
-        let Some(request) = session.request() else {
-            return Some(Leave::Go(session.id.clone()));
-        };
+    /// A: approve, or choose an option. What needs a firmer press starts to count it.
+    pub fn accept(&mut self, board: &mut Board, now: Instant) {
+        if let Some((id, answer)) = self.answer(board, now) {
+            self.settle(board, id, &answer, now);
+        }
+    }
+
+    /// What accepting answers, once it is complete.
+    fn answer(&mut self, board: &Board, now: Instant) -> Option<(u64, Value)> {
+        let request = self.session(board)?.request()?;
         if self
             .shown
             .is_none_or(|(id, at)| id != request.id || now.duration_since(at) < SETTLE)
@@ -808,8 +832,7 @@ impl Panel {
                 allow(Some(&input))
             }
         };
-        self.settle(board, id, &answer, now);
-        None
+        Some((id, answer))
     }
 
     /// Call every tick with whether A is still down: approves once it was held long enough.
@@ -831,10 +854,32 @@ impl Panel {
         }
         let answer = match &request.ask {
             Ask::Plan(_) => allow(Some(&request.input)),
-            _ => allow(None),
+            Ask::Questions(_) => {
+                self.accept(board, now);
+                return;
+            }
+            Ask::Tool { .. } => allow(None),
         };
         let id = request.id;
         self.settle(board, id, &answer, now);
+    }
+
+    /// A goes down on a request in the list: approves it if it stays down.
+    pub fn press(&mut self, board: &Board, now: Instant) {
+        if self.request(board).is_some() {
+            self.hold = Some(now);
+        }
+    }
+
+    /// The request on screen, by its number.
+    pub fn request(&self, board: &Board) -> Option<u64> {
+        let request = self.session(board)?.request()?;
+        Some(request.id)
+    }
+
+    /// Whether left and right choose an option here.
+    pub fn has_options(&self, board: &Board) -> bool {
+        self.current_question(board).is_some()
     }
 
     /// X: reject, or mark an option of a question that takes several.
@@ -864,25 +909,6 @@ impl Panel {
         self.settle(board, id, &deny(no, false), now);
     }
 
-    /// The buttons while talking to a session: Y stops or goes on, A sends, B cancels.
-    pub fn talking(&mut self, a: bool, b: bool, y: bool) -> Option<Leave> {
-        let talk = self.talk.as_ref()?;
-        let phase = talk.view().phase;
-        if b || phase == Phase::Sent {
-            self.talk = None;
-        } else if phase == Phase::Failed {
-            if a {
-                self.talk = None;
-                return Some(Leave::Speak(self.order.get(self.selected)?.clone()));
-            }
-        } else if a {
-            talk.send();
-        } else if y {
-            talk.toggle();
-        }
-        None
-    }
-
     /// Y: answer with the voice. A pending request is set aside so Claude listens.
     pub fn speak(&mut self, board: &mut Board) -> Option<Leave> {
         let session = self.session(board)?;
@@ -899,6 +925,7 @@ impl Panel {
         if self
             .session(board)
             .is_some_and(|s| s.state() != State::Waiting)
+            && !self.stay
         {
             self.next_waiting(board);
         }
@@ -1029,6 +1056,7 @@ mod tests {
         Listed {
             pid,
             id: id.into(),
+            config: PathBuf::from("/me/.claude"),
             cwd: format!("/work/{id}"),
             name: String::new(),
             job: None,
@@ -1049,9 +1077,9 @@ mod tests {
         board.on_message(&b, 20);
         board.on_message(&message("c", Event::Resumed), 5);
         let t = Instant::now();
-        let mut panel = Panel::open(&board, t);
+        let mut panel = Panel::open(&board, None, t);
         assert_eq!(panel.order, ["a", "b", "c"], "waiting first, oldest first");
-        assert_eq!(panel.accept(&mut board, t), None);
+        panel.accept(&mut board, t);
         assert_eq!(
             reply_a.sent(),
             None,
@@ -1081,7 +1109,7 @@ mod tests {
         let (m, reply) = bash("a", "rm -rf ./cache");
         board.on_message(&m, 1);
         let t = Instant::now();
-        let mut panel = Panel::open(&board, t);
+        let mut panel = Panel::open(&board, None, t);
         panel.accept(&mut board, t + LATER);
         panel.holding(&mut board, true, t + LATER + HOLD / 2);
         panel.holding(&mut board, false, t + LATER + HOLD / 2);
@@ -1100,7 +1128,7 @@ mod tests {
         board.on_message(&a, 1);
         board.on_message(&b, 2);
         let t = Instant::now();
-        let mut panel = Panel::open(&board, t);
+        let mut panel = Panel::open(&board, None, t);
         panel.accept(&mut board, t + LATER);
         panel.step(1);
         panel.refresh(&board, t + LATER);
@@ -1174,7 +1202,7 @@ mod tests {
         let (m, reply) = permission("a", "AskUserQuestion", input);
         board.on_message(&m, 1);
         let t = Instant::now();
-        let mut panel = Panel::open(&board, t);
+        let mut panel = Panel::open(&board, None, t);
         panel.move_option(&board, 5);
         panel.accept(&mut board, t + LATER);
         assert_eq!(reply.sent(), None, "one question left");
@@ -1312,7 +1340,7 @@ mod tests {
         let mut board = Board::default();
         let (m, reply) = bash("a", "npm test");
         board.on_message(&m, 1);
-        let mut panel = Panel::open(&board, Instant::now());
+        let mut panel = Panel::open(&board, None, Instant::now());
         assert_eq!(panel.speak(&mut board), Some(Leave::Speak("a".into())));
         let sent = reply.sent().unwrap_or_default();
         assert_eq!(sent["hookSpecificOutput"]["decision"]["interrupt"], true);
@@ -1324,7 +1352,7 @@ mod tests {
         board.on_message(&message("a", Event::Resumed), 1);
         board.on_message(&message("b", Event::Resumed), 2);
         let t = Instant::now();
-        let mut panel = Panel::open(&board, t);
+        let mut panel = Panel::open(&board, None, t);
         panel.step(1);
         board.on_message(&bash("c", "ls").0, 3);
         panel.refresh(&board, t);

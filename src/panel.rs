@@ -1,0 +1,1171 @@
+//! The Claude panel as a whole: the open sessions (`sessions::Panel` answers them), the past
+//! conversations, a new agent and its folder, and the conversation of any of them. It decides
+//! what each button does; `app::panel_view` draws it and the controller runs its tasks.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::agents::{Account, Start};
+use crate::folders::{Choices, Folder};
+use crate::history::{Line, Past};
+use crate::input::Control;
+use crate::sessions::{Board, Leave, Panel, Session, State};
+use crate::talk::{Phase, Place, Talk};
+
+/// How soon a second A goes to the terminal.
+const DOUBLE_A: Duration = Duration::from_millis(350);
+/// How long the second X has to come.
+const SURE: Duration = Duration::from_secs(3);
+/// How much one step scrolls a conversation, in points.
+const STEP: f32 = 90.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View {
+    #[default]
+    Open,
+    History,
+    New,
+    Browse,
+}
+
+/// What was pressed since the last look.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Keys<'a> {
+    pub pressed: &'a [Control],
+    /// A is still down.
+    pub a_down: bool,
+    /// Steps up or down.
+    pub moved: i32,
+    /// The triggers, once per pull.
+    pub lt: bool,
+    pub rt: bool,
+}
+
+/// What takes time, so it runs apart from the pad.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Task {
+    /// Read the past conversations, and with them the folders.
+    History,
+    /// Read the open conversation.
+    Read,
+    /// List the folders in this one, with one in focus.
+    Browse(PathBuf, String),
+    Save(Choices),
+    Start(Start, String),
+    /// Close the session with this id.
+    Close(String),
+    /// Stop what this session is doing.
+    Interrupt(String),
+}
+
+/// A conversation on screen.
+#[derive(Clone, Debug, Default)]
+pub struct Chat {
+    pub id: String,
+    pub config: PathBuf,
+    /// Its file, once found.
+    pub file: Option<PathBuf>,
+    /// How much of the file was read.
+    pub read: u64,
+    /// `None` until it is read.
+    pub lines: Option<Vec<Line>>,
+    /// A past one: nobody is running it.
+    pub past: Option<Past>,
+    /// Points from the end.
+    pub scroll: f32,
+    /// How far it can scroll, which is known once drawn.
+    pub reach: Arc<AtomicU32>,
+}
+
+/// Where what you say goes.
+#[derive(Clone, Debug)]
+enum To {
+    Session,
+    Agent(Start),
+}
+
+#[derive(Clone, Debug)]
+pub struct Voice {
+    pub talk: Talk,
+    to: To,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Browse {
+    pub path: PathBuf,
+    /// `None` while it is read.
+    pub names: Option<Vec<String>>,
+    pub selected: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Screen {
+    pub view: View,
+    /// The open sessions.
+    pub list: Panel,
+    pub accounts: Vec<Account>,
+    /// Only what belongs to this account.
+    pub filter: Option<usize>,
+    pub chat: Option<Chat>,
+    pub voice: Option<Voice>,
+    /// `None` until they are read.
+    pub past: Option<Vec<Past>>,
+    pub past_selected: usize,
+    pub choices: Choices,
+    pub folders: Vec<Folder>,
+    /// The folder in focus; the one after the last is «Add a folder».
+    pub folder: usize,
+    pub browse: Browse,
+    /// X was pressed once, and waits for the second one.
+    pub sure: Option<Instant>,
+    /// An agent is starting; then its id, until the session shows up.
+    pub starting: bool,
+    pub started: Option<String>,
+    /// A went down on a row or a request, to tell a tap from two.
+    tap: Option<Instant>,
+    /// The request a single A will approve, once no second one comes.
+    approve: Option<u64>,
+    tasks: Vec<Task>,
+}
+
+impl Screen {
+    pub fn open(board: &Board, accounts: Vec<Account>, choices: Choices, now: Instant) -> Screen {
+        Screen {
+            list: Panel::open(board, None, now),
+            accounts,
+            choices,
+            ..Screen::default()
+        }
+    }
+
+    pub fn take_tasks(&mut self) -> Vec<Task> {
+        std::mem::take(&mut self.tasks)
+    }
+
+    /// Several accounts: say whose each thing is.
+    pub fn many_accounts(&self) -> bool {
+        self.accounts.len() > 1
+    }
+
+    pub fn account_of(&self, config: &Path) -> Option<usize> {
+        self.accounts.iter().position(|a| a.config == config)
+    }
+
+    fn config(&self) -> Option<&PathBuf> {
+        Some(&self.accounts.get(self.filter?)?.config)
+    }
+
+    /// The past conversations to show: of the chosen account, without the ones that are open.
+    pub fn shown_past(&self, board: &Board) -> Vec<&Past> {
+        let config = self.config();
+        let list = self.past.iter().flatten();
+        list.filter(|p| config.is_none_or(|c| *c == p.config) && board.get(&p.id).is_none())
+            .filter(|p| !crate::folders::temporary(&p.folder))
+            .collect()
+    }
+
+    /// Follows the board.
+    pub fn refresh(&mut self, board: &Board, now: Instant) {
+        self.list.stay = self.chat.is_some();
+        self.list.refresh(board, now);
+        if let Some(job) = &self.started {
+            let of = |s: &&Session| s.job.as_ref().is_some_and(|j| j.id == *job);
+            if let Some(session) = board.sessions.iter().find(of) {
+                let id = session.id.clone();
+                self.started = None;
+                self.starting = false;
+                if self.config().is_some_and(|c| *c != session.config) {
+                    self.set_filter(None, board, now);
+                }
+                self.view = View::Open;
+                self.show(&id, board, now);
+            }
+        }
+        // It ended elsewhere.
+        if let Some(chat) = &self.chat
+            && chat.past.is_none()
+            && board.get(&chat.id).is_none()
+        {
+            self.leave_chat();
+        }
+        let past = self.shown_past(board).len();
+        self.past_selected = self.past_selected.min(past.saturating_sub(1));
+    }
+
+    /// The past conversations were read.
+    pub fn set_past(&mut self, past: Vec<Past>, exists: impl Fn(&Path) -> bool) {
+        let at = self.folders.get(self.folder).map(|f| f.path.clone());
+        self.past = Some(past);
+        self.list_folders(exists);
+        self.focus_folder(at.as_deref());
+    }
+
+    fn list_folders(&mut self, exists: impl Fn(&Path) -> bool) {
+        let past = self.past.as_deref().unwrap_or_default();
+        self.folders = crate::folders::list(past, &self.choices, &self.accounts, exists);
+    }
+
+    fn focus_folder(&mut self, path: Option<&Path>) {
+        let at = self.folders.iter().position(|f| Some(&*f.path) == path);
+        self.folder = at.unwrap_or(self.folder).min(self.folders.len());
+    }
+
+    /// Opens the conversation of an open session.
+    fn show(&mut self, id: &str, board: &Board, now: Instant) {
+        let Some(session) = board.get(id) else { return };
+        self.list.selected = self.list.order.iter().position(|o| o == id).unwrap_or(0);
+        self.chat = Some(Chat {
+            id: id.to_string(),
+            config: session.config.clone(),
+            ..Chat::default()
+        });
+        self.list.stay = true;
+        self.list.refresh(board, now);
+        self.tasks.push(Task::Read);
+    }
+
+    fn leave_chat(&mut self) {
+        self.chat = None;
+        self.voice = None;
+        self.approve = None;
+        self.list.hold = None;
+        self.list.stay = false;
+    }
+
+    fn set_filter(&mut self, filter: Option<usize>, board: &Board, now: Instant) {
+        if filter != self.filter {
+            self.filter = filter;
+            self.past_selected = 0;
+            self.list = Panel::open(board, self.config().cloned(), now);
+        }
+    }
+
+    /// The accounts in a row, «all» first.
+    fn step_filter(&mut self, delta: i32, board: &Board, now: Instant) {
+        if self.many_accounts() {
+            let at = self.filter.map_or(0, |i| i + 1);
+            let to = at
+                .saturating_add_signed(delta as isize)
+                .min(self.accounts.len());
+            self.set_filter(to.checked_sub(1), board, now);
+        }
+    }
+
+    fn go(&mut self, view: View) {
+        self.view = view;
+        self.sure = None;
+        self.list.hold = None;
+        self.tap = None;
+        if matches!(view, View::History | View::New) {
+            self.tasks.push(Task::History);
+        }
+    }
+
+    /// Whether this X is the second one; the first only asks.
+    fn confirmed(&mut self, now: Instant) -> bool {
+        let sure = self.sure.is_some_and(|at| now.duration_since(at) < SURE);
+        self.sure = (!sure).then_some(now);
+        sure
+    }
+
+    /// Call every tick. Returns how to leave the panel, if so.
+    pub fn input(&mut self, board: &mut Board, keys: Keys, now: Instant) -> Option<Leave> {
+        let on = |control: Control| keys.pressed.contains(&control);
+        self.refresh(board, now);
+        if on(Control::Lb) {
+            return Some(Leave::Close);
+        }
+        if self.voice.is_some() {
+            return self.talking(on(Control::A), on(Control::B), on(Control::Y));
+        }
+        if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
+            self.sure = None;
+        }
+        let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
+        if self.chat.is_some() {
+            return self.chat_input(board, keys, side, now);
+        }
+        if matches!(self.view, View::Open | View::History) {
+            if keys.lt && self.view != View::Open {
+                self.go(View::Open);
+                return None;
+            }
+            if keys.rt && self.view != View::History {
+                self.go(View::History);
+                return None;
+            }
+            if on(Control::Menu) {
+                self.folder = 0;
+                self.go(View::New);
+                return None;
+            }
+        }
+        match self.view {
+            View::Open => self.open_input(board, keys, side, now),
+            View::History => {
+                self.past_input(board, keys, side, now);
+                None
+            }
+            View::New => {
+                self.folder_input(keys, side, now);
+                None
+            }
+            View::Browse => {
+                self.browse_input(keys, side);
+                None
+            }
+        }
+    }
+
+    fn open_input(
+        &mut self,
+        board: &mut Board,
+        keys: Keys,
+        side: i32,
+        now: Instant,
+    ) -> Option<Leave> {
+        let on = |control: Control| keys.pressed.contains(&control);
+        self.list.step(keys.moved);
+        if on(Control::Rb) {
+            self.list.next_waiting(board);
+        }
+        self.list.refresh(board, now);
+        if side != 0 {
+            if self.list.has_options(board) {
+                self.list.move_option(board, side);
+            } else {
+                self.step_filter(side, board, now);
+            }
+        }
+        if on(Control::B) {
+            return Some(Leave::Close);
+        }
+        let id = self.list.session(board).map(|s| s.id.clone())?;
+        let asks = self.list.request(board).is_some();
+        if on(Control::A) {
+            self.tap = Some(now);
+            if asks {
+                self.list.press(board, now);
+            } else {
+                self.show(&id, board, now);
+            }
+        } else if on(Control::X) {
+            if asks {
+                self.list.reject(board, now);
+            } else if self.confirmed(now) {
+                self.tasks.push(Task::Close(id));
+            }
+        } else if on(Control::Y) {
+            return self.speak(board);
+        } else if self.list.hold.is_some() {
+            self.list.holding(board, keys.a_down, now);
+            // Let go early: only look at it.
+            if !keys.a_down {
+                self.show(&id, board, now);
+            }
+        }
+        None
+    }
+
+    fn chat_input(
+        &mut self,
+        board: &mut Board,
+        keys: Keys,
+        side: i32,
+        now: Instant,
+    ) -> Option<Leave> {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let chat = self.chat.as_mut()?;
+        let reach = f32::from_bits(chat.reach.load(Ordering::Relaxed));
+        chat.scroll = (chat.scroll - keys.moved as f32 * STEP).clamp(0.0, reach.max(0.0));
+        if on(Control::B) {
+            self.leave_chat();
+            return None;
+        }
+        if let Some(past) = &chat.past {
+            if on(Control::Y) {
+                let start = Start {
+                    config: past.config.clone(),
+                    folder: past.folder.clone(),
+                    resume: Some(past.id.clone()),
+                };
+                self.dictate(start);
+            }
+            return None;
+        }
+        let id = chat.id.clone();
+        self.list.move_option(board, side);
+        if on(Control::A) {
+            let second = self.tap.take();
+            if second.is_some_and(|at| now.duration_since(at) < DOUBLE_A) {
+                return Some(Leave::Go(id));
+            }
+            self.tap = Some(now);
+            self.approve = self.list.request(board);
+        } else if on(Control::X) {
+            if self.list.request(board).is_some() {
+                self.list.reject(board, now);
+            } else if board
+                .get(&id)
+                .is_some_and(|s| s.state() == State::Working && s.job.is_some())
+            {
+                self.tasks.push(Task::Interrupt(id));
+            }
+        } else if on(Control::Y) {
+            return self.speak(board);
+        } else if on(Control::Rb) {
+            self.list.next_waiting(board);
+            let next = self.list.order.get(self.list.selected).cloned();
+            if let Some(next) = next.filter(|n| *n != id) {
+                self.show(&next, board, now);
+            }
+        }
+        // One A approves, once it is not the first of two.
+        let waited = self
+            .tap
+            .is_some_and(|at| now.duration_since(at) >= DOUBLE_A);
+        if waited
+            && let Some(request) = self.approve.take()
+            && Some(request) == self.list.request(board)
+        {
+            self.list.accept(board, now);
+            // The time it was already down counts.
+            if self.list.hold.is_some() {
+                self.list.hold = self.tap;
+            }
+        }
+        self.list.holding(board, keys.a_down, now);
+        None
+    }
+
+    fn past_input(&mut self, board: &mut Board, keys: Keys, side: i32, now: Instant) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        self.step_filter(side, board, now);
+        let list = self.shown_past(board);
+        let last = list.len().saturating_sub(1);
+        let mut at = self
+            .past_selected
+            .saturating_add_signed(keys.moved as isize)
+            .min(last);
+        if on(Control::Rb) {
+            let day = |i: usize| list.get(i).map(|p| Day::of(p.at));
+            at = (at..list.len())
+                .find(|i| day(*i) != day(at))
+                .unwrap_or_default();
+        }
+        let past = list.get(at).map(|p| (*p).clone());
+        self.past_selected = at;
+        if on(Control::B) {
+            self.go(View::Open);
+            return;
+        }
+        let Some(past) = past else { return };
+        if on(Control::A) || on(Control::Y) {
+            self.chat = Some(Chat {
+                id: past.id.clone(),
+                config: past.config.clone(),
+                file: Some(past.file.clone()),
+                past: Some(past.clone()),
+                ..Chat::default()
+            });
+            self.tasks.push(Task::Read);
+        }
+        if on(Control::Y) {
+            self.dictate(Start {
+                config: past.config,
+                folder: past.folder,
+                resume: Some(past.id),
+            });
+        }
+    }
+
+    fn folder_input(&mut self, keys: Keys, side: i32, now: Instant) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        self.folder = self
+            .folder
+            .saturating_add_signed(keys.moved as isize)
+            .min(self.folders.len());
+        if on(Control::B) {
+            self.go(View::Open);
+            return;
+        }
+        let Some(folder) = self.folders.get_mut(self.folder) else {
+            if on(Control::A) {
+                // Next to the folder used last, where the others usually are.
+                let near = self.folders.first().and_then(|f| f.path.parent());
+                let near = near.map_or_else(crate::folders::home, Path::to_path_buf);
+                self.go(View::Browse);
+                self.enter(near, String::new());
+            }
+            return;
+        };
+        if side != 0 && self.accounts.len() > 1 {
+            folder.account = folder
+                .account
+                .saturating_add_signed(side as isize)
+                .min(self.accounts.len() - 1);
+            let path = folder.path.clone();
+            self.choices
+                .set_account(&path, &self.accounts[folder.account]);
+            self.tasks.push(Task::Save(self.choices.clone()));
+        }
+        let (path, account) = (folder.path.clone(), folder.account);
+        if on(Control::A) {
+            if let Some(account) = self.accounts.get(account) {
+                self.dictate(Start {
+                    config: account.config.clone(),
+                    folder: path,
+                    resume: None,
+                });
+            }
+        } else if on(Control::X) && self.confirmed(now) {
+            self.choices.remove(&path);
+            self.folders.remove(self.folder);
+            self.tasks.push(Task::Save(self.choices.clone()));
+        }
+    }
+
+    fn enter(&mut self, path: PathBuf, focus: String) {
+        self.browse = Browse {
+            path: path.clone(),
+            ..Browse::default()
+        };
+        self.tasks.push(Task::Browse(path, focus));
+    }
+
+    /// A folder was read.
+    pub fn set_names(&mut self, path: &Path, names: Vec<String>, focus: &str) {
+        if self.browse.path == path {
+            self.browse.selected = names.iter().position(|n| n == focus).unwrap_or(0);
+            self.browse.names = Some(names);
+        }
+    }
+
+    /// Whether the folder in focus is already on the list.
+    pub fn is_listed(&self, name: &str) -> bool {
+        let path = self.browse.path.join(name);
+        self.folders.iter().any(|f| f.path == path)
+    }
+
+    fn browse_input(&mut self, keys: Keys, side: i32) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let names = self.browse.names.as_deref().unwrap_or_default();
+        self.browse.selected = self
+            .browse
+            .selected
+            .saturating_add_signed(keys.moved as isize)
+            .min(names.len().saturating_sub(1));
+        let name = names.get(self.browse.selected).cloned();
+        if on(Control::B) {
+            self.view = View::New;
+        } else if side < 0 {
+            if let Some(up) = self.browse.path.parent().map(Path::to_path_buf) {
+                let here = crate::agents::file_name(&self.browse.path);
+                self.enter(up, here);
+            }
+        } else if let Some(name) = name {
+            let path = self.browse.path.join(&name);
+            if side > 0 {
+                self.enter(path, String::new());
+            } else if on(Control::A) {
+                if !self.is_listed(&name) {
+                    self.choices.add(&path);
+                    self.tasks.push(Task::Save(self.choices.clone()));
+                    self.list_folders(Path::is_dir);
+                }
+                self.view = View::New;
+                self.focus_folder(Some(&path));
+            }
+        }
+    }
+
+    /// Y on an open session. One in the background listens here; another, in its terminal.
+    fn speak(&mut self, board: &mut Board) -> Option<Leave> {
+        let session = self.list.session(board)?.clone();
+        let leave = self.list.speak(board)?;
+        let Some(job) = session.job else {
+            return Some(leave);
+        };
+        self.voice = Some(Voice {
+            talk: Talk::start(job.place()),
+            to: To::Session,
+        });
+        None
+    }
+
+    fn dictate(&mut self, start: Start) {
+        self.sure = None;
+        let place = Place {
+            command: crate::agents::prompt_in(&start.config, &start.folder),
+            size: crate::talk::SIZE,
+            write_only: true,
+        };
+        self.voice = Some(Voice {
+            talk: Talk::start(place),
+            to: To::Agent(start),
+        });
+    }
+
+    /// Shows this voice, for the samples and the tests.
+    pub fn sample_voice(&mut self, talk: Talk, start: Option<Start>) {
+        self.voice = Some(Voice {
+            talk,
+            to: start.map_or(To::Session, To::Agent),
+        });
+    }
+
+    /// The buttons while talking: Y stops or goes on, A sends, B cancels.
+    fn talking(&mut self, a: bool, b: bool, y: bool) -> Option<Leave> {
+        let Voice { talk, to } = self.voice.as_ref()?;
+        let view = talk.view();
+        if view.phase == Phase::Sent {
+            if let To::Agent(start) = to.clone() {
+                self.starting = true;
+                self.tasks.push(Task::Start(start, view.text));
+            }
+            self.voice = None;
+        } else if b {
+            self.voice = None;
+        } else if view.phase == Phase::Failed {
+            let session = matches!(to, To::Session);
+            if a && session {
+                let id = self.list.order.get(self.list.selected).cloned();
+                self.voice = None;
+                return id.map(Leave::Speak);
+            }
+        } else if a {
+            talk.send();
+        } else if y {
+            talk.toggle();
+        }
+        None
+    }
+
+    /// Whether the voice that failed can be tried in the session's own terminal.
+    pub fn has_terminal(&self) -> bool {
+        matches!(
+            self.voice,
+            Some(Voice {
+                to: To::Session,
+                ..
+            })
+        )
+    }
+}
+
+/// The part of the history a conversation is in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Day {
+    Today,
+    Yesterday,
+    Week,
+    Before,
+}
+
+impl Day {
+    pub fn of(at: u64) -> Day {
+        let day = |ms: u64| {
+            let utc = i64::try_from(ms)
+                .ok()
+                .and_then(chrono::DateTime::from_timestamp_millis);
+            utc.map(|t| t.with_timezone(&chrono::Local).date_naive())
+        };
+        let (Some(then), Some(today)) = (day(at), day(crate::sessions::unix_ms())) else {
+            return Day::Before;
+        };
+        match (today - then).num_days() {
+            ..=0 => Day::Today,
+            1 => Day::Yesterday,
+            2..=6 => Day::Week,
+            _ => Day::Before,
+        }
+    }
+}
+
+/// A sample panel for `--panel=…`, over the board of `sessions::samples`.
+pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
+    let accounts: Vec<Account> = [
+        (".claude", t!("panel.sample_account_work")),
+        (".claude-home", t!("panel.sample_account_home")),
+    ]
+    .map(|(config, name)| Account {
+        config: config.into(),
+        name: name.into(),
+    })
+    .into();
+    for (i, s) in board.sessions.iter_mut().enumerate() {
+        s.config
+            .clone_from(&accounts[usize::from(i % 3 == 0)].config);
+        s.job = Some(crate::sessions::Job {
+            id: "sample".into(),
+            config: s.config.clone(),
+            cwd: String::new(),
+        });
+    }
+    let mut screen = Screen::open(board, accounts, Choices::default(), now);
+    let hour = 3_600_000;
+    let ago = |hours: u64| crate::sessions::unix_ms().saturating_sub(hours * hour);
+    let past = [
+        (
+            "padlab",
+            1,
+            3,
+            t!("panel.sample_past_map"),
+            t!("panel.sample_past_map_end"),
+        ),
+        (
+            "server",
+            0,
+            5,
+            t!("panel.sample_past_login"),
+            t!("panel.sample_past_login_end"),
+        ),
+        (
+            "videos",
+            1,
+            27,
+            t!("panel.sample_past_script"),
+            t!("panel.sample_past_script_end"),
+        ),
+        (
+            "web-shop",
+            0,
+            74,
+            t!("panel.sample_past_report"),
+            t!("panel.sample_past_report_end"),
+        ),
+    ]
+    .map(
+        |(folder, account, hours, title, claude): (&str, usize, u64, &str, &str)| Past {
+            id: format!("past-{folder}"),
+            config: screen.accounts[account].config.clone(),
+            file: PathBuf::new(),
+            folder: Path::new("/work").join(folder),
+            title: title.into(),
+            you: t!("panel.sample_past_you").into(),
+            claude: claude.into(),
+            at: ago(hours),
+        },
+    );
+    let step = match kind {
+        "question" => 1,
+        "risky" => 2,
+        "done" => 3,
+        _ => 0,
+    };
+    screen.set_past(past.into(), |_| true);
+    screen.list.step(step);
+    screen.refresh(board, now);
+    let lines = vec![
+        Line::You(t!("panel.sample_chat_you").into()),
+        Line::Work(crate::i18n::plural("history.edited", 3)),
+        Line::Claude(t!("panel.sample_chat_claude").into()),
+    ];
+    match kind {
+        "history" => screen.view = View::History,
+        "new" | "trust" | "dictate" => screen.view = View::New,
+        "browse" => {
+            screen.view = View::Browse;
+            let names = ["api", "blog", "padlab", "server", "shop"].map(String::from);
+            screen.browse = Browse {
+                path: crate::folders::home().join("projects"),
+                names: Some(names.into()),
+                selected: 1,
+            };
+        }
+        "chat" | "talk" => {
+            let id = screen.list.order[0].clone();
+            screen.show(&id, board, now);
+        }
+        "past" => {
+            screen.view = View::History;
+            screen.chat = Some(Chat {
+                past: screen.past.iter().flatten().next().cloned(),
+                ..Chat::default()
+            });
+        }
+        _ => {}
+    }
+    if let Some(chat) = &mut screen.chat {
+        chat.lines = Some(lines);
+    }
+    let said = t!("panel_view.sample_said");
+    match kind {
+        "talk" | "dictate" => screen.sample_voice(Talk::sample(Phase::Listening, said), None),
+        "trust" => screen.sample_voice(Talk::sample(Phase::Trust, ""), None),
+        _ => {}
+    }
+    screen.tasks.clear();
+    screen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::claude_hooks::{Event, Message, Origin, Reply};
+    use crate::sessions::{HOLD, Job};
+    use serde_json::json;
+
+    const TICK: Duration = Duration::from_millis(4);
+    const LATER: Duration = Duration::from_secs(1);
+
+    struct Pad {
+        screen: Screen,
+        board: Board,
+        now: Instant,
+    }
+
+    impl Pad {
+        fn new(board: Board) -> Pad {
+            let accounts = [".claude", ".claude-home"].map(|name| Account {
+                config: name.into(),
+                name: name.into(),
+            });
+            let now = Instant::now();
+            let screen = Screen::open(&board, accounts.into(), Choices::default(), now);
+            Pad {
+                screen,
+                board,
+                now: now + LATER,
+            }
+        }
+
+        fn keys(&mut self, keys: Keys) -> Option<Leave> {
+            self.now += TICK;
+            self.screen.input(&mut self.board, keys, self.now)
+        }
+
+        /// A quick press, and letting go.
+        fn tap(&mut self, control: Control) -> Option<Leave> {
+            let leave = self.keys(Keys {
+                pressed: &[control],
+                a_down: control == Control::A,
+                ..Keys::default()
+            });
+            self.now += Duration::from_millis(80);
+            leave.or_else(|| self.keys(Keys::default()))
+        }
+
+        fn wait(&mut self, time: Duration) -> Option<Leave> {
+            self.now += time;
+            self.keys(Keys::default())
+        }
+
+        fn down(&mut self, steps: i32) {
+            self.keys(Keys {
+                moved: steps,
+                ..Keys::default()
+            });
+        }
+    }
+
+    fn asks(board: &mut Board, session: &str, command: &str) -> Reply {
+        let reply = Reply::default();
+        let mut m = message(session, Event::Permission);
+        m.tool = "Bash".into();
+        m.input = json!({ "command": command });
+        m.reply = Some(reply.clone());
+        board.on_message(&m, 1);
+        reply
+    }
+
+    fn message(session: &str, event: Event) -> Message {
+        Message {
+            origin: Origin {
+                session: session.into(),
+                ..Origin::default()
+            },
+            pid: 1,
+            cwd: format!("/work/{session}"),
+            ..Message::new(event)
+        }
+    }
+
+    /// `a` (work) is done and `b` (home) is working, both in the background.
+    fn two() -> Board {
+        let mut board = Board::default();
+        board.on_message(&message("a", Event::Done), 1);
+        board.on_message(&message("b", Event::Resumed), 1);
+        for (s, config) in board.sessions.iter_mut().zip([".claude", ".claude-home"]) {
+            s.config = config.into();
+            s.job = Some(Job {
+                id: format!("job-{}", s.id),
+                config: config.into(),
+                cwd: String::new(),
+            });
+        }
+        board
+    }
+
+    fn behavior(reply: &Reply) -> Option<String> {
+        let sent = reply.sent()?;
+        let decision = &sent["hookSpecificOutput"]["decision"];
+        decision["behavior"].as_str().map(str::to_string)
+    }
+
+    #[test]
+    fn one_tap_reads_and_two_go_to_the_terminal() {
+        let mut board = Board::default();
+        let reply = asks(&mut board, "a", "npm test");
+        let mut pad = Pad::new(board);
+        assert_eq!(pad.tap(Control::A), None);
+        assert!(pad.screen.chat.is_some(), "a tap opens the conversation");
+        assert_eq!(pad.screen.take_tasks(), [Task::Read]);
+        assert_eq!(pad.tap(Control::A), Some(Leave::Go("a".into())));
+        assert_eq!(behavior(&reply), None, "two taps never approve");
+        // Inside the conversation, two taps go too, and one approves a moment later.
+        pad.wait(LATER);
+        pad.tap(Control::A);
+        assert_eq!(behavior(&reply), None);
+        assert_eq!(pad.tap(Control::A), Some(Leave::Go("a".into())));
+        pad.wait(LATER);
+        assert_eq!(behavior(&reply), None);
+        pad.tap(Control::A);
+        pad.wait(LATER);
+        assert_eq!(behavior(&reply).as_deref(), Some("allow"));
+        assert!(pad.screen.chat.is_some(), "and the conversation stays");
+    }
+
+    #[test]
+    fn holding_a_approves_from_the_list() {
+        let mut board = Board::default();
+        let reply = asks(&mut board, "a", "npm test");
+        let mut pad = Pad::new(board);
+        let hold = |pressed: &'static [Control]| Keys {
+            pressed,
+            a_down: true,
+            ..Keys::default()
+        };
+        pad.keys(hold(&[Control::A]));
+        pad.keys(hold(&[]));
+        assert_eq!(behavior(&reply), None);
+        pad.now += HOLD;
+        pad.keys(hold(&[]));
+        assert_eq!(behavior(&reply).as_deref(), Some("allow"));
+        pad.keys(Keys::default());
+        assert!(pad.screen.chat.is_none(), "it stays in the list");
+    }
+
+    #[test]
+    fn something_risky_is_held_in_the_conversation_too() {
+        let mut board = Board::default();
+        let reply = asks(&mut board, "a", "rm -rf x");
+        let mut pad = Pad::new(board);
+        pad.tap(Control::A);
+        pad.wait(LATER);
+        pad.tap(Control::A);
+        pad.wait(LATER);
+        assert_eq!(behavior(&reply), None, "a tap is not enough");
+        pad.keys(Keys {
+            pressed: &[Control::A],
+            a_down: true,
+            ..Keys::default()
+        });
+        for _ in 0..3 {
+            pad.now += HOLD / 2;
+            pad.keys(Keys {
+                a_down: true,
+                ..Keys::default()
+            });
+        }
+        assert_eq!(behavior(&reply).as_deref(), Some("allow"));
+    }
+
+    #[test]
+    fn a_new_request_is_not_approved_by_a_tap_meant_for_the_last() {
+        let mut board = Board::default();
+        let first = asks(&mut board, "a", "npm test");
+        let second = asks(&mut board, "a", "npm publish-it");
+        let mut pad = Pad::new(board);
+        pad.tap(Control::A);
+        pad.wait(LATER);
+        pad.tap(Control::A);
+        let id = pad.screen.list.request(&pad.board).unwrap_or_default();
+        pad.board.gone(id); // answered in its terminal meanwhile
+        pad.wait(LATER);
+        pad.wait(LATER);
+        assert_eq!((behavior(&first), behavior(&second)), (None, None));
+    }
+
+    #[test]
+    fn closing_takes_two_presses_and_talks_to_no_one_else() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::X);
+        pad.down(1);
+        pad.tap(Control::X);
+        assert!(pad.screen.take_tasks().is_empty(), "moving starts over");
+        pad.wait(SURE);
+        pad.tap(Control::X);
+        assert!(pad.screen.take_tasks().is_empty(), "too late");
+        pad.tap(Control::X);
+        assert_eq!(pad.screen.take_tasks(), [Task::Close("b".into())]);
+    }
+
+    #[test]
+    fn each_account_shows_its_own() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::Right);
+        assert_eq!(pad.screen.list.order, ["a"]);
+        pad.tap(Control::Right);
+        pad.tap(Control::Right);
+        assert_eq!(pad.screen.list.order, ["b"]);
+        pad.tap(Control::Left);
+        pad.tap(Control::Left);
+        assert_eq!(pad.screen.list.order, ["a", "b"]);
+    }
+
+    #[test]
+    fn stops_what_is_working() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::A);
+        pad.tap(Control::X);
+        assert_eq!(pad.screen.take_tasks(), [Task::Read], "it is not working");
+        pad.tap(Control::B);
+        pad.down(1);
+        pad.tap(Control::A);
+        pad.tap(Control::X);
+        let tasks = pad.screen.take_tasks();
+        assert_eq!(tasks, [Task::Read, Task::Interrupt("b".into())]);
+    }
+
+    fn past(id: &str, config: &str, hours: u64) -> Past {
+        Past {
+            id: id.into(),
+            config: config.into(),
+            file: format!("/{id}.jsonl").into(),
+            folder: format!("/work/{id}").into(),
+            title: id.into(),
+            you: "hi".into(),
+            claude: "hello".into(),
+            at: crate::sessions::unix_ms().saturating_sub(hours * 3_600_000),
+        }
+    }
+
+    #[test]
+    fn the_history_mixes_accounts_and_leaves_out_what_is_open() {
+        let mut pad = Pad::new(two());
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        assert_eq!(pad.screen.take_tasks(), [Task::History]);
+        let list = vec![
+            past("a", ".claude", 0),
+            past("x", ".claude", 0),
+            past("y", ".claude-home", 0),
+            past("z", ".claude-home", 24 * 30),
+        ];
+        pad.screen.set_past(list, |_| true);
+        let ids = |pad: &Pad| -> Vec<String> {
+            let shown = pad.screen.shown_past(&pad.board);
+            shown.iter().map(|p| p.id.clone()).collect()
+        };
+        assert_eq!(ids(&pad), ["x", "y", "z"]);
+        pad.tap(Control::Rb);
+        assert_eq!(pad.screen.past_selected, 2, "to the next day");
+        pad.tap(Control::Right);
+        assert_eq!(ids(&pad), ["x"]);
+        pad.tap(Control::A);
+        let chat = pad.screen.chat.clone().unwrap_or_default();
+        assert_eq!(chat.file, Some("/x.jsonl".into()));
+        assert_eq!(pad.tap(Control::B), None);
+        assert!(pad.screen.chat.is_none());
+        pad.tap(Control::B);
+        assert_eq!(pad.screen.view, View::Open);
+    }
+
+    #[test]
+    fn a_new_agent_starts_with_what_you_said_and_then_shows_up() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::Menu);
+        let list = vec![past("shop", ".claude-home", 1)];
+        pad.screen.set_past(list, |_| true);
+        let folder = &pad.screen.folders[0];
+        assert_eq!(folder.account, 1, "the account used there last");
+        pad.tap(Control::Left);
+        let start = Start {
+            config: pad.screen.accounts[pad.screen.folders[0].account]
+                .config
+                .clone(),
+            folder: pad.screen.folders[0].path.clone(),
+            resume: None,
+        };
+        assert_eq!(start.config, Path::new(".claude"));
+        pad.screen.take_tasks();
+        let sent = Talk::sample(Phase::Sent, "fix the cart");
+        pad.screen.sample_voice(sent, Some(start.clone()));
+        pad.keys(Keys::default());
+        let tasks = pad.screen.take_tasks();
+        assert_eq!(tasks, [Task::Start(start, "fix the cart".into())]);
+        pad.screen.started = Some("job-c".into());
+        pad.board.on_message(&message("c", Event::Resumed), 9);
+        if let Some(s) = pad.board.sessions.last_mut() {
+            s.job = Some(Job {
+                id: "job-c".into(),
+                config: ".claude".into(),
+                cwd: String::new(),
+            });
+        }
+        pad.keys(Keys::default());
+        assert_eq!(pad.screen.view, View::Open);
+        assert_eq!(pad.screen.chat.map(|c| c.id).as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn folders_are_added_from_the_browser_and_removed_with_two_presses() {
+        let root = std::env::current_dir().unwrap_or_default();
+        let mut pad = Pad::new(two());
+        pad.tap(Control::Menu);
+        let mut used = past("shop", ".claude", 1);
+        used.folder = root.join("src");
+        pad.screen.set_past(vec![used], |_| true);
+        pad.down(1);
+        pad.screen.take_tasks();
+        pad.tap(Control::A);
+        let browse = Task::Browse(root.clone(), String::new());
+        assert_eq!(
+            pad.screen.take_tasks(),
+            [browse],
+            "beside the last one used"
+        );
+        let names = crate::folders::inside(&root).unwrap_or_default();
+        pad.screen.set_names(&root, names, "docs");
+        assert!(pad.screen.is_listed("src"));
+        pad.tap(Control::A);
+        assert_eq!(pad.screen.view, View::New);
+        let focus = pad.screen.folder;
+        assert_eq!(pad.screen.folders[focus].path, root.join("docs"));
+        assert!(pad.screen.folders[focus].fresh);
+        pad.tap(Control::X);
+        assert_eq!(pad.screen.folders.len(), 2);
+        pad.tap(Control::X);
+        assert_eq!(pad.screen.folders.len(), 1);
+        assert!(root.join("docs").is_dir(), "the folder itself stays");
+        // Going up keeps the place.
+        pad.down(5);
+        pad.tap(Control::A);
+        pad.screen.take_tasks();
+        pad.tap(Control::Left);
+        let up = root.parent().map(Path::to_path_buf).unwrap_or_default();
+        let here = crate::agents::file_name(&root);
+        assert_eq!(pad.screen.take_tasks(), [Task::Browse(up, here)]);
+    }
+
+    #[test]
+    fn a_conversation_scrolls_within_its_length() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::A);
+        pad.down(-3);
+        let scroll = |pad: &Pad| pad.screen.chat.as_ref().map_or(-1.0, |c| c.scroll);
+        assert!(scroll(&pad).abs() < 0.1, "nothing to scroll yet");
+        if let Some(chat) = &pad.screen.chat {
+            chat.reach.store(200.0_f32.to_bits(), Ordering::Relaxed);
+        }
+        pad.down(-1);
+        assert!((scroll(&pad) - STEP).abs() < 0.1);
+        pad.down(-9);
+        assert!((scroll(&pad) - 200.0).abs() < 0.1);
+    }
+}

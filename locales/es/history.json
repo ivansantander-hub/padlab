@@ -1,0 +1,11 @@
+{
+  "edited.one": "editó {count} archivo",
+  "edited.other": "editó {count} archivos",
+  "ran.one": "ejecutó {count} comando",
+  "ran.other": "ejecutó {count} comandos",
+  "read.one": "leyó {count} archivo",
+  "read.other": "leyó {count} archivos",
+  "used.one": "usó {count} herramienta",
+  "used.other": "usó {count} herramientas",
+  "interrupted": "Lo detuviste. Dile qué hacer ahora."
+}

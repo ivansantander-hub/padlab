@@ -1,0 +1,5 @@
+{
+  "main_account": "Main",
+  "not_started": "Could not start the agent: {error}",
+  "not_closed": "Could not close “{name}”"
+}

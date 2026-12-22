@@ -148,7 +148,7 @@ pub struct Status {
     pub hud: Option<(&'static str, String, Instant)>,
     /// Every Claude Code session open, and the panel that answers them while it is open.
     pub board: crate::sessions::Board,
-    pub panel: Option<crate::sessions::Panel>,
+    pub panel: Option<crate::panel::Screen>,
     /// The board holds samples (`--panel`): do not mix in the real sessions.
     pub sample_board: bool,
     /// A session just started waiting for you: what the on-screen notice says.
@@ -265,25 +265,14 @@ impl Controller {
     }
 
     /// Opens the Claude panel with sample sessions (`--panel`, to look at it): `--panel=risky`,
-    /// `question`, `done`, `many` or `empty` choose what it shows.
+    /// `question`, `done`, `many`, `empty`, `chat`, `talk`, `history`, `past`, `new`, `dictate`,
+    /// `trust` or `browse` choose what it shows.
     pub fn preview_panel(&self, flag: &str) {
         let kind = flag.split_once('=').map_or("", |(_, k)| k);
         report(&self.status, |s| {
             s.sample_board = true;
             s.board = crate::sessions::samples(kind);
-            let mut panel = crate::sessions::Panel::open(&s.board, Instant::now());
-            panel.step(match kind {
-                "question" => 1,
-                "risky" => 2,
-                "done" => 3,
-                _ => 0,
-            });
-            panel.refresh(&s.board, Instant::now());
-            if kind == "talk" {
-                let text = t!("panel_view.sample_said");
-                let phase = crate::talk::Phase::Listening;
-                panel.talk = Some(crate::talk::Talk::sample(phase, text));
-            }
+            let panel = crate::panel::sample(kind, &mut s.board, Instant::now());
             s.panel = Some(panel);
         });
     }
@@ -696,10 +685,141 @@ fn sync_sessions(status: &Mutex<Status>) {
 
 fn open_panel(status: &Mutex<Status>) {
     sync_sessions(status);
+    let choices = crate::folders::Choices::load();
+    let accounts = crate::agents::accounts(&choices.names);
     report(status, |s| {
         s.notice = None;
         s.error = None;
-        s.panel = Some(crate::sessions::Panel::open(&s.board, Instant::now()));
+        s.panel = Some(crate::panel::Screen::open(
+            &s.board,
+            accounts,
+            choices,
+            Instant::now(),
+        ));
+    });
+}
+
+/// Does what the panel asked for, away from the pad's loop.
+fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
+    use crate::panel::Task;
+    let status = Arc::clone(status);
+    let session = |status: &Mutex<Status>, id: &str| {
+        let s = status.lock().ok()?;
+        s.board.get(id).cloned()
+    };
+    // Its error stays in the panel until something else is asked.
+    report(&status, |s| s.error = None);
+    thread::spawn(move || match task {
+        Task::History => {
+            let configs = with_panel(&status, |p| {
+                p.accounts
+                    .iter()
+                    .map(|a| a.config.clone())
+                    .collect::<Vec<_>>()
+            });
+            let past = crate::history::list(&configs.unwrap_or_default());
+            // Looked up without holding the panel: a disk may take its time.
+            let mut known: Vec<_> = past.iter().map(|p| p.folder.clone()).collect();
+            known.extend(crate::folders::Choices::load().added);
+            known.retain(|f| f.is_dir());
+            with_panel(&status, |p| {
+                p.set_past(past, |f| known.iter().any(|k| k == f))
+            });
+        }
+        Task::Read => read_chat(&status),
+        Task::Browse(path, focus) => {
+            let names = crate::folders::inside(&path);
+            if let Err(error) = &names {
+                let error = t!("controller.folder_closed", error = error);
+                report(&status, |s| s.error = Some(error));
+            }
+            with_panel(&status, |p| {
+                p.set_names(&path, names.unwrap_or_default(), &focus);
+            });
+        }
+        Task::Save(choices) => choices.save(),
+        Task::Start(start, prompt) => {
+            let started = start.run(&prompt);
+            report(&status, |s| {
+                let Some(panel) = s.panel.as_mut() else {
+                    return;
+                };
+                match started {
+                    Ok(id) => {
+                        panel.started = Some(id);
+                        crate::activity::action("claude_agent", 0.0);
+                    }
+                    Err(error) => {
+                        panel.starting = false;
+                        s.error = Some(error);
+                    }
+                }
+            });
+            sync_sessions(&status);
+        }
+        Task::Close(id) => {
+            let Some(session) = session(&status, &id) else {
+                return;
+            };
+            if let Err(error) = crate::agents::close(&session) {
+                report(&status, |s| s.error = Some(error));
+            }
+            sync_sessions(&status);
+        }
+        Task::Interrupt(id) => {
+            let job = session(&status, &id).and_then(|s| s.job);
+            let Some(job) = job else { return };
+            if crate::talk::press(&job.place(), b"\x1b").is_err() {
+                let error = t!("controller.not_stopped").to_string();
+                report(&status, |s| s.error = Some(error));
+            }
+            sync_sessions(&status);
+        }
+    });
+}
+
+fn with_panel<T>(
+    status: &Mutex<Status>,
+    act: impl FnOnce(&mut crate::panel::Screen) -> T,
+) -> Option<T> {
+    let mut s = status.lock().ok()?;
+    s.panel.as_mut().map(act)
+}
+
+/// Reads the conversation on screen again if it grew.
+fn read_chat(status: &Mutex<Status>) {
+    let chat = with_panel(status, |p| {
+        let chat = p.chat.as_ref()?;
+        let known = chat.lines.is_some();
+        Some((
+            chat.id.clone(),
+            chat.config.clone(),
+            chat.file.clone(),
+            chat.read,
+            known,
+        ))
+    });
+    let Some(Some((id, config, file, read, known))) = chat else {
+        return;
+    };
+    let file = file.or_else(|| crate::history::find(&config, &id));
+    let size = file
+        .as_ref()
+        .and_then(|f| f.metadata().ok())
+        .map(|m| m.len());
+    if known && size.is_none_or(|n| n == read) {
+        return;
+    }
+    let lines = file
+        .as_deref()
+        .map(crate::history::read)
+        .unwrap_or_default();
+    with_panel(status, |p| {
+        if let Some(chat) = p.chat.as_mut().filter(|c| c.id == id) {
+            chat.file = file;
+            chat.read = size.unwrap_or_default();
+            chat.lines = Some(lines);
+        }
     });
 }
 
@@ -732,6 +852,7 @@ fn watch_claude(status: &Arc<Mutex<Status>>) {
                     .is_ok_and(|s| s.panel.is_some() || s.board.waiting() > 0);
                 if watching {
                     sync_sessions(&sync_status);
+                    read_chat(&sync_status);
                 }
             }
         })
@@ -749,57 +870,19 @@ fn elided(title: &str) -> String {
 
 /// What the pad did while the Claude panel is open. Returns how to leave it, if so.
 fn panel_input(
-    status: &Mutex<Status>,
-    pressed: &[Control],
-    a_down: bool,
-    moved: i32,
+    status: &Arc<Mutex<Status>>,
+    keys: crate::panel::Keys,
 ) -> Option<crate::sessions::Leave> {
-    let now = Instant::now();
-    let on = |control: Control| pressed.contains(&control);
     let mut guard = status.lock().ok()?;
     let s = &mut *guard;
     let panel = s.panel.as_mut()?;
-    let board = &mut s.board;
-    let waiting = board.waiting();
-    panel.refresh(board, now);
-    if panel.talk.is_some() {
-        let mut leave = panel.talking(on(Control::A), on(Control::B), on(Control::Y));
-        if on(Control::Lb) {
-            leave = Some(crate::sessions::Leave::Close);
-        }
-        if leave.is_some() {
-            s.panel = None;
-        }
-        return leave;
+    let waiting = s.board.waiting();
+    let talking = panel.voice.is_some();
+    let leave = panel.input(&mut s.board, keys, Instant::now());
+    if !talking && panel.voice.is_some() {
+        crate::activity::action("claude_voice", 0.0);
     }
-    panel.step(moved);
-    if on(Control::Rb) {
-        panel.next_waiting(board);
-    }
-    panel.refresh(board, now);
-    if on(Control::Left) {
-        panel.move_option(board, -1);
-    }
-    if on(Control::Right) {
-        panel.move_option(board, 1);
-    }
-    let mut leave = None;
-    if on(Control::B) || on(Control::Lb) {
-        leave = Some(crate::sessions::Leave::Close);
-    } else if on(Control::A) {
-        leave = panel.accept(board, now);
-    } else if on(Control::X) {
-        panel.reject(board, now);
-    } else if on(Control::Y) {
-        leave = panel.speak(board);
-        // A background session can listen without a window: stay in the panel.
-        if let Some(job) = panel.session(board).and_then(|s| s.job.as_ref()) {
-            panel.talk = Some(crate::talk::Talk::start(job.command()));
-            crate::activity::action("claude_voice", 0.0);
-            leave = None;
-        }
-    }
-    panel.holding(board, a_down, now);
+    let tasks = panel.take_tasks();
     if leave.is_some() {
         s.panel = None;
     }
@@ -813,6 +896,10 @@ fn panel_input(
                     .get(&w.origin.session)
                     .is_none_or(|b| b.state() == crate::sessions::State::Waiting)
         });
+    }
+    drop(guard);
+    for task in tasks {
+        run_task(status, task);
     }
     leave
 }
@@ -1155,8 +1242,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 
         // Talking to a session from the panel: the same cues as the voice in its terminal.
         let listening = status.lock().is_ok_and(|s| {
-            let talk = s.panel.as_ref().and_then(|p| p.talk.as_ref());
-            talk.is_some_and(|t| t.view().phase == crate::talk::Phase::Listening)
+            let voice = s.panel.as_ref().and_then(|p| p.voice.as_ref());
+            voice.is_some_and(|v| v.talk.view().phase == crate::talk::Phase::Listening)
         });
         if listening != talk_on {
             talk_on = listening;
@@ -1333,6 +1420,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let second = lb_tap.take().is_some();
             if second && voice_next.is_none() {
                 panel_open = true;
+                (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
                 speaking = None;
                 open_panel(status);
                 pressed.retain(|c| *c != Control::Lb);
@@ -1404,7 +1492,16 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
             if panel_open {
-                let leave = panel_input(status, &pressed, held.contains(&Control::A), moved);
+                let (was_lt, was_rt) = (picker_lt, picker_rt);
+                (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+                let keys = crate::panel::Keys {
+                    pressed: &pressed,
+                    a_down: held.contains(&Control::A),
+                    moved,
+                    lt: picker_lt && !was_lt,
+                    rt: picker_rt && !was_rt,
+                };
+                let leave = panel_input(status, keys);
                 if let Some(leave) = leave {
                     panel_open = false;
                     stick_dir = None;
@@ -1861,13 +1958,23 @@ mod tests {
                 let mine = s.board.sessions.iter().find(|x| x.request().is_some());
                 let id = mine.map(|x| x.id.clone()).unwrap_or_default();
                 if let Some(p) = s.panel.as_mut() {
-                    p.selected = p.order.iter().position(|o| *o == id).unwrap_or(0);
+                    p.list.selected = p.list.order.iter().position(|o| *o == id).unwrap_or(0);
                     p.refresh(&s.board, Instant::now());
                 }
             });
             thread::sleep(Duration::from_millis(600));
             for control in controls {
-                panel_input(&status, &[*control], false, 0);
+                let keys = |pressed, a_down| crate::panel::Keys {
+                    pressed,
+                    a_down,
+                    ..crate::panel::Keys::default()
+                };
+                let hold = *control == Control::A;
+                panel_input(&status, keys(std::slice::from_ref(control), hold));
+                if hold {
+                    thread::sleep(crate::sessions::HOLD);
+                    panel_input(&status, keys(&[], true));
+                }
             }
         };
         for step in std::env::var("PADLAB_TEST_STEPS")
@@ -1896,6 +2003,117 @@ mod tests {
                 .any(|x| x.state() == crate::sessions::State::Done && !x.message.is_empty())
         });
         println!("FINISHED");
+    }
+
+    /// Runs a real agent from the panel: trusts a folder, listens, starts, reads, stops, closes
+    /// it, finds it in the history and goes on with it. It uses your own account
+    /// (`CLAUDE_CONFIG_DIR`, or `~/.claude`), a temporary folder and the microphone for a second:
+    /// `cargo test -- --ignored runs_a_real_agent --nocapture`.
+    #[test]
+    #[ignore = "needs Claude Code with your account"]
+    fn runs_a_real_agent() {
+        use crate::history::Line;
+        use crate::panel::Task;
+        use crate::sessions::State;
+        use crate::talk::{Phase, Place, Talk};
+
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::folders::home().join(".claude"));
+        let folder = format!("/private/tmp/padlab-agent-{}", std::process::id());
+        std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+        let mut start = crate::agents::Start {
+            config: config.clone(),
+            folder: folder.clone().into(),
+            resume: None,
+        };
+        let began = Instant::now();
+        let done = |what: &str| println!("{:>5.1?} s  {what}", began.elapsed().as_secs_f32());
+
+        let talk = Talk::start(Place {
+            command: crate::agents::prompt_in(&config, &start.folder),
+            size: crate::talk::SIZE,
+            write_only: true,
+        });
+        let hear = |phase: Phase| {
+            let end = Instant::now() + Duration::from_secs(15);
+            while talk.view().phase != phase {
+                assert!(Instant::now() < end, "{phase:?}: {:?}", talk.view());
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        hear(Phase::Trust);
+        done("asks to trust the folder");
+        talk.send();
+        hear(Phase::Listening);
+        done("listens for a new agent");
+        drop(talk);
+
+        let status = Arc::new(Mutex::new(Status::default()));
+        let screen = |s: &Status| s.panel.clone().unwrap_or_default();
+        let wait = |what: &str, ready: &dyn Fn(&Status) -> bool| {
+            let end = Instant::now() + Duration::from_secs(40);
+            loop {
+                sync_sessions(&status);
+                read_chat(&status);
+                if status.lock().is_ok_and(|s| ready(&s)) {
+                    break done(what);
+                }
+                let error = status.lock().ok().and_then(|s| s.error.clone());
+                assert!(error.is_none(), "{what}: {error:?}");
+                assert!(Instant::now() < end, "timed out: {what}");
+                thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let said = |s: &Status, word: &str| {
+            let chat = screen(s).chat.unwrap_or_default();
+            let lines = chat.lines.unwrap_or_default();
+            lines.iter().any(|l| *l == Line::Claude(word.into()))
+        };
+        let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
+        open_panel(&status);
+        let ask = |word: &str| format!("Reply only with the word {word}");
+        run_task(&status, Task::Start(start.clone(), ask("ONE")));
+        wait("starts and shows its conversation", &|s| said(s, "ONE"));
+        let id = with_panel(&status, |p| p.chat.clone().unwrap_or_default().id).unwrap_or_default();
+        wait("rests", &|s| state(s, &id) != Some(State::Working));
+
+        let session = status.lock().ok().and_then(|s| s.board.get(&id).cloned());
+        let session = session.unwrap_or_default();
+        let place = session.job.as_ref().map(crate::sessions::Job::place);
+        let place = place.unwrap_or_else(|| panic!("not in the background"));
+        let slow = b"Use Bash to run exactly: sleep 50\r";
+        crate::talk::press(&place, slow).unwrap_or_else(|e| panic!("{e}"));
+        wait("works", &|s| state(s, &id) == Some(State::Working));
+        thread::sleep(Duration::from_secs(5));
+        run_task(&status, Task::Interrupt(id.clone()));
+        wait("stops", &|s| state(s, &id) != Some(State::Working));
+
+        run_task(&status, Task::Close(id.clone()));
+        wait("closes", &|s| s.board.get(&id).is_none());
+        run_task(&status, Task::History);
+        wait("is in the history", &|s| {
+            screen(s)
+                .past
+                .unwrap_or_default()
+                .iter()
+                .any(|p| p.id == id && p.config == config)
+        });
+        start.resume = Some(id.clone());
+        run_task(&status, Task::Start(start, ask("TWO")));
+        wait("goes on where it was", &|s| {
+            s.board.get(&id).is_some() && said(s, "ONE") && said(s, "TWO")
+        });
+        run_task(&status, Task::Close(id.clone()));
+        wait("closes again", &|s| s.board.get(&id).is_none());
+        if let Some(job) = session.job {
+            let remove = crate::agents::command(&config, &format!("rm {}", job.id));
+            let _ = crate::agents::shell(&remove).output();
+        }
+        if let Some(file) = crate::history::find(&config, &id) {
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
