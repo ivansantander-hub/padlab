@@ -128,6 +128,11 @@ closes the panel, which would cover it. ↑↓ also scroll while you talk. While
 last line says the step it is in, and what you are reading further up stays in place. Pictures are
 kept as screenshots are: in a folder only you can read, for a day.
 
+**Subagents.** While they run, those of a workflow included, they are listed at the end of the
+conversation with their task, their kind, for how long and the step they are in. Afterwards each one
+stays as a card where Claude started it, with how long it took and whether it finished. They are chosen as links are: A
+opens the subagent's own conversation, live, and B goes back; LT + Y copies its answer.
+
 **The mouse.** The right stick moves it also while the panel or the switcher is open, but not while
 it chooses a part of the screen. RT only clicks on what the mouse chose in a conversation: for the
 rest it has its own use in both.
@@ -196,7 +201,7 @@ a new one with `claude attach`.
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
-`rich|link|code|picture|viewer|file`, or the path of a saved conversation) shows the panel with samples.
+`rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

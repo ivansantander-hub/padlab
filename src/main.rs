@@ -33,6 +33,7 @@ mod panel;
 mod rumble;
 mod sessions;
 mod shot;
+mod subagents;
 mod switcher;
 mod talk;
 mod ui;
