@@ -964,14 +964,26 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             with_panel(&status, |p| p.note = Some(note.into()));
         }
         Task::Visit(thing) => {
-            let (opened, note) = visit(&thing);
-            let note = if opened {
-                note
-            } else {
-                t!("controller.not_opened")
-            };
-            with_panel(&status, |p| p.note = Some(note.into()));
+            leave_for(&status, &thing);
         }
+        Task::Look(file) => match crate::page::text_of(&file) {
+            Ok(Some((text, whole))) => {
+                let page = crate::page::Page::of_file(&file, &text);
+                with_panel(&status, |p| {
+                    if let Some(chat) = &mut p.chat {
+                        let read = crate::panel::Chat::of_file(file, page);
+                        chat.reader = Some(Box::new(read));
+                        p.note = (!whole).then(|| t!("controller.file_cut").into());
+                    }
+                });
+            }
+            // A folder, or something that is not text.
+            Ok(None) => leave_for(&status, &crate::page::Thing::File(file)),
+            Err(error) => {
+                let error = t!("controller.not_opened", error = error);
+                report(&status, |s| s.error = Some(error));
+            }
+        },
         Task::Paste => {
             let text = !crate::clipboard::text().trim().is_empty()
                 || !crate::clipboard::files().is_empty();
@@ -1012,16 +1024,24 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
     });
 }
 
+/// Opens something outside and closes the panel, which would cover it.
+fn leave_for(status: &Mutex<Status>, thing: &crate::page::Thing) {
+    match visit(thing) {
+        Ok(()) => report(status, |s| s.panel = None),
+        Err(error) => {
+            let error = t!("controller.not_opened", error = error);
+            report(status, |s| s.error = Some(error));
+        }
+    }
+}
+
 /// Opens a link in the browser. A file is only shown in its folder: opening it could run it.
-fn visit(thing: &crate::page::Thing) -> (bool, &'static str) {
+fn visit(thing: &crate::page::Thing) -> Result<(), String> {
     use crate::page::Thing;
     use std::process::Command;
-    let (to, note) = match thing {
-        Thing::Link(link) => (link.clone().into(), t!("controller.link_opened")),
-        Thing::File(file) | Thing::Picture(file) => {
-            (file.clone().into_os_string(), t!("controller.file_shown"))
-        }
-        Thing::Code(_) => return (false, ""),
+    let to: std::ffi::OsString = match thing {
+        Thing::Link(to) | Thing::Code(to) => to.into(),
+        Thing::File(file) | Thing::Picture(file) => file.into(),
     };
     let link = matches!(thing, Thing::Link(_));
     let mut command = if cfg!(target_os = "macos") {
@@ -1042,8 +1062,11 @@ fn visit(thing: &crate::page::Thing) -> (bool, &'static str) {
         open
     };
     // Windows' explorer says it failed even when it did not.
-    let opened = command.status().is_ok_and(|s| s.success() || cfg!(windows));
-    (opened, note)
+    let out = command.output().map_err(|e| e.to_string())?;
+    if out.status.success() || cfg!(windows) {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
 }
 
 /// Takes a screenshot outside the panel and copies it, to paste it in any app.
@@ -1855,6 +1878,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             picker_open = true;
             (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
             open_picker(status);
+        }
+        // It closes by itself when it opens something outside.
+        if panel_open && status.lock().is_ok_and(|s| s.panel.is_none()) {
+            panel_open = false;
+            stick_dir = None;
+            continue;
         }
         if picker_open || panel_open {
             // Neither uses the right stick, but to choose a part of the screen.

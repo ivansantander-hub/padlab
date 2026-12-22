@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::page::Page;
+use crate::page::{Page, plain};
 
 /// A piece of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,10 +128,8 @@ fn glance(file: &Path, config: &Path) -> Option<Past> {
             .or_else(|| field("aiTitle"))
             .or_else(|| field("agentName"))
             .map(|t| crate::sessions::title(&t.replace('-', " ")));
-        let (you, claude) = (
-            plain(&you.unwrap_or_default()),
-            plain(&claude.unwrap_or_default()),
-        );
+        let you = plain(&you.unwrap_or_default());
+        let claude = claude.unwrap_or_default();
         if you.is_empty() && claude.is_empty() {
             return None;
         }
@@ -500,7 +498,7 @@ fn said(entry: &Value) -> String {
 }
 
 /// As it was written, but for what would deceive the eye. Tabs stay: code may need them.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     let text = text.trim().replace("\r\n", "\n");
     let parts: Vec<String> = text.split('\t').map(crate::sessions::visible).collect();
     parts.join("\t")
@@ -517,41 +515,6 @@ fn without(text: &str, open: &str, close: &str) -> String {
         rest = &rest[start + end + close.len()..];
     }
     out + rest
-}
-
-/// Text as it is read: without Markdown's marks, for a line or two of it.
-fn plain(text: &str) -> String {
-    let mut code = false;
-    let mut out: Vec<String> = Vec::new();
-    for line in text.trim().lines() {
-        if line.trim_start().starts_with("```") {
-            code = !code;
-            continue;
-        }
-        if code {
-            out.push(line.to_string());
-            continue;
-        }
-        let bare = line.trim_start();
-        let indent = &line[..line.len() - bare.len()];
-        let heading = bare.trim_start_matches('#');
-        let bare = if heading.len() < bare.len() && heading.starts_with(' ') {
-            heading.trim_start()
-        } else {
-            bare
-        };
-        let item = bare.strip_prefix("- ").or_else(|| bare.strip_prefix("* "));
-        let line = item.map_or_else(|| bare.to_string(), |i| format!("• {i}"));
-        // The ruler under a table's header.
-        if line.starts_with('|') && line.chars().all(|c| "|-: ".contains(c)) {
-            continue;
-        }
-        out.push(format!(
-            "{indent}{}",
-            line.replace("**", "").replace('`', "")
-        ));
-    }
-    crate::sessions::visible(out.join("\n").trim())
 }
 
 #[cfg(test)]
@@ -647,12 +610,6 @@ mod tests {
         assert_eq!((&*list[0].you, &*list[0].claude), ("Later", "Done."));
         assert_eq!(list[0].folder, Path::new("/work/shop"));
         assert_eq!(said.map(|p| p.lines), Some(vec![Line::You("Hello".into())]));
-    }
-
-    #[test]
-    fn plain_text_loses_its_marks() {
-        let text = "## Done\n**Two** things in `a`:\n- one\n```\nlet **x**;\n```";
-        assert_eq!(plain(text), "Done\nTwo things in a:\n• one\nlet **x**;");
     }
 
     #[test]

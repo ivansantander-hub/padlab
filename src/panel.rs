@@ -84,6 +84,8 @@ pub enum Task {
     CopyPicture(PathBuf),
     /// Open a link in the browser, or show a file in its folder.
     Visit(Thing),
+    /// Read a file here, if it is text.
+    Look(PathBuf),
     Paste,
 }
 
@@ -223,6 +225,8 @@ pub struct Chat {
     pub pointed: bool,
     mouse: Option<(f32, f32)>,
     pub viewer: Option<Viewer>,
+    /// A file of the conversation, over it: one more text to read.
+    pub reader: Option<Box<Chat>>,
     /// A line, and where it ended before more was said: it stays there while you read above.
     anchor: Option<(usize, f32)>,
 }
@@ -233,6 +237,16 @@ pub fn page_id(page: &Arc<Page>) -> usize {
 }
 
 impl Chat {
+    /// A text file, from its start.
+    pub fn of_file(file: PathBuf, page: Page) -> Self {
+        Chat {
+            file: Some(file),
+            page: Some(Arc::new(page)),
+            scroll: f32::MAX,
+            ..Chat::default()
+        }
+    }
+
     pub fn thing(&self) -> Option<&Thing> {
         self.page.as_ref()?.things.get(self.focus?)
     }
@@ -293,12 +307,25 @@ impl Chat {
         let Ok(laid) = self.laid.lock() else { return };
         let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
         if drawn {
-            self.scroll = self.scrolled(&laid.lines);
+            self.scroll = self.scrolled(&laid.lines).min(laid.reach.max(0.0));
             self.anchor = None;
         }
-        self.scroll = (self.scroll - steps as f32 * STEP).clamp(0.0, laid.reach.max(0.0));
         if steps != 0 {
+            self.scroll = (self.scroll - steps as f32 * STEP).clamp(0.0, laid.reach.max(0.0));
             self.focus = None;
+        }
+    }
+
+    /// Uses a thing: here, or with a task.
+    fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
+        match thing {
+            Thing::Picture(file) => {
+                self.viewer = Some(Viewer::new(file, now));
+                None
+            }
+            Thing::Code(_) => Some(copy(&thing)),
+            Thing::Link(_) => Some(Task::Visit(thing)),
+            Thing::File(file) => Some(Task::Look(file)),
         }
     }
 
@@ -333,6 +360,11 @@ impl Chat {
         self.scroll = self.scroll.clamp(0.0, laid.reach.max(0.0));
         true
     }
+}
+
+fn side(keys: Keys) -> i32 {
+    let on = |control: Control| i32::from(keys.pressed.contains(&control));
+    on(Control::Right) - on(Control::Left)
 }
 
 fn picture((at, thing): (usize, &Thing)) -> Option<(usize, &PathBuf)> {
@@ -561,6 +593,7 @@ impl Screen {
         self.sending = false;
         if let Some(chat) = &mut self.chat {
             chat.viewer = None;
+            chat.reader = None;
         }
     }
 
@@ -621,6 +654,10 @@ impl Screen {
             self.viewer_input(keys, now);
             return None;
         }
+        if self.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
+            self.reader_input(keys, side(keys), now);
+            return None;
+        }
         if let Some(menu) = &self.menu {
             if menu.view().closed {
                 self.menu = None;
@@ -630,12 +667,16 @@ impl Screen {
             return None;
         }
         if self.voice.is_some() {
+            // What you talk about can be read meanwhile.
+            if let Some(chat) = &mut self.chat {
+                chat.scroll_by(keys.moved);
+            }
             return self.talking(keys);
         }
         if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
             self.sure = None;
         }
-        let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
+        let side = side(keys);
         if self.sheet.is_some() {
             return self.sheet_input(board, keys);
         }
@@ -762,11 +803,8 @@ impl Screen {
                 .replace(now)
                 .is_some_and(|at| now.duration_since(at) < DOUBLE_A);
             (self.approve, self.choose) = (None, false);
-            match thing {
-                _ if again => {}
-                Thing::Picture(file) => chat.viewer = Some(Viewer::new(file, now)),
-                Thing::Code(_) => self.tasks.push(copy(&thing)),
-                Thing::Link(_) | Thing::File(_) => self.tasks.push(Task::Visit(thing)),
+            if !again {
+                self.tasks.extend(chat.act(thing, now));
             }
             return None;
         }
@@ -884,6 +922,46 @@ impl Screen {
     pub fn answer(&self) -> Option<String> {
         let page = self.chat.as_ref()?.page.as_ref()?;
         page.answer().map(String::from)
+    }
+
+    /// A file is read as a conversation is; B closes it.
+    fn reader_input(&mut self, keys: Keys, side: i32, now: Instant) {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let Some(chat) = &mut self.chat else { return };
+        let Some(file) = &mut chat.reader else {
+            return;
+        };
+        file.point(keys.mouse);
+        file.scroll_by(keys.moved);
+        if side != 0 && !file.step(side) {
+            self.note = Some(t!("panel.nothing_to_choose").into());
+        }
+        if on(Control::B) {
+            if file.focus.take().is_none() {
+                chat.reader = None;
+            }
+        } else if on(Control::Y) {
+            let whole = file.page.as_ref().and_then(|p| p.answer());
+            let whole = whole.map(|t| Task::Copy(t.to_string()));
+            self.tasks.extend(file.thing().map(copy).or(whole));
+        } else if on(Control::X) {
+            let show = file.file.clone().map(Thing::File);
+            self.tasks.extend(show.map(Task::Visit));
+        } else if (on(Control::A) || (keys.rt && file.pointed))
+            && let Some(thing) = file.thing().cloned()
+        {
+            let again = self
+                .tap
+                .replace(now)
+                .is_some_and(|at| now.duration_since(at) < DOUBLE_A);
+            if !again {
+                // Pictures open over the conversation, where the viewer is.
+                self.tasks.extend(match thing {
+                    Thing::Picture(_) => chat.act(thing, now),
+                    _ => file.act(thing, now),
+                });
+            }
+        }
     }
 
     /// The triggers zoom, the stick moves over it, and ← → go to the other pictures.
@@ -1504,7 +1582,10 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         Line::Work(crate::i18n::plural("history.edited", 3)),
         Line::Claude(t!("panel.sample_chat_claude").into()),
     ];
-    let rich = matches!(kind, "rich" | "link" | "code" | "picture" | "viewer");
+    let rich = matches!(
+        kind,
+        "rich" | "link" | "code" | "picture" | "viewer" | "file"
+    );
     let mut now_doing = None;
     let lines = if rich {
         let shot = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
@@ -1533,7 +1614,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" => {
+        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" | "file" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1572,6 +1653,12 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             _ => None,
         };
         chat.set_page(page);
+        if kind == "file" {
+            let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/letters.rs");
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            let page = Page::of_file(Path::new(file), &text);
+            chat.reader = Some(Box::new(Chat::of_file(file.into(), page)));
+        }
         if let ("viewer", Some(Thing::Picture(file))) = (kind, chat.thing()) {
             chat.viewer = Some(Viewer::new(file.clone(), now));
         }
@@ -2322,6 +2409,48 @@ mod tests {
         assert!(chat(&pad).focus.is_none(), "B lets go of it first");
         pad.tap(Control::B);
         assert!(pad.screen.chat.is_none());
+    }
+
+    #[test]
+    fn a_file_is_read_over_the_conversation() {
+        let mut pad = with_things();
+        if let Some(chat) = &mut pad.screen.chat {
+            assert_eq!(
+                chat.act(Thing::File("/a.rs".into()), pad.now),
+                Some(Task::Look("/a.rs".into()))
+            );
+            let page = Page::of_file(Path::new("/a.rs"), "fn main() {}");
+            let file = Chat::of_file("/a.rs".into(), page);
+            if let Ok(mut laid) = file.laid.lock() {
+                laid.page = file.page.as_ref().map_or(0, page_id);
+                laid.reach = 500.0;
+            }
+            chat.reader = Some(Box::new(file));
+        }
+        let scroll = |pad: &Pad| chat(pad).reader.map_or(-1.0, |r| r.scroll);
+        pad.down(1);
+        assert!((scroll(&pad) - 410.0).abs() < 0.1, "down from its start");
+        pad.tap(Control::Y);
+        pad.tap(Control::X);
+        assert_eq!(
+            pad.screen.take_tasks(),
+            [
+                Task::Copy("fn main() {}".into()),
+                Task::Visit(Thing::File("/a.rs".into()))
+            ]
+        );
+        pad.tap(Control::B);
+        assert!(chat(&pad).reader.is_none() && pad.screen.chat.is_some());
+    }
+
+    #[test]
+    fn scrolls_while_you_talk() {
+        let mut pad = with_things();
+        let talk = Talk::sample(Phase::Listening, "and then");
+        pad.screen.sample_voice(talk, None);
+        pad.down(-1);
+        assert!((chat(&pad).scroll - STEP).abs() < 0.1);
+        assert!(pad.screen.voice.is_some());
     }
 
     #[test]

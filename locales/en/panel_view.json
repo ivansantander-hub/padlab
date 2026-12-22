@@ -38,7 +38,7 @@
   "sample_option_database": "In the database",
   "sample_option_both": "Both",
   "sample_clean_detail": "Clears the cache and builds again",
-  "sample_done": "I updated the page and the screenshots. Shall I publish it?",
+  "sample_done": "I updated the **page** and `index.html`. Shall I publish it?\n\n| Page | State |\n|---|---|\n| Home | **Ready** |\n| About | Needs a photo |\n\nThen the blog.",
   "sample_working": "Add the refund tests",
   "fork": "(fork)",
   "sample_name_release": "Ship version 0.8",
@@ -163,6 +163,9 @@
   "copy_this": "LT + Y copy",
   "picture_failed": "It could not be shown",
   "code_name": "code",
+  "read_file": "Read",
+  "copy_all": "Copy all",
+  "scroll": "Scroll",
   "copy_paste": "LT + Y copy · LT + A paste",
   "background_task": "background task"
 }

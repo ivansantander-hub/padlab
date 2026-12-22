@@ -52,6 +52,8 @@ pub enum Block {
     Table(Vec<Vec<Text>>),
     Rule,
     Pictures(Vec<usize>),
+    /// Lines of a file, as they are.
+    Lines(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +90,29 @@ impl Page {
             messages,
             things,
             now,
+        }
+    }
+
+    /// A text file, in pieces so that only what is seen is drawn.
+    pub fn of_file(file: &Path, text: &str) -> Self {
+        let kind = file.extension().unwrap_or_default().to_string_lossy();
+        let mut things = Vec::new();
+        let blocks = if ["md", "markdown"].contains(&&*kind.to_lowercase()) {
+            markdown(text, &mut things)
+        } else {
+            let lines: Vec<&str> = text.lines().collect();
+            let pieces = lines.chunks(40).map(|c| Block::Lines(c.join("\n")));
+            pieces.collect()
+        };
+        let message = |block| Message {
+            who: Who::Claude,
+            blocks: vec![block],
+        };
+        Page {
+            lines: vec![Line::Claude(text.to_string())],
+            messages: blocks.into_iter().map(message).collect(),
+            things,
+            now: None,
         }
     }
 
@@ -131,6 +156,72 @@ fn markdown(text: &str, things: &mut Vec<Thing>) -> Vec<Block> {
     }
     reader.end_text();
     reader.blocks
+}
+
+/// The start of a text, in blocks: what a summary has room for. And whether that is all.
+pub fn start(text: &str) -> (Page, bool) {
+    let mut page = Page::new(vec![Line::Claude(text.to_string())], None);
+    let mut whole = true;
+    for block in page.messages.iter_mut().flat_map(|m| &mut m.blocks) {
+        match block {
+            Block::Table(rows) if rows.len() > 5 => {
+                rows.truncate(5);
+                whole = false;
+            }
+            Block::Code { text, .. } if text.lines().count() > 5 => {
+                *text = text.lines().take(5).collect::<Vec<_>>().join("\n");
+                whole = false;
+            }
+            _ => {}
+        }
+    }
+    (page, whole)
+}
+
+/// The words alone, without Markdown's marks: a line for each block.
+pub fn plain(text: &str) -> String {
+    let words = |t: &Text| t.iter().map(|s| &*s.text).collect::<String>();
+    let line = |block: &Block| match block {
+        Block::Text(t) | Block::Heading(_, t) | Block::Quote(t) => Some(words(t)),
+        Block::Item { mark, text, .. } => Some(format!("{mark} {}", words(text)).trim().into()),
+        Block::Code { text, .. } | Block::Lines(text) => Some(text.clone()),
+        Block::Table(rows) => {
+            let row = |r: &Vec<Text>| r.iter().map(words).collect::<Vec<_>>().join(" · ");
+            Some(rows.iter().map(row).collect::<Vec<_>>().join("\n"))
+        }
+        Block::Rule | Block::Pictures(_) => None,
+    };
+    let blocks = markdown(text, &mut Vec::new());
+    let lines: Vec<String> = blocks.iter().filter_map(line).collect();
+    lines.join("\n")
+}
+
+/// How much of a file is read.
+const FILE: u64 = 256 << 10;
+
+/// The text of a file, if it is one: its start when it is long, and whether that is all.
+pub fn text_of(file: &Path) -> std::io::Result<Option<(String, bool)>> {
+    use std::io::Read;
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    let mut open = std::fs::File::open(file)?.take(FILE + 1);
+    open.read_to_end(&mut data)?;
+    let whole = data.len() as u64 <= FILE;
+    data.truncate(FILE as usize);
+    let text = match std::str::from_utf8(&data) {
+        Ok(text) => text,
+        // The cut may fall inside a letter.
+        Err(e) if !whole && data.len() - e.valid_up_to() < 4 => {
+            std::str::from_utf8(&data[..e.valid_up_to()]).unwrap_or_default()
+        }
+        Err(_) => return Ok(None),
+    };
+    if text.contains('\0') {
+        return Ok(None);
+    }
+    Ok(Some((crate::history::clean(text), whole)))
 }
 
 struct Reader<'a> {
@@ -523,6 +614,31 @@ mod tests {
             [Thing::Picture(file.into()), Thing::File(file.into())]
         );
         assert_eq!(page.messages[0].blocks[0], Block::Pictures(vec![0]));
+    }
+
+    #[test]
+    fn summaries_lose_the_marks() {
+        let text = "Next: **!694**.\n\n| Task | Who |\n|---|---|\n| `A` | **Sam** |\n\n- one";
+        assert_eq!(plain(text), "Next: !694.\nTask · Who\nA · Sam\n• one");
+        assert!(start(text).1);
+        let long = format!("| a |\n|---|\n{}", "| b |\n".repeat(9));
+        let (page, whole) = start(&long);
+        assert!(matches!(&page.messages[0].blocks[0], Block::Table(r) if r.len() == 5));
+        assert!(!whole);
+    }
+
+    #[test]
+    fn only_text_files_are_read() {
+        let here = concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.rs");
+        let read = |f: &str| text_of(Path::new(f)).ok().flatten();
+        assert!(read(here).is_some_and(|(t, whole)| whole && t.starts_with("//! A conv")));
+        assert_eq!(read(env!("CARGO_MANIFEST_DIR")), None, "a folder");
+        let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
+        assert_eq!(read(picture), None);
+        assert!(text_of(Path::new("/not/there")).is_err());
+        let lines = "x\n".repeat(100);
+        let page = Page::of_file(Path::new("/a.rs"), &lines);
+        assert_eq!((page.messages.len(), page.answer()), (3, Some(&*lines)));
     }
 
     #[test]
