@@ -174,10 +174,15 @@ fn main() -> ExitCode {
             };
             let talk = talk::Talk::start(job.command());
             let mut shown = Phase::Opening;
+            let mut text = String::new();
             let mut since = std::time::Instant::now();
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(30));
                 let view = talk.view();
+                if view.text != text {
+                    println!("  {:.1?} {}", since.elapsed(), view.text);
+                    text.clone_from(&view.text);
+                }
                 if view.phase != shown {
                     println!("{:?} {:.1?} {}", view.phase, since.elapsed(), view.text);
                     (shown, since) = (view.phase, std::time::Instant::now());

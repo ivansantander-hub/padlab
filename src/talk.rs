@@ -149,6 +149,8 @@ fn converse(
     // What the prompt already had: a draft that is not ours to erase.
     let mut draft = String::new();
     let mut text = String::new();
+    // What the prompt suggests while nobody talks.
+    let mut suggestion = String::new();
     let mut heard = false;
     let mut changed = Instant::now();
     loop {
@@ -159,6 +161,9 @@ fn converse(
         if prompt.text != text {
             text.clone_from(&prompt.text);
             changed = now;
+        }
+        if !prompt.busy {
+            suggestion.clone_from(&prompt.hearing);
         }
         let steady = now.duration_since(changed) >= SETTLED;
         let next = match order {
@@ -225,7 +230,9 @@ fn converse(
         } else {
             phase
         };
-        set(shown, &text);
+        // The words appear as they are heard, before they are final.
+        let live = prompt.busy && prompt.hearing != suggestion;
+        set(shown, if live { &prompt.hearing } else { &text });
     }
 }
 
@@ -267,6 +274,8 @@ struct Prompt {
     /// The box is there, ready for text.
     open: bool,
     text: String,
+    /// The same with the dim text: a suggestion, or the words Claude is still hearing.
+    hearing: String,
     /// The line above, at the right, says it listens or transcribes.
     busy: bool,
 }
@@ -274,32 +283,35 @@ struct Prompt {
 #[cfg(unix)]
 impl Prompt {
     fn read(screen: &vt100::Screen) -> Option<Prompt> {
-        let (rows, cols) = screen.size();
-        // Without the dim text: that is a suggestion, not something written.
-        let line = |row: u16| -> String {
+        let (_, cols) = screen.size();
+        let line = |row: u16, dim: bool| -> String {
             (0..cols)
                 .filter_map(|col| screen.cell(row, col))
                 .filter(|cell| !cell.is_wide_continuation())
                 .map(|cell| match cell.contents() {
                     "" => " ",
-                    _ if cell.dim() => " ",
+                    _ if cell.dim() && !dim => " ",
                     text => text,
                 })
                 .collect()
         };
-        let lines: Vec<String> = (0..rows).map(line).collect();
         let plain: Vec<String> = screen.rows(0, cols).collect();
         let rule = |i: usize| plain[i].trim_start().starts_with("────");
         let top = (1..plain.len())
             .rev()
             .find(|i| plain[*i].trim_start().starts_with('❯') && rule(i - 1))?;
         let bottom = (top + 1..plain.len()).find(|i| rule(*i))?;
-        let words = lines[top..bottom].join(" ").replace('❯', " ");
+        let words = |dim: bool| {
+            let lines = (top..bottom).filter_map(|i| Some(line(u16::try_from(i).ok()?, dim)));
+            let all = lines.collect::<Vec<_>>().join(" ").replace('❯', " ");
+            all.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
         let status = top.checked_sub(2).map_or("", |i| plain[i].as_str());
         let aside = status.len() - status.trim_start().len() > usize::from(cols) / 3;
         Some(Prompt {
             open: true,
-            text: words.split_whitespace().collect::<Vec<_>>().join(" "),
+            text: words(false),
+            hearing: words(true),
             busy: aside
                 && ["istening…", "ranscribing…"]
                     .iter()
@@ -414,6 +426,12 @@ mod tests {
         let listening = read(&format!("❯ old\n{status}\n{screen}")).unwrap_or_default();
         assert_eq!(listening.text, "Hola, agrega las pruebas");
         assert!(listening.busy);
+        let hearing = format!("{status}\n{rule}\n❯ Hola, \x1b[2magrega las\x1b[0m\n{rule}\n");
+        let hearing = read(&hearing).unwrap_or_default();
+        assert_eq!(
+            (&*hearing.text, &*hearing.hearing),
+            ("Hola,", "Hola, agrega las")
+        );
         let said = read(&format!("⏺ It is listening…\n{screen}")).unwrap_or_default();
         assert!(!said.busy, "words of the conversation do not count");
         let suggested = read(&format!("{rule}\n❯ \x1b[2mrun the tests\x1b[0m\n{rule}\n"));
@@ -426,7 +444,7 @@ mod tests {
     p() { printf '\033[2J\033[H%90s\r\n%s\r\n❯ %s\r\n%s\r\n' "$2" $r "$1" $r; }
     p '' ''; dd bs=1 count=3 2>/dev/null >/dev/null; p '' 'listening…'
     while k=$(dd bs=1 count=1 2>/dev/null; echo .); do
-      case "$k" in ' .') p 'run the' 'listening…';; *) break;; esac
+      case "$k" in ' .') p "$(printf 'run \033[2mthe\033[0m')" 'listening…';; *) break;; esac
     done"#;
 
     fn wait(talk: &Talk, phase: Phase) -> View {
