@@ -461,6 +461,10 @@ fn draw_apps(
             _ => {}
         }
     }
+    if picker.index.is_some() {
+        draw_index(painter, list, picker);
+        return;
+    }
     // Among the apps from A to Z, the letter of the selection shows big, as on a phone's index.
     if let Some(letter) = picker.letter() {
         let badge = Rect::from_min_size(
@@ -480,6 +484,57 @@ fn draw_apps(
             letter.to_string(),
             theme::heavy(34.0),
             TEXT,
+        );
+    }
+}
+
+/// The letter grid over the list: every letter that has apps, the selected one lit.
+fn draw_index(painter: &egui::Painter, list: Rect, picker: &Picker) {
+    let letters = picker.letters();
+    let columns = usize::try_from(crate::switcher::INDEX_COLUMNS).unwrap_or(7);
+    let rows = letters.len().div_ceil(columns).max(1);
+    painter.rect_filled(list.expand(4.0), CornerRadius::same(14), PANEL);
+    painter.text(
+        Pos2::new(list.center().x, list.min.y + 22.0),
+        Align2::CENTER_CENTER,
+        "Ir a la letra",
+        theme::semibold(14.0),
+        MUTED,
+    );
+    let area = Rect::from_min_max(
+        Pos2::new(list.min.x + 24.0, list.min.y + 46.0),
+        Pos2::new(list.max.x - 24.0, list.max.y - 12.0),
+    );
+    let cell = (area.width() / columns as f32)
+        .min(area.height() / rows as f32)
+        .min(64.0);
+    let grid = Vec2::new(cell * columns as f32, cell * rows as f32);
+    let origin = Pos2::new(area.center().x - grid.x / 2.0, area.min.y);
+    for (i, (letter, _)) in letters.iter().enumerate() {
+        let (row, column) = (i / columns, i % columns);
+        let rect = Rect::from_min_size(
+            origin + Vec2::new(column as f32 * cell, row as f32 * cell),
+            Vec2::splat(cell),
+        )
+        .shrink(4.0);
+        let selected = picker.index == Some(i);
+        painter.rect(
+            rect,
+            CornerRadius::same(12),
+            if selected {
+                ACCENT.gamma_multiply(0.35)
+            } else {
+                WELL
+            },
+            Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            letter.to_string(),
+            theme::heavy(if selected { 24.0 } else { 20.0 }),
+            if selected { TEXT } else { MUTED },
         );
     }
 }
@@ -724,8 +779,12 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     let has_inside = picker.selected_entries().is_some_and(|l| !l.is_empty());
     let mut items: Vec<(&str, Color32, &str)> = vec![("L", MUTED, "Mover")];
     let opening = !picker.in_entries && picker.selected_app().is_some_and(AppInfo::is_closed);
-    if opening {
+    if picker.index.is_some() {
+        items.push(("A", GREEN, "Ir a la letra"));
+        items.push(("B", RED, "Cerrar letras"));
+    } else if opening {
         items.push(("A", GREEN, "Abrir"));
+        items.push(("DL", MUTED, "Letras"));
         items.push(("B", RED, "Salir"));
     } else if picker.armed(std::time::Instant::now()) {
         items = vec![("X", RED, "Otra vez para cerrar"), ("B", MUTED, "Cancelar")];
@@ -743,7 +802,7 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
     {
         items.push(("X", BLUE, label));
     }
-    if picker.closed < picker.apps.len() && !picker.in_entries {
+    if picker.closed < picker.apps.len() && !picker.in_entries && picker.index.is_none() {
         items.push(("LT", MUTED, "RT saltar"));
     }
     // Measure, then center the whole row.
@@ -766,6 +825,15 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
         if *button == "L" {
             painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
             painter.circle_filled(center, 4.0, MUTED);
+        } else if *button == "DL" {
+            // The d-pad, with its left arm lit.
+            let arm = |dx: f32, dy: f32| {
+                Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::splat(6.5))
+            };
+            for (dx, dy) in [(0.0, -6.5), (0.0, 6.5), (6.5, 0.0), (0.0, 0.0)] {
+                painter.rect_filled(arm(dx, dy), CornerRadius::same(1), PANEL_HI);
+            }
+            painter.rect_filled(arm(-6.5, 0.0), CornerRadius::same(1), TEXT);
         } else {
             painter.circle_filled(center, 11.0, *color);
             painter.text(

@@ -269,13 +269,18 @@ impl Mando {
             open_picker(&status);
             thread::sleep(Duration::from_millis(1500));
             // `--picker-open` shows the apps that are not open, jumped to a letter.
-            let closed = std::env::args().any(|a| a == "--picker-open");
+            let letters = std::env::args().any(|a| a == "--picker-letters");
+            let closed = letters || std::env::args().any(|a| a == "--picker-open");
             report(&status, |s| {
                 if let Some(p) = s.picker.as_mut() {
                     if closed {
                         p.app = p.closed;
                         for _ in 0..4 {
                             p.jump(1);
+                        }
+                        if letters {
+                            p.open_index();
+                            p.move_index(9);
                         }
                     } else {
                         p.step(-1);
@@ -1095,6 +1100,23 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let mut chosen: Option<crate::switcher::Choice> = None;
             report(status, |s| {
                 let Some(p) = s.picker.as_mut() else { return };
+                // The letter grid takes the controls while open: move, A picks, B closes it.
+                if p.index.is_some() {
+                    let cols = crate::switcher::INDEX_COLUMNS;
+                    p.move_index(moved * cols);
+                    if pressed.contains(&Control::Right) {
+                        p.move_index(1);
+                    }
+                    if pressed.contains(&Control::Left) {
+                        p.move_index(-1);
+                    }
+                    if a_pressed {
+                        p.pick_index();
+                    } else if b_pressed {
+                        p.index = None;
+                    }
+                    return;
+                }
                 if b_pressed && p.armed(now) {
                     p.closing = None; // B only cancels the pending close
                     return;
@@ -1124,7 +1146,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if pressed.contains(&Control::Right) {
                     p.enter();
                 }
-                if pressed.contains(&Control::Left) {
+                if pressed.contains(&Control::Left) && !p.open_index() {
                     p.back();
                 }
                 if b_pressed {

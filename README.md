@@ -55,7 +55,9 @@ unfiltered stick values and the real input rate.
   ones you used lately (by the same frecency), then all of them from A to Z (from `/Applications`,
   `/System/Applications` and `~/Applications`, helpers without windows left out). A opens one;
   LT and RT jump by zone and, among the A–Z list, by letter (shown big beside the list).
-  `padlab --picker-open` shows that part of the panel without the pad.
+  Left on the d-pad (or stick) among them opens a letter grid: move, A goes to that letter, B
+  closes it.
+  `padlab --picker-open` and `--picker-letters` show that part of the panel without the pad.
   A quick tap on LB still sends its key. The first time a
   browser's tabs are read macOS asks for Automation permission for that browser.
   `padlab --picker` opens the panel without the pad, to look at it.

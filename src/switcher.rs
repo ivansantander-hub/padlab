@@ -100,9 +100,14 @@ pub struct Picker {
     /// then, from `alphabet`, all the others from A to Z.
     pub closed: usize,
     pub alphabet: usize,
+    /// The letter grid is open (Left among the closed apps), with this letter selected.
+    pub index: Option<usize>,
     /// X was pressed once on the selection: a second X within [`CONFIRM`] closes it.
     pub closing: Option<std::time::Instant>,
 }
+
+/// Letters per row in the letter grid.
+pub const INDEX_COLUMNS: i32 = 7;
 
 /// How long the first X waits for the second one.
 pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(3);
@@ -176,6 +181,58 @@ impl Picker {
         };
         if let Some(i) = target {
             self.app = i;
+        }
+    }
+
+    /// The letters of the apps listed A to Z, each with where its apps start.
+    pub fn letters(&self) -> Vec<(char, usize)> {
+        let mut out: Vec<(char, usize)> = Vec::new();
+        for (i, app) in self.apps.iter().enumerate().skip(self.alphabet) {
+            let letter = initial(&app.name);
+            if out.last().is_none_or(|(l, _)| *l != letter) {
+                out.push((letter, i));
+            }
+        }
+        out
+    }
+
+    /// Opens the letter grid on the selection's letter (only among the closed apps).
+    pub fn open_index(&mut self) -> bool {
+        if self.in_entries || self.app < self.closed {
+            return false;
+        }
+        let letters = self.letters();
+        if letters.is_empty() {
+            return false;
+        }
+        let current = self.letter();
+        self.index = Some(
+            letters
+                .iter()
+                .position(|(l, _)| Some(*l) == current)
+                .unwrap_or(0),
+        );
+        true
+    }
+
+    /// Moves in the letter grid (`columns` wide): by one sideways, by a row up and down.
+    pub fn move_index(&mut self, delta: i32) {
+        let len = self.letters().len();
+        if let Some(i) = self.index.as_mut()
+            && len > 0
+        {
+            let next = i64::try_from(*i).unwrap_or(0) + i64::from(delta);
+            *i = usize::try_from(next.clamp(0, i64::try_from(len - 1).unwrap_or(0))).unwrap_or(0);
+        }
+    }
+
+    /// Goes to the first app of the chosen letter and closes the grid.
+    pub fn pick_index(&mut self) {
+        if let Some(i) = self.index.take()
+            && let Some((_, at)) = self.letters().get(i)
+        {
+            self.app = *at;
+            self.entry = 0;
         }
     }
 
@@ -1400,6 +1457,15 @@ mod tests {
         assert_eq!(p.app, 8);
         p.jump(-1);
         assert_eq!(p.app, 6);
+        // Left opens the letter grid on the current letter; moving and A go to that letter.
+        assert!(p.open_index());
+        assert_eq!(p.index, Some(1)); // A, C, M → C
+        p.move_index(1);
+        p.pick_index();
+        assert_eq!((p.app, p.index), (8, None));
+        p.move_index(5); // nothing open: no effect
+        p.app = 0;
+        assert!(!p.open_index(), "only among the closed apps");
         p.remove_app(2);
         assert_eq!((p.closed, p.alphabet), (2, 3));
     }
