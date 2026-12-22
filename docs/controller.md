@@ -51,6 +51,9 @@ Claude's voice» off. For that, set the Dictation shortcut to ⌃⌥D (System Se
 Dictation → Shortcut → Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut
 works in every app.
 
+The panels show over every app, also one in full screen. While PadLab's own window is open in another
+desktop, macOS only allows it to apps without a Dock icon: PadLab's goes away until you are done.
+
 ## Switcher
 
 In both profiles, hold LB until the panel shows; it then stays open on its own. It

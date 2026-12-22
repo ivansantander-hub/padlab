@@ -233,6 +233,8 @@ struct TesterApp {
     #[cfg(target_os = "macos")]
     tray: Option<tray::Tray>,
     #[cfg(target_os = "macos")]
+    spaces: spaces::Spaces,
+    #[cfg(target_os = "macos")]
     _no_app_nap:
         objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
 }
@@ -413,6 +415,8 @@ impl TesterApp {
             usage_period: 0,
             app_names: std::collections::HashMap::new(),
             hooks_checked: None,
+            #[cfg(target_os = "macos")]
+            spaces: spaces::Spaces::default(),
             #[cfg(target_os = "macos")]
             tray: {
                 tray::opaque_window(cc, BG);
@@ -1613,6 +1617,22 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
+        #[cfg(target_os = "macos")]
+        {
+            if self.spaces.ready() {
+                self.draw_panels(ctx);
+            }
+            self.spaces.follow();
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.draw_panels(ctx);
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+impl TesterApp {
+    /// What shows over the other apps: the switcher, the Claude panel, labels and cues.
+    fn draw_panels(&self, ctx: &egui::Context) {
         let (picker, jump, jump_target, hud, claude) = self
             .controller
             .status
@@ -1674,9 +1694,6 @@ impl eframe::App for TesterApp {
             let profile = profiles.get(at).or_else(|| profiles.first());
             switcher_view::show_layer(ctx, layer_since.filter(|_| on), profile);
         }
-        #[cfg(target_os = "macos")]
-        spaces::show_panels_everywhere();
-        ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
 
