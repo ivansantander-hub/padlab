@@ -1,7 +1,7 @@
 {
   "hint_click": "Se mantiene mientras mantienes el botón, así puedes arrastrar.",
   "hint_voice_toggle": "Un toque empieza a mantener Espacio (la voz de Claude Code escucha) y otro lo suelta.",
-  "hint_dictation": "Pulsa el atajo del Dictado de macOS (Ctrl+Opt+D).",
+  "hint_dictation": "Escribe lo que dices en cualquier app: X empieza, X otra vez lo escribe y B cancela.",
   "hint_voice_control": "Activa o apaga el Control por voz de macOS (Opt+Cmd+F5).",
   "hint_jump_mode": "La cruceta salta entre botones y enlaces; A hace clic y B sale.",
   "hint_app_switch": "Un toque vuelve a la app anterior.",
@@ -75,5 +75,6 @@
   "controller_mode_on": "Modo mando activo",
   "controller_mode_off": "Modo mando apagado",
   "edit": "Editar",
-  "hint_screenshot": "Eliges una parte de la pantalla (o la ventana, o toda) y queda copiada para pegarla donde quieras."
+  "hint_screenshot": "Eliges una parte de la pantalla (o la ventana, o toda) y queda copiada para pegarla donde quieras.",
+  "dictate_with_claude": "Dictar con la voz de Claude (si no, con macOS)"
 }

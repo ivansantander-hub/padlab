@@ -482,6 +482,11 @@ pub fn voice(on: bool) {
     VOICE.store(on, Ordering::Relaxed);
 }
 
+/// Whether a macOS Dictation started from the pad may be going on.
+pub fn macos_dictates() -> bool {
+    DICTATION.lock().is_ok_and(|d| d.active())
+}
+
 /// X toggled macOS Dictation.
 pub fn dictation() {
     if let Ok(mut d) = DICTATION.lock() {

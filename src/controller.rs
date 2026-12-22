@@ -33,6 +33,10 @@ pub struct Config {
     pub pause_media: bool,
     /// Vibrate when Claude Code finishes or needs an answer (sent by its hooks).
     pub claude_haptics: bool,
+    /// Dictate (X) with Claude's voice instead of macOS Dictation.
+    pub claude_dictation: bool,
+    /// The language to dictate in, as «es»; empty follows the computer's.
+    pub dictation_language: String,
 }
 
 impl Default for Config {
@@ -45,6 +49,8 @@ impl Default for Config {
             hud: true,
             pause_media: true,
             claude_haptics: true,
+            claude_dictation: true,
+            dictation_language: String::new(),
         }
     }
 }
@@ -94,6 +100,12 @@ impl Config {
             if let Some(on) = v["claude_haptics"].as_bool() {
                 config.claude_haptics = on;
             }
+            if let Some(on) = v["claude_dictation"].as_bool() {
+                config.claude_dictation = on;
+            }
+            if let Some(language) = v["dictation_language"].as_str() {
+                config.dictation_language = language.to_string();
+            }
             if let Some(speed) = v["mouse_speed"].as_f64() {
                 config.mouse_speed = speed as f32;
             }
@@ -118,6 +130,8 @@ impl Config {
             "hud": self.hud,
             "pause_media": self.pause_media,
             "claude_haptics": self.claude_haptics,
+            "claude_dictation": self.claude_dictation,
+            "dictation_language": self.dictation_language,
         });
         let _ = std::fs::write(path, value.to_string());
     }
@@ -132,6 +146,8 @@ pub struct Status {
     pub layer_since: Option<Instant>,
     /// The part of the screen being chosen for a screenshot, outside the panel.
     pub capture: Option<crate::panel::Selection>,
+    /// What Claude hears while you dictate in any app.
+    pub dictation: Option<crate::talk::View>,
     /// Claude voice is listening (Space is being held by the pad).
     pub voice: bool,
     /// Voice just started or stopped; the UI confirms it with a rumble.
@@ -281,6 +297,15 @@ impl Controller {
             let panel = crate::panel::sample(kind, &mut s.board, Instant::now());
             s.panel = Some(panel);
         });
+    }
+
+    /// Shows a dictation without the pad (`--dictation`, to look at it).
+    pub fn preview_dictation(&self) {
+        let view = crate::talk::View {
+            phase: crate::talk::Phase::Listening,
+            text: t!("controller.preview_dictation").into(),
+        };
+        report(&self.status, |s| s.dictation = Some(view));
     }
 
     /// Shows the choice of what to capture, or what LT does, without the pad (`--capture` and
@@ -667,6 +692,51 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
         let _ = enigo;
         Ok(())
     }
+}
+
+/// How long an app may take to read what is pasted before the clipboard is put back.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const PASTING: Duration = Duration::from_millis(1200);
+
+/// Writes a text where the cursor is, in any app, and leaves the clipboard as it was.
+fn insert(enigo: &mut Enigo, text: &str) -> Result<(), String> {
+    // Apart from what is dictated next.
+    let text = format!("{text} ");
+    #[cfg(target_os = "macos")]
+    let kept = crate::clipboard::lend(&text);
+    #[cfg(target_os = "macos")]
+    let lent = kept.is_some();
+    #[cfg(not(target_os = "macos"))]
+    let lent = crate::clipboard::copy(&text);
+    if !lent {
+        return Err(t!("controller.not_copied").into());
+    }
+    let paste = Act::Key {
+        key: "v".into(),
+        mods: vec![crate::keymap::Mod::Primary],
+    };
+    // Its text stays in the clipboard if it could not be pasted.
+    perform(enigo, &paste, Direction::Press)?;
+    #[cfg(target_os = "macos")]
+    if let Some(kept) = kept {
+        thread::spawn(move || {
+            thread::sleep(PASTING);
+            crate::clipboard::give_back(&kept, &text);
+        });
+    }
+    Ok(())
+}
+
+/// Claude no longer listens for a dictation.
+fn dictation_over(status: &Mutex<Status>, pause_media: bool) {
+    if pause_media {
+        crate::media::voice(false);
+    }
+    crate::activity::voice(false);
+    report(status, |s| {
+        s.dictation = None;
+        s.voice_changed = Some(false);
+    });
 }
 
 /// How long LB must be held to open the switcher instead of sending its tap action.
@@ -1383,6 +1453,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     // The part of the screen being chosen, and whether RT was let go since then.
     let mut capturing: Option<crate::panel::Selection> = None;
     let mut rt_armed = false;
+    let mut dictating: Option<crate::dictation::Dictation> = None;
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -1499,6 +1570,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if capturing.take().is_some() {
                 report(status, |s| s.capture = None);
             }
+            if dictating.take().is_some() {
+                dictation_over(status, cfg.pause_media);
+            }
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
                 picker_open = false;
@@ -1572,6 +1646,63 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             s.layer = layer;
         });
+
+        // While Claude writes down what you say, its buttons are taken; the rest works as always.
+        if let Some(d) = &mut dictating {
+            use crate::dictation::{Outcome, Wish};
+            let mut wish = Wish::None;
+            if !panel_open && !picker_open {
+                let ends = |c: &Control| {
+                    let action = profile.action(*c, layer);
+                    action.is_some_and(|b| b.act == Act::Dictation)
+                };
+                if pressed.contains(&Control::B) {
+                    wish = Wish::Cancel;
+                } else if pressed.iter().any(ends) {
+                    wish = Wish::Finish;
+                }
+                let speaks = |c: &Control| {
+                    let action = profile.action(*c, layer);
+                    action.is_some_and(|b| b.act == Act::VoiceToggle)
+                };
+                pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c));
+            }
+            let listened = d.listened();
+            let outcome = d.step(wish);
+            let view = d.view();
+            let starts = d.listened() && !listened;
+            report(status, |s| {
+                if starts {
+                    s.voice_changed = Some(true);
+                }
+                if s.dictation.as_ref() != Some(&view) {
+                    s.dictation = Some(view);
+                }
+            });
+            if outcome != Outcome::Going {
+                dictating = None;
+                dictation_over(status, cfg.pause_media);
+                let said = match outcome {
+                    Outcome::Write { text, cut } => match insert(e, &text) {
+                        Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
+                        Ok(()) => None,
+                        Err(error) => Some(error),
+                    },
+                    Outcome::Silent => Some(t!("controller.dictation_silent").into()),
+                    Outcome::Failed => {
+                        crate::activity::dictation();
+                        let started = dictation(e);
+                        started
+                            .err()
+                            .or_else(|| Some(t!("controller.dictation_with_macos").into()))
+                    }
+                    Outcome::Going | Outcome::Cancelled => None,
+                };
+                if let Some(text) = said {
+                    report(status, |s| s.notice = Some(("X", text, now)));
+                }
+            }
+        }
 
         // Choosing what to capture takes the pad until it is done.
         if let Some(selection) = &mut capturing {
@@ -2007,10 +2138,33 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }) else {
                     return;
                 };
-                let result = perform(e, &act, direction);
+                let claude = act == Act::Dictation
+                    && cfg.claude_dictation
+                    && direction == Direction::Press
+                    // The same button ends the one macOS is taking instead.
+                    && !crate::activity::macos_dictates();
+                // Claude is already listening, with Y.
+                if claude && voice_next.is_some() {
+                    return;
+                }
+                if claude && dictating.is_none() {
+                    dictating = crate::dictation::Dictation::start(&cfg.dictation_language);
+                }
+                let claude = claude && dictating.is_some();
+                if claude {
+                    if cfg.pause_media {
+                        crate::media::voice(true);
+                    }
+                    crate::activity::voice(true);
+                }
+                let result = if claude {
+                    Ok(())
+                } else {
+                    perform(e, &act, direction)
+                };
                 if result.is_ok() && direction == Direction::Press {
                     crate::activity::action(&counted_as, crate::activity::saving(&act));
-                    if act == Act::Dictation {
+                    if act == Act::Dictation && !claude {
                         crate::activity::dictation();
                     }
                 }
@@ -2238,6 +2392,67 @@ mod tests {
             assert_eq!(perform(&mut enigo, &binding.act, Direction::Press), Ok(()));
             thread::sleep(Duration::from_millis(150));
         }
+    }
+
+    /// Dictates for real, for as long as `PADLAB_TEST_SAY` takes to be spoken aloud (a second of
+    /// silence without it), and pastes what Claude wrote down in the app in front when
+    /// `PADLAB_TEST_PASTE` is set.
+    #[test]
+    #[ignore = "needs Claude Code with your account, and the microphone"]
+    fn dictates_for_real() {
+        use crate::dictation::{Dictation, Outcome, Wish};
+
+        let mut dictation = Dictation::start("es").expect("Claude Code is set up");
+        let began = Instant::now();
+        let mut wish = Wish::None;
+        let mut spoken = false;
+        let mut asked = began;
+        let outcome = loop {
+            let outcome = dictation.step(wish);
+            wish = Wish::None;
+            if outcome != Outcome::Going {
+                break outcome;
+            }
+            if dictation.listened() && !spoken {
+                spoken = true;
+                println!("listens after {:?}", began.elapsed());
+                if let Ok(words) = std::env::var("PADLAB_TEST_SAY") {
+                    let said = std::process::Command::new("/usr/bin/say")
+                        .args(["-v", "Paulina", &words])
+                        .status();
+                    assert!(said.is_ok_and(|s| s.success()));
+                } else {
+                    thread::sleep(Duration::from_secs(1));
+                }
+                println!("live: {:?}", dictation.view().text);
+                wish = Wish::Finish;
+                asked = Instant::now();
+            }
+            assert!(began.elapsed() < Duration::from_secs(50), "{dictation:?}");
+            thread::sleep(Duration::from_millis(8));
+        };
+        println!("{outcome:?} {:?} after asking", asked.elapsed());
+        if std::env::var_os("PADLAB_TEST_PASTE").is_some() {
+            let Outcome::Write { text, .. } = outcome else {
+                panic!("nothing to paste");
+            };
+            let mut enigo = Enigo::new(&Settings::default()).expect("Accessibility permission");
+            assert_eq!(insert(&mut enigo, &text), Ok(()));
+            thread::sleep(PASTING * 2);
+        }
+    }
+
+    /// Writes `PADLAB_TEST_KEYS` in the app in front the way a dictation is, and checks that the
+    /// clipboard is left as it was.
+    #[test]
+    #[ignore = "writes in the app in front"]
+    fn inserts_and_leaves_the_clipboard() {
+        let text = std::env::var("PADLAB_TEST_KEYS").unwrap_or_default();
+        let mut enigo = Enigo::new(&Settings::default()).expect("Accessibility permission");
+        let before = crate::clipboard::text();
+        assert_eq!(insert(&mut enigo, &text), Ok(()));
+        thread::sleep(PASTING * 2);
+        assert_eq!(crate::clipboard::text(), before);
     }
 
     /// Runs a real agent from the panel: trusts a folder, listens, starts, reads, stops, closes

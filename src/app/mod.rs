@@ -399,6 +399,9 @@ impl TesterApp {
                 if std::env::args().any(|a| a == "--capture" || a == "--layer") {
                     controller.preview_capture(std::env::args().any(|a| a == "--capture"));
                 }
+                if std::env::args().any(|a| a == "--dictation") {
+                    controller.preview_dictation();
+                }
                 if std::env::args().any(|a| a == "--jump") {
                     controller.preview_jump();
                 }
@@ -1641,6 +1644,11 @@ impl eframe::App for TesterApp {
             .lock()
             .map(|s| (s.capture, s.layer_since))
             .unwrap_or_default();
+        let status = self.controller.status.lock();
+        let dictation = status.ok().and_then(|s| s.dictation.clone());
+        if let Some(view) = dictation.filter(|_| panel.is_none()) {
+            switcher_view::show_dictation(ctx, &view);
+        }
         if let Some(selection) = &capture {
             panel_view::show_zone(ctx, selection, true);
         }

@@ -52,6 +52,30 @@ pub fn image() -> Option<PathBuf> {
     Some(file)
 }
 
+/// Everything in the clipboard, whatever its kind, to put it back later.
+#[cfg(target_os = "macos")]
+pub struct Kept(Vec<(String, Vec<u8>)>);
+
+/// Copies a text for a moment, for PadLab to paste it. Returns what there was.
+#[cfg(target_os = "macos")]
+pub fn lend(text: &str) -> Option<Kept> {
+    let kept = Kept(mac::all());
+    // Clipboard managers do not remember what carries this mark.
+    let own = [
+        (mac::TEXT.to_string(), text.as_bytes().to_vec()),
+        (mac::TRANSIENT.to_string(), Vec::new()),
+    ];
+    mac::set(&own).then_some(kept)
+}
+
+/// Puts back what there was, unless something else was copied since.
+#[cfg(target_os = "macos")]
+pub fn give_back(kept: &Kept, lent: &str) {
+    if text() == lent {
+        mac::set(&kept.0);
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn copy_image(_: &Path) -> bool {
     false
@@ -67,21 +91,45 @@ mod mac {
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSData, NSDictionary, NSString};
+    use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 
     const PNG: &str = "public.png";
     const TIFF: &str = "public.tiff";
     /// `NSBitmapImageFileTypePNG`.
     const PNG_FILE: usize = 4;
 
-    pub fn write(png: &[u8]) -> bool {
+    pub const TEXT: &str = "public.utf8-plain-text";
+    pub const TRANSIENT: &str = "org.nspasteboard.TransientType";
+
+    pub fn all() -> Vec<(String, Vec<u8>)> {
+        // SAFETY: documented AppKit calls with the argument types they take; what may be nil is
+        // an `Option`.
+        autoreleasepool(|_| unsafe {
+            let board: Retained<AnyObject> = msg_send![class!(NSPasteboard), generalPasteboard];
+            let kinds: Option<Retained<NSArray<NSString>>> = msg_send![&board, types];
+            let kinds = kinds.iter().flat_map(|k| k.iter());
+            let of = |kind: Retained<NSString>| {
+                let data: Option<Retained<NSData>> = msg_send![&board, dataForType: &*kind];
+                Some((kind.to_string(), data?.to_vec()))
+            };
+            kinds.filter_map(of).collect()
+        })
+    }
+
+    pub fn set(items: &[(String, Vec<u8>)]) -> bool {
         // SAFETY: documented AppKit calls with the argument types they take.
         autoreleasepool(|_| unsafe {
             let board: Retained<AnyObject> = msg_send![class!(NSPasteboard), generalPasteboard];
             let _: isize = msg_send![&board, clearContents];
-            let data = NSData::with_bytes(png);
-            msg_send![&board, setData: &*data, forType: &*NSString::from_str(PNG)]
+            items.iter().all(|(kind, data)| {
+                let data = NSData::with_bytes(data);
+                msg_send![&board, setData: &*data, forType: &*NSString::from_str(kind)]
+            })
         })
+    }
+
+    pub fn write(png: &[u8]) -> bool {
+        set(&[(PNG.into(), png.to_vec())])
     }
 
     /// As a PNG: many apps copy pictures as TIFF only.
@@ -150,7 +198,15 @@ mod tests {
         run("/usr/bin/osascript", &["-e", &script]);
         let shot = crate::shot::copied().expect("read from TIFF");
         assert_eq!(shot.size, [2, 1]);
+        // Lent for a moment, the picture comes back; and not over something newer.
+        assert!(copy_image(&file));
+        let kept = lend("dictated").expect("lent");
+        assert_eq!(text(), "dictated");
+        give_back(&kept, "dictated");
+        assert_eq!((text().as_str(), image().is_some()), ("", true));
+        let kept = lend("dictated").expect("lent");
         assert!(copy("some text"));
+        give_back(&kept, "dictated");
         assert_eq!(content().as_deref(), Some("some text"));
         copy(&before);
     }

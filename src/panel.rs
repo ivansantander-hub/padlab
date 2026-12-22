@@ -1027,7 +1027,7 @@ impl Screen {
         self.sure = None;
         let place = Place {
             command: crate::agents::prompt_in(&start.config, &start.folder),
-            size: crate::talk::SIZE,
+            size: crate::talk::LONG,
             write_only: true,
             before: String::new(),
             paste: false,

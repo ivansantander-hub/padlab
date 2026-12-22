@@ -1,7 +1,7 @@
 {
   "hint_click": "Held while you hold the button, so you can drag.",
   "hint_voice_toggle": "One press starts holding Space (Claude Code voice listens) and the next lets go.",
-  "hint_dictation": "Presses the macOS Dictation shortcut (Ctrl+Opt+D).",
+  "hint_dictation": "Writes what you say in any app: X starts, X again writes it and B cancels.",
   "hint_voice_control": "Turns macOS Voice Control on or off (Opt+Cmd+F5).",
   "hint_jump_mode": "The d-pad jumps between buttons and links; A clicks and B exits.",
   "hint_app_switch": "One press goes back to the previous app.",
@@ -75,5 +75,6 @@
   "controller_mode_on": "Controller mode on",
   "controller_mode_off": "Controller mode off",
   "edit": "Edit",
-  "hint_screenshot": "Choose a part of the screen (or the window, or all of it); it is copied, to paste anywhere."
+  "hint_screenshot": "Choose a part of the screen (or the window, or all of it); it is copied, to paste anywhere.",
+  "dictate_with_claude": "Dictate with Claude's voice (otherwise, macOS)"
 }

@@ -643,6 +643,11 @@ impl TesterApp {
                     );
                     widgets::toggle(
                         ui,
+                        &mut config.claude_dictation,
+                        t!("controller_view.dictate_with_claude"),
+                    );
+                    widgets::toggle(
+                        ui,
                         &mut config.claude_haptics,
                         t!("controller_view.vibrate_for_claude"),
                     );
@@ -893,6 +898,7 @@ impl TesterApp {
             || config.hud != before.hud
             || config.pause_media != before.pause_media
             || config.claude_haptics != before.claude_haptics
+            || config.claude_dictation != before.claude_dictation
             || (config.mouse_speed - before.mouse_speed).abs() > f32::EPSILON
             || (config.scroll_speed - before.scroll_speed).abs() > f32::EPSILON
         {

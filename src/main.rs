@@ -17,6 +17,7 @@ mod claude_hooks;
 mod clipboard;
 mod commands;
 mod controller;
+mod dictation;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
 mod folders;

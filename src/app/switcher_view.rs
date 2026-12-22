@@ -70,6 +70,84 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
     label(ctx, "action-hud", button, action, *at, HUD_TIME);
 }
 
+/// How much of a dictation is in sight, from its end.
+const DICTATED_LINES: f32 = 5.0;
+
+/// What Claude hears while you dictate in any app.
+pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
+    use crate::talk::Phase;
+
+    let (label, color) = match view.phase {
+        Phase::Listening => (t!("switcher_view.dictation_listening"), GREEN),
+        Phase::Opening | Phase::Trust => (t!("switcher_view.dictation_opening"), MUTED),
+        _ => (t!("switcher_view.dictation_writing"), AMBER),
+    };
+    let text = ctx.fonts(|f| f.layout(view.text.clone(), theme::semibold(16.0), TEXT, 640.0));
+    let line = 21.0;
+    let seen = text.size().y.min(DICTATED_LINES * line);
+    let size = Vec2::new(
+        680.0,
+        58.0 + if view.text.is_empty() {
+            0.0
+        } else {
+            seen + 12.0
+        },
+    );
+    let monitor = ctx
+        .input(|i| i.viewport().monitor_size)
+        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("dictation"),
+        overlay(t!("switcher_view.window_title_action"), position, size),
+        |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect(
+                        rect.shrink(1.0),
+                        egui::CornerRadius::same(16),
+                        PANEL,
+                        Stroke::new(1.0_f32, BORDER),
+                        StrokeKind::Inside,
+                    );
+                    let foot =
+                        Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - 56.0), rect.max);
+                    // The last words, and only whole lines.
+                    let words = Rect::from_min_size(
+                        rect.min + Vec2::new(20.0, 14.0),
+                        Vec2::new(640.0, seen),
+                    );
+                    let start = Pos2::new(words.min.x, words.max.y - text.size().y);
+                    painter
+                        .with_clip_rect(words)
+                        .galley(start, text.clone(), TEXT);
+                    let dot = Pos2::new(foot.min.x + 26.0, foot.center().y);
+                    painter.circle_filled(dot, 5.0, color);
+                    painter.text(
+                        dot + Vec2::new(14.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        label,
+                        theme::semibold(14.0),
+                        color,
+                    );
+                    let keys =
+                        Rect::from_min_max(Pos2::new(foot.max.x - 280.0, foot.min.y), foot.max);
+                    legend(
+                        &painter,
+                        keys,
+                        &[
+                            ("X", BLUE, t!("switcher_view.dictation_insert")),
+                            ("B", RED, t!("switcher_view.legend_cancel")),
+                        ],
+                    );
+                });
+        },
+    );
+}
+
 /// How long LT is held before saying what it does.
 const LAYER_WAIT: f32 = 0.45;
 

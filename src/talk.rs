@@ -29,7 +29,7 @@ pub enum Phase {
     Failed,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     pub phase: Phase,
     /// What Claude understood so far.
@@ -55,6 +55,9 @@ pub struct Place {
 
 /// A terminal for a prompt nobody else shows: wide and tall enough for a long message.
 pub const SIZE: (u16, u16) = (60, 160);
+/// To write down only, where the text is read from the screen: Claude scrolls a smaller prompt, and
+/// the beginning of a long message would be lost.
+pub const LONG: (u16, u16) = (200, 480);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Order {
@@ -145,6 +148,8 @@ const STARTING: Duration = Duration::from_secs(4);
 /// The text must stay the same this long to be final.
 const SETTLED: Duration = Duration::from_millis(700);
 const TRANSCRIBING: Duration = Duration::from_secs(12);
+/// Without its sign for this long, Claude no longer listens.
+const GONE: Duration = Duration::from_secs(3);
 /// The screen we read is larger than any window: if Claude draws for another terminal, nothing
 /// is cut or written over.
 const CANVAS: (u16, u16) = (200, 500);
@@ -206,6 +211,7 @@ fn converse(
     // What the prompt suggests while nobody talks.
     let mut suggestion = String::new();
     let mut heard = false;
+    let mut busy = Instant::now();
     let mut changed = Instant::now();
     let mut paste = place.paste;
     loop {
@@ -221,8 +227,12 @@ fn converse(
             text.clone_from(&prompt.text);
             changed = now;
         }
-        if !prompt.busy {
+        // It hides while Space is held, and is back before the last words are final.
+        if !prompt.busy && !prompt.hearing.is_empty() {
             suggestion.clone_from(&prompt.hearing);
+        }
+        if prompt.busy {
+            busy = now;
         }
         let steady = now.duration_since(changed) >= SETTLED;
         let next = match order {
@@ -268,6 +278,10 @@ fn converse(
             _ => None,
         }
         .or_else(|| match phase {
+            // A prompt of our own has no draft to wait for.
+            Phase::Opening if prompt.open && place.write_only && !place.paste => {
+                Some(Phase::Listening)
+            }
             Phase::Opening if prompt.open && spent > Duration::from_millis(400) && steady => {
                 draft.clone_from(&text);
                 let mixed = !place.before.is_empty() && !text.is_empty();
@@ -284,6 +298,12 @@ fn converse(
             }
             Phase::Opening if spent > OPENING || terminal.ended() => Some(Phase::Failed),
             Phase::Listening if !heard && spent > STARTING => Some(Phase::Failed),
+            Phase::Listening | Phase::Transcribing if place.write_only && voice_failed(&screen) => {
+                Some(Phase::Failed)
+            }
+            Phase::Listening if heard && now.duration_since(busy) > GONE => {
+                Some(Phase::Transcribing)
+            }
             Phase::Transcribing
                 if (steady && !prompt.busy && spent > SETTLED) || spent > TRANSCRIBING =>
             {
@@ -342,6 +362,22 @@ fn converse(
         let said = if live { &prompt.hearing } else { &text };
         set(shown, &shown_with(&place.before, said));
     }
+}
+
+/// Claude says its voice does not work: no network, for one. Only for a prompt of our own, as the
+/// words of a conversation could say the same.
+#[cfg(unix)]
+fn voice_failed(screen: &Mutex<vt100::Parser>) -> bool {
+    const SIGNS: [&str; 4] = [
+        "Voice stream error",
+        "Voice connection failed",
+        "Voice input is failing",
+        "dictation stopped",
+    ];
+    screen.lock().is_ok_and(|s| {
+        let text = s.screen().contents();
+        SIGNS.iter().any(|sign| text.contains(sign))
+    })
 }
 
 /// What you said, after its command. A picture is drawn apart, so its path is not shown.
@@ -587,6 +623,8 @@ impl Prompt {
                 .filter(|cell| !cell.is_wide_continuation())
                 .map(|cell| match cell.contents() {
                     "" => " ",
+                    // How loud you talk, drawn at the cursor.
+                    "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█" => " ",
                     _ if cell.dim() && !dim => " ",
                     text => text,
                 })
@@ -774,6 +812,8 @@ mod tests {
             (&*hearing.text, &*hearing.hearing),
             ("Hola,", "Hola, agrega las")
         );
+        let loud = read(&format!("{status}\n{rule}\n❯ Hola ▄\n{rule}\n")).unwrap_or_default();
+        assert_eq!((&*loud.text, &*loud.hearing), ("Hola", "Hola"));
         let said = read(&format!("⏺ It is listening…\n{screen}")).unwrap_or_default();
         assert!(!said.busy, "words of the conversation do not count");
         let suggested = read(&format!("{rule}\n❯ \x1b[2mrun the tests\x1b[0m\n{rule}\n"));
@@ -814,6 +854,24 @@ mod tests {
         wait(&talk, Phase::Listening);
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(talk.view().text, "run the");
+    }
+
+    /// What Claude suggests in an empty prompt is gone while it listens, and comes back while it
+    /// still transcribes: nobody said it.
+    #[test]
+    fn a_suggestion_is_not_what_you_said() {
+        let talk = Talk::start(place(
+            r#"stty raw -echo; r=────────
+            p() { printf '\033[2J\033[H%90s\r\n%s\r\n❯ \033[2m%s\033[0m\r\n%s\r\n' "$2" $r "$1" $r; }
+            p 'Try it' ''; dd bs=1 count=3 2>/dev/null >/dev/null; p '' ''; sleep .1
+            p '' 'listening…'; sleep .3; p 'Try it' 'transcribing…'; sleep .3; p 'Try it' ''; sleep 9"#,
+        ));
+        let end = Instant::now() + Duration::from_secs(8);
+        while talk.view().phase != Phase::Silent {
+            assert!(Instant::now() < end, "{:?}", talk.view());
+            assert_eq!(talk.view().text, "");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// A prompt that shows what is pasted until Enter, and then `after`.
@@ -897,6 +955,19 @@ mod tests {
         talk.send();
         assert_eq!(wait(&talk, Phase::Sent).text, "from another app");
         crate::clipboard::copy(&before);
+    }
+
+    #[test]
+    fn says_when_there_is_no_network() {
+        let (loop_starts, error) = ("while k=", "printf 'Voice stream error: no connection'");
+        let fake = FAKE.replace(
+            loop_starts,
+            &format!("sleep .3; {error}; sleep 9; while k="),
+        );
+        let mut place = place(&fake);
+        place.write_only = true;
+        let talk = Talk::start(place);
+        wait(&talk, Phase::Failed);
     }
 
     #[test]
