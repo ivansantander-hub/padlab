@@ -117,12 +117,14 @@ an option.
 **Links, code and pictures.** The conversation is drawn as it was meant: titles, lists, tables, code
 and pictures, both the ones you sent and the last ones Claude looked at. ← → choose what can be used
 in it, starting with what is in view; so does A, or pointing at it with the mouse. Then A (or RT, as
-a click, if you pointed at it) does what fits: opens a link in the browser, shows a
-file in its folder (it never runs it), copies a block of code whole, or enlarges a picture. LT + Y
+a click, if you pointed at it) does what fits: opens a link in the browser, reads a
+file here (Y copies it, X shows it in its folder; what is not text only shows in its folder, and is
+never run), copies a block of code whole, or enlarges a picture. LT + Y
 copies what is in focus; with nothing in focus, Claude's whole last answer. While a link is in
 focus its real address is shown, whatever its text says. B lets go. Pictures on the web are not
 downloaded: they open in the browser. In a picture, RT and LT zoom, the left stick moves over it,
-A switches between whole and double, ← → go to the others and Y copies it. While Claude works, the
+A switches between whole and double, ← → go to the others and Y copies it. Opening something outside
+closes the panel, which would cover it. ↑↓ also scroll while you talk. While Claude works, the
 last line says the step it is in, and what you are reading further up stays in place. Pictures are
 kept as screenshots are: in a folder only you can read, for a day.
 
@@ -191,7 +193,7 @@ a new one with `claude attach`.
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
-`rich|link|code|picture|viewer`, or the path of a saved conversation) shows the panel with samples.
+`rich|link|code|picture|viewer|file`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

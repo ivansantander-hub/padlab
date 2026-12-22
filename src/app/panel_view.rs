@@ -10,7 +10,7 @@ use eframe::egui::{
     Vec2,
 };
 
-use super::chat_view::{draw_lines, draw_viewer};
+use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
 use crate::page::Thing;
 use crate::panel::{Chat, Day, Kind, Screen, View};
@@ -267,6 +267,20 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     let title =
         |text: &str| painter.text(left, Align2::LEFT_CENTER, text, theme::heavy(19.0), TEXT);
     if let Some(chat) = &screen.chat {
+        if let Some(file) = chat.reader.as_ref().and_then(|r| r.file.as_ref()) {
+            let name = title(&elide(&crate::agents::file_name(file), 44));
+            let folder = file.parent().unwrap_or(file).to_string_lossy();
+            let room = ((right.x - name.max.x - 24.0) / 7.2).max(0.0) as usize;
+            let font = theme::semibold(12.5);
+            painter.text(
+                right,
+                Align2::RIGHT_CENTER,
+                elide(&folder, room),
+                font,
+                FAINT,
+            );
+            return;
+        }
         let session = board.get(&chat.id);
         let (name, folder) = match (&chat.past, session) {
             (Some(past), _) => (past.title.clone(), crate::agents::file_name(&past.folder)),
@@ -535,20 +549,17 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
     let selected = screen.past_selected;
     let open = past.get(selected).map(|p| {
         let you = (!p.you.is_empty()).then(|| t!("panel_view.you_said", text = elide(&p.you, 200)));
-        let said = [you, Some(elide(&p.claude, 400))];
-        said.into_iter()
-            .flatten()
-            .filter(|t| !t.is_empty())
-            .zip([1, 3])
-            .map(|(text, lines)| small(text.replace('\n', " "), lines))
-            .collect::<Vec<_>>()
+        let you = you.map(|text| Block::Text(small(text.replace('\n', " "), 1), TEXT));
+        let text: String = p.claude.chars().take(1500).collect();
+        let claude = (!text.is_empty()).then(|| Block::Said(preview(painter, &text, width)));
+        [you, claude].into_iter().flatten().collect::<Vec<_>>()
     });
     let open = open.unwrap_or_default();
     let new_day = |i: usize| i == 0 || Day::of(past[i].at) != Day::of(past[i - 1].at);
     let heights: Vec<(f32, f32)> = (0..past.len())
         .map(|i| {
             let above = if new_day(i) { 28.0 } else { 0.0 };
-            let text: f32 = open.iter().map(|g| g.size().y + 6.0).sum();
+            let text: f32 = open.iter().map(|b| b.height() + 8.0).sum();
             (
                 above,
                 if i == selected {
@@ -593,12 +604,12 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
             );
             let mut at = Pos2::new(row.min.x + 14.0, row.min.y + 36.0);
             if i == selected {
-                for galley in &open {
-                    painter.galley_with_override_text_color(at, Arc::clone(galley), TEXT);
-                    at.y += galley.size().y + 6.0;
+                for block in &open {
+                    block.paint(painter, at, width, &screen.list);
+                    at.y += block.height() + 8.0;
                 }
             } else {
-                let last = elide(&p.claude, 200).replace('\n', " ");
+                let last = elide(&one_line(&p.claude), 200);
                 painter.galley(at - Vec2::new(0.0, 2.0), small(last, 1), MUTED);
             }
         },
@@ -842,6 +853,10 @@ fn draw_chat(
     let session = board.get(&chat.id).filter(|_| chat.past.is_none());
     let width = list.width() - 28.0;
     let state = session.map(Session::state);
+    if let Some(file) = &chat.reader {
+        draw_lines(ui, painter, list, file, false);
+        return;
+    }
     if let Some(menu) = &screen.menu {
         draw_menu(painter, list, &menu.view());
         return;
@@ -1400,6 +1415,10 @@ fn wish(wish: &Wish) -> String {
 }
 
 /// One line about a session that is not selected.
+fn one_line(text: &str) -> String {
+    crate::page::plain(text).replace('\n', " ")
+}
+
 fn summary(session: &Session) -> String {
     match session.request().map(|r| &r.ask) {
         Some(Ask::Tool { wish: w, text, .. }) => {
@@ -1410,13 +1429,15 @@ fn summary(session: &Session) -> String {
         None if session.state() == State::Waiting => {
             t!("panel_view.waiting_in_terminal").to_string()
         }
-        None => session.message.clone(),
+        None => one_line(&session.message),
     }
 }
 
 /// A measured piece of the selected row.
 enum Block {
     Text(Arc<Galley>, Color32),
+    /// What Claude said, with its format.
+    Said(Sheet),
     /// A command or a path; with an amber edge when it is risky.
     Code(Arc<Galley>, bool),
     /// A question's options, each at its place.
@@ -1429,6 +1450,7 @@ impl Block {
     fn height(&self) -> f32 {
         match self {
             Block::Text(galley, _) => galley.size().y,
+            Block::Said(sheet) => sheet.height,
             Block::Code(galley, _) => galley.size().y + 20.0,
             Block::Picture(..) => SHOT.y,
             Block::Options(list) => list.iter().map(|(r, _)| r.max.y).fold(0.0, f32::max),
@@ -1440,6 +1462,7 @@ impl Block {
             Block::Text(galley, color) => {
                 painter.galley(at, Arc::clone(galley), *color);
             }
+            Block::Said(sheet) => paint(painter, sheet, at, None),
             Block::Code(galley, risky) => {
                 let rect = Rect::from_min_size(at, Vec2::new(width, self.height()));
                 painter.rect(
@@ -1553,7 +1576,7 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
         } else if session.message.is_empty() {
             Vec::new()
         } else {
-            vec![text(elide(&session.message, 300), 14.0, MUTED)]
+            vec![Block::Said(preview(painter, &session.message, width))]
         };
     };
     let (excerpt, cut) = request.ask.excerpt();
@@ -1609,6 +1632,16 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
     blocks
 }
 
+/// What A does with it.
+fn act(thing: &Thing) -> &'static str {
+    match thing {
+        Thing::Link(_) => t!("panel_view.open_link"),
+        Thing::File(_) => t!("panel_view.read_file"),
+        Thing::Code(_) => t!("panel_view.copy"),
+        Thing::Picture(_) => t!("panel_view.enlarge"),
+    }
+}
+
 /// What each button does now.
 fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'static str)> {
     let mut items = Vec::new();
@@ -1656,13 +1689,21 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
     let terminal = ("AA", GREEN, t!("panel_view.terminal"));
     let new = ("MENU", MUTED, t!("panel_view.new"));
     if let Some(chat) = &screen.chat {
-        if let Some(thing) = chat.thing() {
-            let act = match thing {
-                Thing::Link(_) => t!("panel_view.open_link"),
-                Thing::File(_) => t!("panel_view.show_file"),
-                Thing::Code(_) => t!("panel_view.copy"),
-                Thing::Picture(_) => t!("panel_view.enlarge"),
+        if let Some(file) = &chat.reader {
+            let act = file.thing().map(act);
+            let copy = match file.thing() {
+                Some(_) => t!("panel_view.copy"),
+                None => t!("panel_view.copy_all"),
             };
+            items.extend(act.map(|act| ("A", GREEN, act)));
+            items.push(("L", MUTED, t!("panel_view.scroll")));
+            items.push(("Y", AMBER, copy));
+            items.push(("X", BLUE, t!("panel_view.show_file")));
+            items.push(back);
+            return items;
+        }
+        if let Some(thing) = chat.thing() {
+            let act = act(thing);
             return vec![
                 ("A", GREEN, act),
                 ("←", MUTED, t!("panel_view.previous_thing")),

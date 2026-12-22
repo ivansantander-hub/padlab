@@ -36,17 +36,21 @@ enum Ink {
 
 /// A message ready to paint, from its own corner.
 #[derive(Default)]
-struct Sheet {
+pub(super) struct Sheet {
     inks: Vec<Ink>,
     /// Where each thing is, piece by piece.
     things: Vec<(usize, Rect)>,
     width: f32,
-    height: f32,
+    pub(super) height: f32,
+    /// The most rows a text takes, if there is a limit.
+    rows: Option<usize>,
 }
 
 impl Sheet {
     fn text(&mut self, painter: &Painter, at: Pos2, job: Job, color: Color32) -> Vec2 {
-        let galley = painter.layout_job(job.job);
+        let mut layout = job.job;
+        layout.wrap.max_rows = self.rows.unwrap_or(usize::MAX);
+        let galley = painter.layout_job(layout);
         for (thing, range) in job.links {
             for rect in places(&galley, &range) {
                 self.things.push((thing, rect.translate(at.to_vec2())));
@@ -118,6 +122,11 @@ impl Sheet {
                 self.things.push((*thing, rect));
                 self.width = width;
                 self.height += size.y;
+            }
+            Block::Lines(text) => {
+                let code = painter.layout(text.clone(), theme::mono(13.0), TEXT, width);
+                self.height += code.size().y;
+                self.inks.push(Ink::Text(Pos2::new(0.0, y), code, TEXT));
             }
             Block::Table(rows) => self.table(painter, rows, width),
             Block::Rule => {
@@ -347,9 +356,14 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
         .collect();
     let words = |m: &Message| !matches!(m.blocks[..], [Block::Pictures(_)]);
     let bubble = |m: &Message| m.who == Who::You && words(m);
+    // The pieces of a file go together.
+    let apart = match page.messages[0].blocks[..] {
+        [Block::Lines(_)] => 0.0,
+        _ => APART,
+    };
     let tall = |s: &Sheet, m: &Message| s.height + if bubble(m) { 20.0 } else { 0.0 };
     let foot = if working { 32.0 } else { 6.0 };
-    let total = sheets.iter().map(|(s, m)| tall(s, m) + APART).sum::<f32>() + foot;
+    let total = sheets.iter().map(|(s, m)| tall(s, m) + apart).sum::<f32>() + foot;
     let reach = (total - view.height()).max(0.0);
 
     // Up from the end of the conversation.
@@ -365,7 +379,7 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
             place.0 = place.0.min(top - pad - rect.max.y);
             place.1 = place.1.max(top - pad - rect.min.y);
         }
-        end = top + APART;
+        end = top + apart;
     }
     let scroll = chat.scrolled(&ends).clamp(0.0, reach);
     // It glides when you move, not when more is said.
@@ -424,7 +438,40 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
     }
 }
 
-fn paint(painter: &Painter, sheet: &Sheet, corner: Pos2, focus: Option<usize>) {
+/// The start of what Claude said, with its format, for a list.
+pub(super) fn preview(painter: &Painter, text: &str, width: f32) -> Sheet {
+    /// It ends at the first block past this height.
+    const ENOUGH: f32 = 76.0;
+    let (page, mut whole) = crate::page::start(text);
+    let look = Look {
+        size: 14.0,
+        color: MUTED,
+        width,
+    };
+    let mut sheet = Sheet {
+        rows: Some(4),
+        ..Sheet::default()
+    };
+    for block in page.messages.iter().flat_map(|m| &m.blocks) {
+        if sheet.height > ENOUGH {
+            whole = false;
+            break;
+        }
+        if sheet.height > 0.0 {
+            sheet.height += 7.0;
+        }
+        sheet.block(painter, block, &page, look);
+    }
+    if !whole {
+        let more = painter.layout_no_wrap("…".into(), theme::semibold(14.0), MUTED);
+        let at = Pos2::new(0.0, sheet.height);
+        sheet.height += more.size().y;
+        sheet.inks.push(Ink::Text(at, more, MUTED));
+    }
+    sheet
+}
+
+pub(super) fn paint(painter: &Painter, sheet: &Sheet, corner: Pos2, focus: Option<usize>) {
     let by = corner.to_vec2();
     for ink in &sheet.inks {
         match ink {

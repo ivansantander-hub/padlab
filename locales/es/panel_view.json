@@ -38,7 +38,7 @@
   "sample_option_database": "En la base de datos",
   "sample_option_both": "En ambos",
   "sample_clean_detail": "Limpia la caché y compila de nuevo",
-  "sample_done": "Actualicé la ficha y las capturas. ¿Quieres que lo publique?",
+  "sample_done": "Actualicé la **página** e `index.html`. ¿La publico?\n\n| Página | Estado |\n|---|---|\n| Inicio | **Lista** |\n| Acerca de | Falta una foto |\n\nDespués, el blog.",
   "sample_working": "Agrega las pruebas del reembolso",
   "fork": "(copia)",
   "sample_name_release": "Publicar la versión 0.8",
@@ -163,6 +163,9 @@
   "copy_this": "LT + Y copiar",
   "picture_failed": "No se pudo mostrar",
   "code_name": "código",
+  "read_file": "Leer",
+  "copy_all": "Copiar todo",
+  "scroll": "Bajar",
   "copy_paste": "LT + Y copiar · LT + A pegar",
   "background_task": "tarea en segundo plano"
 }
