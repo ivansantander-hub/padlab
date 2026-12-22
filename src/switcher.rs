@@ -503,7 +503,7 @@ pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, St
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn open_session(_: &crate::sessions::Job, _: Option<&str>) -> Result<i32, String> {
+pub fn open_session(_: &crate::sessions::Job, _: &str, _: Option<&str>) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
 }
 
@@ -618,6 +618,21 @@ fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
         }
     }
     out
+}
+
+/// The open Orca terminal whose title is this session's (titles may keep Claude's hyphens).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn tab_named(list: &serde_json::Value, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    let shows = |t: &&serde_json::Value| {
+        let title = t["title"].as_str().unwrap_or_default().replace('-', " ");
+        let title = title.trim_start_matches(|c: char| !c.is_alphanumeric());
+        t["connected"].as_bool() == Some(true) && title == name.replace('-', " ")
+    };
+    let found = list["result"]["terminals"].as_array()?.iter().find(shows)?;
+    found["handle"].as_str().map(str::to_string)
 }
 
 #[cfg(target_os = "macos")]
@@ -1411,13 +1426,18 @@ return out"#
         Ok(app.pid)
     }
 
-    /// Opens a background session in a new terminal tab: in Orca when it was started there and
-    /// Orca is open (`terminal` is its handle), else in Terminal. Returns the app's pid.
-    pub fn open_session(job: &crate::sessions::Job, terminal: Option<&str>) -> Result<i32, String> {
+    /// Shows a background session: the Orca tab that already does (its list of agents names the
+    /// tab after the session, `name`), else a new tab, in Orca when it was started there and Orca
+    /// is open (`terminal` is its handle), else in Terminal. Returns the app's pid.
+    pub fn open_session(
+        job: &crate::sessions::Job,
+        name: &str,
+        terminal: Option<&str>,
+    ) -> Result<i32, String> {
         let command = job.command();
         if let Some(handle) = terminal
             && let Some(app) = apps().into_iter().find(|a| a.bundle == ORCA)
-            && orca_tab(app.pid, handle, &job.cwd, &command).is_ok()
+            && orca_tab(app.pid, handle, name, &job.cwd, &command).is_ok()
         {
             activate(app.pid)?;
             return Ok(app.pid);
@@ -1434,10 +1454,20 @@ return out"#
         Ok(app.pid)
     }
 
-    /// A new Orca tab running `command`, in the worktree of the terminal `handle`.
-    fn orca_tab(pid: i32, handle: &str, cwd: &str, command: &str) -> Result<(), String> {
+    /// The Orca tab named after the session, or a new one running `command` in the worktree of the
+    /// terminal `handle`.
+    fn orca_tab(
+        pid: i32,
+        handle: &str,
+        name: &str,
+        cwd: &str,
+        command: &str,
+    ) -> Result<(), String> {
         let list = orca(pid, &["terminal", "list", "--json"])?;
         let list: serde_json::Value = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+        if let Some(handle) = super::tab_named(&list, name) {
+            return go(&Target::OrcaTerminal { pid, handle });
+        }
         let worktree = list["result"]["terminals"]
             .as_array()
             .and_then(|l| l.iter().find(|t| t["handle"] == handle))
@@ -1545,6 +1575,18 @@ end tell"#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_orca_tab_that_shows_a_session() {
+        let list = serde_json::json!({ "result": { "terminals": [
+            { "handle": "a", "title": "fix the cart", "connected": false },
+            { "handle": "b", "title": "2 awaiting input · claude agents", "connected": true },
+            { "handle": "c", "title": "✳ fix-the-cart", "connected": true },
+        ]}});
+        assert_eq!(tab_named(&list, "fix the cart").as_deref(), Some("c"));
+        assert_eq!(tab_named(&list, "fix"), None);
+        assert_eq!(tab_named(&list, ""), None);
+    }
 
     fn app(name: &str, pid: i32) -> AppInfo {
         AppInfo {

@@ -22,6 +22,7 @@ mod media;
 mod rumble;
 mod sessions;
 mod switcher;
+mod talk;
 mod ui;
 mod usage;
 mod wake;
@@ -159,6 +160,41 @@ fn main() -> ExitCode {
                 );
             }
             ExitCode::SUCCESS
+        }
+        // Listens for five seconds in a background session, as Y does in the panel, and prints
+        // what Claude understood; `send` also sends it.
+        Some("talk") => {
+            use talk::Phase;
+            let pid = std::env::args().nth(2).and_then(|p| p.parse::<i32>().ok());
+            let listed = sessions::registry().into_iter();
+            let job = listed.filter(|l| Some(l.pid) == pid).find_map(|l| l.job);
+            let Some(job) = job else {
+                eprintln!("{}", t!("switcher.session_without_window"));
+                return ExitCode::FAILURE;
+            };
+            let talk = talk::Talk::start(job.command());
+            let mut shown = Phase::Opening;
+            let mut since = std::time::Instant::now();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let view = talk.view();
+                if view.phase != shown {
+                    println!("{:?} {:.1?} {}", view.phase, since.elapsed(), view.text);
+                    (shown, since) = (view.phase, std::time::Instant::now());
+                }
+                match shown {
+                    Phase::Listening if since.elapsed().as_secs() >= 5 => talk.toggle(),
+                    Phase::Ready if std::env::args().any(|a| a == "send") => talk.send(),
+                    Phase::Ready | Phase::Silent => {
+                        drop(talk);
+                        std::thread::sleep(std::time::Duration::from_millis(1600));
+                        return ExitCode::SUCCESS;
+                    }
+                    Phase::Sent => return ExitCode::SUCCESS,
+                    Phase::Failed => return ExitCode::FAILURE,
+                    _ => {}
+                }
+            }
         }
         // Shows a session of the panel by its process id, as A does.
         Some("show-session") => {

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::claude_hooks::{Message, Origin, Reply};
+use crate::talk::{Phase, Talk};
 
 /// How long A must be held to approve something risky or not shown in full.
 pub const HOLD: Duration = Duration::from_millis(900);
@@ -657,6 +658,8 @@ pub struct Panel {
     shown: Option<(u64, Instant)>,
     /// A is being held to approve, since when.
     pub hold: Option<Instant>,
+    /// Talking to the selected session, here in the panel.
+    pub talk: Option<Talk>,
 }
 
 impl Panel {
@@ -859,6 +862,25 @@ impl Panel {
         let no =
             "The user rejected this. Do not repeat it: find another way or ask what they prefer.";
         self.settle(board, id, &deny(no, false), now);
+    }
+
+    /// The buttons while talking to a session: Y stops or goes on, A sends, B cancels.
+    pub fn talking(&mut self, a: bool, b: bool, y: bool) -> Option<Leave> {
+        let talk = self.talk.as_ref()?;
+        let phase = talk.view().phase;
+        if b || phase == Phase::Sent {
+            self.talk = None;
+        } else if phase == Phase::Failed {
+            if a {
+                self.talk = None;
+                return Some(Leave::Speak(self.order.get(self.selected)?.clone()));
+            }
+        } else if a {
+            talk.send();
+        } else if y {
+            talk.toggle();
+        }
+        None
     }
 
     /// Y: answer with the voice. A pending request is set aside so Claude listens.

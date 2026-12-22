@@ -80,9 +80,16 @@ does not change while the panel is open.
 | Hold A | Approve something risky (deletes, force pushes, `sudo`, deploys…) or too long to show in full |
 | X | Reject, and Claude goes on another way; in a multiple-choice question, mark an option |
 | ← → | Options of a question |
-| Y | Answer by voice: its terminal comes to the front and Claude's voice starts. Y stops, A sends and takes you back to the app you were in. A pending request is set aside (rejected) first |
+| Y | Answer by voice. A pending request is set aside (rejected) first |
 | RB | Next session that waits for you |
 | B / LB | Close |
+
+**Talking.** With a background session you never leave the panel: Y listens, what you say appears
+in its row as Claude writes it down, and then A sends it, Y goes on talking and B cancels (a draft
+the session already had stays). PadLab opens the session in a terminal nobody sees and uses
+Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
+session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
+takes you back to the app you were in.
 
 The question also stays in Claude's own terminal, and whichever answers first wins. A is ignored
 for a moment when a new request appears, so a press meant for the previous one never approves it.
@@ -94,7 +101,8 @@ its answer through a Unix socket only your user can open; nothing leaves the Mac
 closed or the panel unused, Claude Code behaves as always. `claude -p` and the Agent SDK are left
 alone. Which sessions are open and busy comes from Claude Code's own `sessions` folder, which is
 not documented and could change. Going to a session shows its exact tab in Orca, Terminal and
-iTerm, and its window in other apps; a background session opens in a new tab with `claude attach`.
+iTerm, and its window in other apps; a background session shows the Orca tab that already has it, or opens in
+a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab show-session <pid>` goes to one, and `padlab --panel`
 (`--panel=risky|question|done|many|empty`) shows the panel with sample sessions.

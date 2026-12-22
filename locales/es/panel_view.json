@@ -49,5 +49,18 @@
   "sample_name_cart": "Carrito de compras",
   "sample_name_build": "Arreglar la compilación",
   "sample_name_page": "Página del proyecto",
-  "sample_name_refunds": "Pruebas de reembolsos"
+  "sample_name_refunds": "Pruebas de reembolsos",
+  "talk_opening": "Abriendo la sesión…",
+  "talk_listening": "Te escucho…",
+  "talk_transcribing": "Escribiendo lo que dijiste…",
+  "talk_ready": "Esto entendí:",
+  "talk_silent": "No escuché nada.",
+  "talk_sent": "Enviado",
+  "talk_failed": "La voz de Claude no arrancó aquí. Prueba en su terminal.",
+  "send": "Enviar",
+  "stop": "Listo",
+  "keep_talking": "Seguir hablando",
+  "cancel": "Cancelar",
+  "open_terminal": "Abrir su terminal",
+  "sample_said": "No, primero corre las pruebas y me dices si algo falla"
 }

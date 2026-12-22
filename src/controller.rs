@@ -279,6 +279,11 @@ impl Controller {
                 _ => 0,
             });
             panel.refresh(&s.board, Instant::now());
+            if kind == "talk" {
+                let text = t!("panel_view.sample_said");
+                let phase = crate::talk::Phase::Listening;
+                panel.talk = Some(crate::talk::Talk::sample(phase, text));
+            }
             s.panel = Some(panel);
         });
     }
@@ -757,6 +762,16 @@ fn panel_input(
     let board = &mut s.board;
     let waiting = board.waiting();
     panel.refresh(board, now);
+    if panel.talk.is_some() {
+        let mut leave = panel.talking(on(Control::A), on(Control::B), on(Control::Y));
+        if on(Control::Lb) {
+            leave = Some(crate::sessions::Leave::Close);
+        }
+        if leave.is_some() {
+            s.panel = None;
+        }
+        return leave;
+    }
     panel.step(moved);
     if on(Control::Rb) {
         panel.next_waiting(board);
@@ -777,6 +792,12 @@ fn panel_input(
         panel.reject(board, now);
     } else if on(Control::Y) {
         leave = panel.speak(board);
+        // A background session can listen without a window: stay in the panel.
+        if let Some(job) = panel.session(board).and_then(|s| s.job.as_ref()) {
+            panel.talk = Some(crate::talk::Talk::start(job.command()));
+            crate::activity::action("claude_voice", 0.0);
+            leave = None;
+        }
     }
     panel.holding(board, a_down, now);
     if leave.is_some() {
@@ -804,7 +825,8 @@ fn show_session(session: &crate::sessions::Session) -> (Result<i32, String>, Dur
     origin.terminal = origin.terminal.or_else(|| session.origin.terminal.clone());
     if let Some(job) = &session.job {
         let Some(pid) = crate::claude_hooks::showing(&job.arguments()) else {
-            let opened = crate::switcher::open_session(job, origin.terminal.as_deref());
+            let terminal = origin.terminal.as_deref();
+            let opened = crate::switcher::open_session(job, &session.name, terminal);
             return (opened, Duration::from_millis(3000));
         };
         origin = crate::claude_hooks::origin_of(pid);
@@ -1112,6 +1134,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut lb_tap: Option<Instant> = None;
     let mut picker_open = false;
     let mut panel_open = false;
+    let mut talk_on = false;
     // Answering a session by voice: the app to come back to, since when, and when to go back.
     let mut speaking: Option<(Option<i32>, Instant)> = None;
     let mut go_back: Option<(i32, Instant)> = None;
@@ -1129,6 +1152,20 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         let dt = now.duration_since(last).as_secs_f32().min(0.05);
         last = now;
         let cfg = config.lock().map(|c| c.clone()).unwrap_or_default();
+
+        // Talking to a session from the panel: the same cues as the voice in its terminal.
+        let listening = status.lock().is_ok_and(|s| {
+            let talk = s.panel.as_ref().and_then(|p| p.talk.as_ref());
+            talk.is_some_and(|t| t.view().phase == crate::talk::Phase::Listening)
+        });
+        if listening != talk_on {
+            talk_on = listening;
+            if cfg.pause_media {
+                crate::media::voice(listening);
+            }
+            crate::activity::voice(listening);
+            report(status, |s| s.voice_changed = Some(listening));
+        }
 
         let mut pressed: Vec<Control> = Vec::new();
         let mut released: Vec<Control> = Vec::new();

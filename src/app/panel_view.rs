@@ -11,6 +11,7 @@ use eframe::egui::{
 
 use super::switcher_view::{elide, focus, glide, legend, overlay, scroll_for};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
+use crate::talk::Phase;
 use crate::ui::theme::{
     self, ACCENT, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, RED, TEXT, WELL,
 };
@@ -376,6 +377,23 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
             risky,
         )
     };
+    if let Some(talk) = &panel.talk {
+        let view = talk.view();
+        let (label, color) = match view.phase {
+            Phase::Opening => (t!("panel_view.talk_opening"), MUTED),
+            Phase::Listening => (t!("panel_view.talk_listening"), GREEN),
+            Phase::Transcribing => (t!("panel_view.talk_transcribing"), CYAN),
+            Phase::Ready => (t!("panel_view.talk_ready"), TEXT),
+            Phase::Silent => (t!("panel_view.talk_silent"), AMBER),
+            Phase::Sent => (t!("panel_view.talk_sent"), GREEN),
+            Phase::Failed => (t!("panel_view.talk_failed"), AMBER),
+        };
+        let mut blocks = vec![text(label.into(), 14.5, color)];
+        if !view.text.is_empty() {
+            blocks.push(text(view.text, 16.0, TEXT));
+        }
+        return blocks;
+    }
     let Some(request) = session.request() else {
         return if session.state() == State::Waiting {
             vec![text(
@@ -444,6 +462,26 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
 
 fn draw_legend(painter: &Painter, footer: Rect, panel: &Panel, board: &Board) {
     let mut items: Vec<(&str, Color32, &str)> = Vec::new();
+    if let Some(talk) = &panel.talk {
+        let phase = talk.view().phase;
+        match phase {
+            Phase::Listening | Phase::Ready => {
+                items.push(("A", GREEN, t!("panel_view.send")));
+            }
+            Phase::Failed => items.push(("A", GREEN, t!("panel_view.open_terminal"))),
+            _ => {}
+        }
+        match phase {
+            Phase::Listening => items.push(("Y", AMBER, t!("panel_view.stop"))),
+            Phase::Ready | Phase::Silent => {
+                items.push(("Y", AMBER, t!("panel_view.keep_talking")));
+            }
+            _ => {}
+        }
+        items.push(("B", RED, t!("panel_view.cancel")));
+        legend(painter, footer, &items);
+        return;
+    }
     if let Some(session) = panel.session(board) {
         match session.request().map(|r| &r.ask) {
             Some(Ask::Questions(list)) => {

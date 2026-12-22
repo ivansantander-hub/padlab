@@ -49,5 +49,18 @@
   "sample_name_cart": "Shopping cart",
   "sample_name_build": "Fix the build",
   "sample_name_page": "Project page",
-  "sample_name_refunds": "Refund tests"
+  "sample_name_refunds": "Refund tests",
+  "talk_opening": "Opening the session…",
+  "talk_listening": "Listening…",
+  "talk_transcribing": "Writing down what you said…",
+  "talk_ready": "This is what I got:",
+  "talk_silent": "I heard nothing.",
+  "talk_sent": "Sent",
+  "talk_failed": "Claude’s voice did not start here. Try its terminal.",
+  "send": "Send",
+  "stop": "Done",
+  "keep_talking": "Keep talking",
+  "cancel": "Cancel",
+  "open_terminal": "Open its terminal",
+  "sample_said": "No, run the tests first and tell me if anything fails"
 }
