@@ -313,6 +313,7 @@ impl Job {
     }
 
     /// The shell command that opens it, with its own account's configuration.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn command(&self) -> String {
         let arguments = self.arguments();
         if self.config.ends_with(".claude") {

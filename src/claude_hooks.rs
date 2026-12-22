@@ -323,6 +323,7 @@ fn shown_by(processes: &str, arguments: &str) -> Option<i32> {
 }
 
 /// The terminal device a process runs in (`/dev/ttys003`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn tty(pid: i32) -> Option<String> {
     let out = std::process::Command::new("/bin/ps")
         .args(["-o", "tty=", "-p", &pid.to_string()])
