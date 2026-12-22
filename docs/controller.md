@@ -21,7 +21,7 @@ mode from the pad.
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
-| LT + Y / LT + A | Copy / paste. To select first, hold RT and move the right stick. |
+| LT + Y / LT + A | Copy / paste: text, pictures and files. To select first, hold RT and move the right stick. In a terminal, a picture or files go in as their paths, which Claude Code attaches. |
 | LT + RT | Screenshot, copied to paste it in any app: the right stick moves the cursor, RT held draws the part and A captures it; Y takes the window in front, X the whole screen, B cancels |
 | LT + X | Erase the word before the cursor, or what is selected; hold it to keep erasing |
 | LT + Menu | Option 1 |
@@ -101,7 +101,7 @@ does not change while the panel is open.
 | ← → | Options of a question; otherwise, show one account only |
 | RB | Next session that waits for you |
 | LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
-| LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text or a picture into your message, which A sends |
+| LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | Menu (☰) | New agent. In a conversation: its commands |
 | B / LB | Close |
 
