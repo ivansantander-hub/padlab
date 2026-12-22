@@ -1,1 +1,12 @@
-{}
+{
+  "wake_none_found": "no se encontró ningún control Xbox 360",
+  "wake_initialized.one": "{count} control inicializado",
+  "wake_initialized.other": "{count} controles inicializados",
+  "wake_failed": "no se pudo despertar: {error}",
+  "hooks_installed.one": "instalado en {count} configuración",
+  "hooks_installed.other": "instalado en {count} configuraciones",
+  "hooks_removed.one": "quitado de {count} configuración",
+  "hooks_removed.other": "quitado de {count} configuraciones",
+  "hooks_status": "{ready} de {total} configuraciones de Claude Code hacen vibrar el control",
+  "usage": "uso: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
+}

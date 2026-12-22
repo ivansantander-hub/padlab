@@ -1,6 +1,7 @@
 //! PadLab in the menu bar: a pad icon with the main switches, so closing the window keeps the
 //! controller running, and an «open at login» item (a LaunchAgent that opens PadLab in the background).
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -25,7 +26,11 @@ pub struct Tray {
     controller: CheckMenuItem,
     hud: CheckMenuItem,
     haptics: CheckMenuItem,
+    open: MenuItem,
     login: CheckMenuItem,
+    quit: MenuItem,
+    /// The interface language the fixed items were last labelled in.
+    lang: Cell<crate::i18n::Lang>,
     ids: Vec<(tray_icon::menu::MenuId, fn() -> Command)>,
     events: Receiver<MenuEvent>,
 }
@@ -34,18 +39,13 @@ impl Tray {
     /// Puts the icon in the menu bar. Menu clicks wake the app (the window may be hidden).
     pub fn new(ctx: &egui::Context) -> Option<Self> {
         let status = MenuItem::new("PadLab", false, None);
-        let usage = MenuItem::new("Hoy: aún sin datos de uso", false, None);
-        let controller = CheckMenuItem::new("Modo mando", true, false, None);
-        let hud = CheckMenuItem::new("Mostrar cada acción en pantalla", true, false, None);
-        let haptics = CheckMenuItem::new(
-            "Vibrar cuando Claude termina o te necesita",
-            true,
-            false,
-            None,
-        );
-        let open = MenuItem::new("Abrir PadLab", true, None);
-        let login = CheckMenuItem::new("Abrir al iniciar sesión", true, login_enabled(), None);
-        let quit = MenuItem::new("Salir de PadLab", true, None);
+        let usage = MenuItem::new(t!("tray.usage_none"), false, None);
+        let controller = CheckMenuItem::new(t!("tray.controller_mode"), true, false, None);
+        let hud = CheckMenuItem::new(t!("tray.show_actions"), true, false, None);
+        let haptics = CheckMenuItem::new(t!("tray.claude_haptics"), true, false, None);
+        let open = MenuItem::new(t!("tray.open"), true, None);
+        let login = CheckMenuItem::new(t!("tray.open_at_login"), true, login_enabled(), None);
+        let quit = MenuItem::new(t!("tray.quit"), true, None);
         let menu = Menu::new();
         menu.append_items(&[
             &status,
@@ -89,7 +89,10 @@ impl Tray {
             controller,
             hud,
             haptics,
+            open,
             login,
+            quit,
+            lang: Cell::new(crate::i18n::lang()),
             ids,
             events,
         })
@@ -108,18 +111,29 @@ impl Tray {
             .collect()
     }
 
-    /// Keeps the check marks and the status line in step with the settings.
+    /// Keeps the check marks, the status line and the language of the labels in step with the
+    /// settings.
     pub fn sync(&self, config: &crate::controller::Config, pad: Option<&str>) {
+        let lang = crate::i18n::lang();
+        if self.lang.get() != lang {
+            self.lang.set(lang);
+            self.controller.set_text(t!("tray.controller_mode"));
+            self.hud.set_text(t!("tray.show_actions"));
+            self.haptics.set_text(t!("tray.claude_haptics"));
+            self.open.set_text(t!("tray.open"));
+            self.login.set_text(t!("tray.open_at_login"));
+            self.quit.set_text(t!("tray.quit"));
+        }
         let status = match (config.enabled, pad) {
-            (true, Some(name)) => format!("Activo · {name}"),
-            (true, None) => "Activo · esperando el control".to_string(),
-            (false, _) => "Modo mando apagado".to_string(),
+            (true, Some(name)) => t!("tray.status_active", name = name),
+            (true, None) => t!("tray.status_waiting").to_string(),
+            (false, _) => t!("tray.status_off").to_string(),
         };
         if self.status.text() != status {
             self.status.set_text(status);
         }
-        let usage = crate::activity::today_line()
-            .unwrap_or_else(|| "Hoy: aún sin datos de uso".to_string());
+        let usage =
+            crate::activity::today_line().unwrap_or_else(|| t!("tray.usage_none").to_string());
         if self.usage.text() != usage {
             self.usage.set_text(usage);
         }
@@ -200,12 +214,12 @@ pub fn login_enabled() -> bool {
 /// Turns «open at login» on or off. On: a LaunchAgent that opens PadLab in the background (only
 /// the menu bar icon) when you log in.
 pub fn set_login(on: bool) -> Result<(), String> {
-    let path = agent_path().ok_or("No se encontró la carpeta personal")?;
+    let path = agent_path().ok_or_else(|| t!("tray.home_not_found"))?;
     if !on {
         let _ = std::fs::remove_file(&path);
         return Ok(());
     }
-    let app = bundle().ok_or("Abre PadLab desde PadLab.app para activarlo")?;
+    let app = bundle().ok_or_else(|| t!("tray.login_needs_bundle"))?;
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

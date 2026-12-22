@@ -1,1 +1,12 @@
-{}
+{
+  "wake_none_found": "no Xbox 360 controller found",
+  "wake_initialized.one": "{count} controller initialized",
+  "wake_initialized.other": "{count} controllers initialized",
+  "wake_failed": "wake failed: {error}",
+  "hooks_installed.one": "installed in {count} configuration",
+  "hooks_installed.other": "installed in {count} configurations",
+  "hooks_removed.one": "removed from {count} configuration",
+  "hooks_removed.other": "removed from {count} configurations",
+  "hooks_status": "{ready} of {total} Claude Code configurations vibrate the pad",
+  "usage": "usage: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
+}

@@ -36,24 +36,88 @@ enum Tab {
     Usage,
 }
 
-const TABS: [(Tab, &str); 6] = [
-    (Tab::Live, "En vivo"),
-    (Tab::Precision, "Precisión"),
-    (Tab::Rumble, "Vibración"),
-    (Tab::Guided, "Diagnóstico"),
-    (Tab::Controller, "Mando"),
-    (Tab::Usage, "Uso"),
+/// The tabs, in header order (keys 1–6 follow it).
+const TABS: [Tab; 6] = [
+    Tab::Live,
+    Tab::Precision,
+    Tab::Rumble,
+    Tab::Guided,
+    Tab::Controller,
+    Tab::Usage,
 ];
 
+impl Tab {
+    /// The tab's name in the current language.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Live => t!("app.tab_live"),
+            Self::Precision => t!("app.tab_precision"),
+            Self::Rumble => t!("app.tab_rumble"),
+            Self::Guided => t!("app.tab_guided"),
+            Self::Controller => t!("app.tab_controller"),
+            Self::Usage => t!("app.tab_usage"),
+        }
+    }
+}
+
+/// A short notice. Its text is translated when it is raised (it lasts about three seconds).
 struct Toast {
     text: String,
     ok: bool,
     at: Instant,
 }
 
+/// What the rumble views say about the last pattern played; translated when drawn.
+enum RumbleStatus {
+    /// Demo mode: nothing to vibrate, only the wave is shown.
+    DemoOnly,
+    Stopped,
+    Playing {
+        preset: usize,
+        motor: Motor,
+        strength: f32,
+    },
+    /// The error the rumble backend returned.
+    Failed(String),
+}
+
+fn motor_name(motor: Motor) -> &'static str {
+    match motor {
+        Motor::Both => t!("app.motor_both_lower"),
+        Motor::Left => t!("app.motor_left_lower"),
+        Motor::Right => t!("app.motor_right_lower"),
+    }
+}
+
+impl RumbleStatus {
+    /// The line to show and whether it is good news.
+    fn line(&self) -> (String, bool) {
+        match self {
+            Self::DemoOnly => (t!("app.rumble_demo_only").to_string(), true),
+            Self::Stopped => (t!("app.rumble_stopped").to_string(), true),
+            Self::Playing {
+                preset,
+                motor,
+                strength,
+            } => (
+                format!(
+                    "{} · {} · {} %",
+                    (PRESETS[*preset].name)(),
+                    motor_name(*motor),
+                    (strength * 100.0).round()
+                ),
+                true,
+            ),
+            Self::Failed(error) => (error.clone(), false),
+        }
+    }
+}
+
+/// A rumble pattern. `id` is a stable English id; name and description are looked up when drawn.
 struct Preset {
-    name: &'static str,
-    description: &'static str,
+    id: &'static str,
+    name: fn() -> &'static str,
+    description: fn() -> &'static str,
     segments: &'static [Segment],
 }
 
@@ -68,23 +132,27 @@ const fn seg(start: f32, seconds: f32, intensity: f32, ramp: bool) -> Segment {
 
 const PRESETS: [Preset; 8] = [
     Preset {
-        name: "Toque",
-        description: "Un golpe seco y corto, como un clic.",
+        id: "tap",
+        name: || t!("app.preset_tap"),
+        description: || t!("app.preset_tap_description"),
         segments: &[seg(0.0, 0.08, 1.0, false)],
     },
     Preset {
-        name: "Pulso",
-        description: "Vibración sostenida a casi toda fuerza.",
+        id: "pulse",
+        name: || t!("app.preset_pulse"),
+        description: || t!("app.preset_pulse_description"),
         segments: &[seg(0.0, 0.7, 0.9, false)],
     },
     Preset {
-        name: "Doble",
-        description: "Dos toques rápidos, como una notificación.",
+        id: "double",
+        name: || t!("app.preset_double"),
+        description: || t!("app.preset_double_description"),
         segments: &[seg(0.0, 0.14, 1.0, false), seg(0.28, 0.14, 1.0, false)],
     },
     Preset {
-        name: "Latido",
-        description: "Lub-dub: fuerte y suave, dos veces.",
+        id: "heartbeat",
+        name: || t!("app.preset_heartbeat"),
+        description: || t!("app.preset_heartbeat_description"),
         segments: &[
             seg(0.0, 0.12, 1.0, false),
             seg(0.22, 0.18, 0.6, false),
@@ -93,13 +161,15 @@ const PRESETS: [Preset; 8] = [
         ],
     },
     Preset {
-        name: "Rampa",
-        description: "Crece de suave a máxima en 1.2 s.",
+        id: "ramp",
+        name: || t!("app.preset_ramp"),
+        description: || t!("app.preset_ramp_description"),
         segments: &[seg(0.0, 1.2, 1.0, true)],
     },
     Preset {
-        name: "Motor",
-        description: "Ráfagas cortas seguidas, como un motor.",
+        id: "engine",
+        name: || t!("app.preset_engine"),
+        description: || t!("app.preset_engine_description"),
         segments: &[
             seg(0.0, 0.06, 0.8, false),
             seg(0.1, 0.06, 0.8, false),
@@ -112,13 +182,15 @@ const PRESETS: [Preset; 8] = [
         ],
     },
     Preset {
-        name: "Impacto",
-        description: "Golpe fuerte que se apaga despacio.",
+        id: "impact",
+        name: || t!("app.preset_impact"),
+        description: || t!("app.preset_impact_description"),
         segments: &[seg(0.0, 0.06, 1.0, false), seg(0.06, 0.5, 0.35, false)],
     },
     Preset {
-        name: "Alarma",
-        description: "Tres avisos largos e insistentes.",
+        id: "alarm",
+        name: || t!("app.preset_alarm"),
+        description: || t!("app.preset_alarm_description"),
         segments: &[
             seg(0.0, 0.25, 1.0, false),
             seg(0.5, 0.25, 1.0, false),
@@ -140,7 +212,7 @@ struct TesterApp {
     preset: usize,
     playing: Option<(Instant, f32)>,
     trigger_drive: bool,
-    rumble_status: Option<(String, bool)>,
+    rumble_status: Option<RumbleStatus>,
     declared_hz: Option<f32>,
     guided: Guided,
     toasts: Vec<Toast>,
@@ -148,9 +220,9 @@ struct TesterApp {
     controller: crate::controller::Controller,
     /// The binding open in the map editor.
     map_edit: Option<controller_view::MapEdit>,
-    /// The «Uso» tab's period: today, week, month.
+    /// The Usage tab's period: today, week, month.
     usage_period: usize,
-    /// App names by bundle id, for the «Uso» tab.
+    /// App names by bundle id, for the Usage tab.
     app_names: std::collections::HashMap<String, String>,
     /// Claude Code hook status (configurations ready, total) and when it was read.
     hooks_checked: Option<(Instant, (usize, usize))>,
@@ -185,43 +257,43 @@ fn health(state: &InputState) -> (f32, Vec<(&'static str, Check, &'static str)>)
     };
     let checks = vec![
         (
-            "Todos los botones",
+            t!("app.check_all_buttons"),
             if buttons >= 1.0 {
                 Check::Pass
             } else {
                 Check::Pending
             },
-            "presiona cada botón",
+            t!("app.hint_press_each_button"),
         ),
         (
-            "Recorrido completo LT",
+            t!("app.check_full_travel_lt"),
             travel(state.lt.full_travel),
-            "aprieta LT hasta el fondo",
+            t!("app.hint_press_lt_fully"),
         ),
         (
-            "Recorrido completo RT",
+            t!("app.check_full_travel_rt"),
             travel(state.rt.full_travel),
-            "aprieta RT hasta el fondo",
+            t!("app.hint_press_rt_fully"),
         ),
         (
-            "Borde completo stick izq.",
+            t!("app.check_full_rim_left"),
             rim(state.left.weak_sectors()),
-            "gíralo pegado al borde",
+            t!("app.hint_rotate_along_rim"),
         ),
         (
-            "Borde completo stick der.",
+            t!("app.check_full_rim_right"),
             rim(state.right.weak_sectors()),
-            "gíralo pegado al borde",
+            t!("app.hint_rotate_along_rim"),
         ),
         (
-            "Sin drift stick izq.",
+            t!("app.check_no_drift_left"),
             drift(state.left.rest_offset),
-            "suéltalo 2 segundos",
+            t!("app.hint_release_two_seconds"),
         ),
         (
-            "Sin drift stick der.",
+            t!("app.check_no_drift_right"),
             drift(state.right.rest_offset),
-            "suéltalo 2 segundos",
+            t!("app.hint_release_two_seconds"),
         ),
     ];
     // Buttons always count (by share pressed); the rest only once measured.
@@ -267,11 +339,11 @@ impl TesterApp {
                 Ok(0) => {}
                 Ok(count) => state.push_log(
                     EventKind::System,
-                    format!("USB: {count} clon(es) Xbox 360 despertado(s)"),
+                    crate::i18n::plural("app.log_usb_woken", count),
                 ),
                 Err(error) => state.push_log(
                     EventKind::System,
-                    format!("USB: no se pudo despertar el control ({error})"),
+                    t!("app.log_usb_wake_failed", error = error),
                 ),
             }
         }
@@ -280,7 +352,7 @@ impl TesterApp {
             .map(|(_, pad)| pad.name().to_string())
             .collect();
         for name in names {
-            state.push_log(EventKind::System, format!("Conectado: {name}"));
+            state.push_log(EventKind::System, t!("app.connected", name = name));
             state.pad_name = Some(name);
         }
         let declared_hz = if demo {
@@ -344,7 +416,7 @@ impl TesterApp {
                 // Keep the controller mode thread at full speed while the window is in the background.
                 NSProcessInfo::processInfo().beginActivityWithOptions_reason(
                     NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
-                    &NSString::from_str("El control maneja el teclado y el mouse"),
+                    &NSString::from_str("The controller drives the keyboard and mouse"),
                 )
             },
         }
@@ -379,6 +451,11 @@ impl TesterApp {
         }
     }
 
+    /// The rumble status line in the current language, and whether it is good news.
+    fn rumble_line(&self) -> Option<(String, bool)> {
+        self.rumble_status.as_ref().map(RumbleStatus::line)
+    }
+
     fn toast(&mut self, text: String, ok: bool) {
         self.toasts.push(Toast {
             text,
@@ -391,7 +468,7 @@ impl TesterApp {
         if on && self.demo.is_none() {
             self.state.reset_measurements();
             self.demo = Some(Demo::new(&mut self.state));
-            self.toast("Modo demo: entrada simulada".into(), true);
+            self.toast(t!("app.toast_demo_on").into(), true);
         } else if !on && self.demo.is_some() {
             self.demo = None;
             self.state.reset_measurements();
@@ -401,7 +478,7 @@ impl TesterApp {
                 .gamepads()
                 .next()
                 .map(|(_, pad)| pad.name().to_string());
-            self.toast("Modo demo apagado".into(), true);
+            self.toast(t!("app.toast_demo_off").into(), true);
         }
     }
 
@@ -412,7 +489,7 @@ impl TesterApp {
             return;
         }
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
-        for (key, (tab, _)) in [
+        for (key, tab) in [
             Key::Num1,
             Key::Num2,
             Key::Num3,
@@ -429,7 +506,7 @@ impl TesterApp {
         }
         if pressed(Key::R) {
             self.state.reset_measurements();
-            self.toast("Mediciones reiniciadas".into(), true);
+            self.toast(t!("app.toast_measurements_reset").into(), true);
         }
         if pressed(Key::Space) && self.tab == Tab::Rumble {
             self.play_preset();
@@ -455,7 +532,7 @@ impl TesterApp {
             [rect.left_top(), rect.right_top()],
             Stroke::new(1.0_f32, BORDER),
         );
-        let hints = "1–6 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe";
+        let hints = t!("app.footer_hints");
         ui.painter().text(
             Pos2::new(rect.left() + 24.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -464,9 +541,9 @@ impl TesterApp {
             FAINT,
         );
         let mode = if self.demo.is_some() {
-            "modo demo"
+            t!("app.footer_demo_mode")
         } else {
-            "entrada cruda"
+            t!("app.footer_raw_input")
         };
         let version = ui.painter().text(
             Pos2::new(rect.right() - 24.0, rect.center().y),
@@ -495,10 +572,15 @@ impl TesterApp {
                 size,
             );
             let response = ui
-                .interact(chip, egui::Id::new(("language", lang.code())), Sense::click())
+                .interact(
+                    chip,
+                    egui::Id::new(("language", lang.code())),
+                    Sense::click(),
+                )
                 .on_hover_text(lang.name());
             if on {
-                ui.painter().rect_filled(chip, 6.0, ACCENT.gamma_multiply(0.35));
+                ui.painter()
+                    .rect_filled(chip, 6.0, ACCENT.gamma_multiply(0.35));
             } else if response.hovered() {
                 ui.painter().rect_filled(chip, 6.0, PANEL_HI);
             }
@@ -558,39 +640,38 @@ impl TesterApp {
             })
             .collect();
         let length = pattern_length(&segments);
-        let motor_name = match self.motor {
-            Motor::Both => "ambos motores",
-            Motor::Left => "motor izquierdo",
-            Motor::Right => "motor derecho",
-        };
         if self.demo.is_some() {
             self.playing = Some((Instant::now(), length));
-            self.rumble_status = Some((
-                "Modo demo: sin control real, solo se muestra la onda".into(),
-                true,
-            ));
+            self.rumble_status = Some(RumbleStatus::DemoOnly);
             return;
         }
         match self.rumble.play(&mut self.gilrs, self.motor, &segments) {
             Ok(()) => {
                 self.playing = Some((Instant::now(), length));
-                self.rumble_status = Some((
-                    format!(
-                        "{} · {motor_name} · {} %",
-                        preset.name,
-                        (self.strength * 100.0).round()
-                    ),
-                    true,
-                ));
+                self.rumble_status = Some(RumbleStatus::Playing {
+                    preset: self.preset,
+                    motor: self.motor,
+                    strength: self.strength,
+                });
                 self.state.push_log(
                     EventKind::Rumble,
-                    format!("{} en {motor_name}", preset.name),
+                    t!(
+                        "app.log_preset_played",
+                        preset = (preset.name)(),
+                        motor = motor_name(self.motor)
+                    ),
                 );
             }
             Err(error) => {
-                self.rumble_status = Some((error.clone(), false));
-                self.state
-                    .push_log(EventKind::Rumble, format!("Falló {}: {error}", preset.name));
+                self.state.push_log(
+                    EventKind::Rumble,
+                    t!(
+                        "app.log_preset_failed",
+                        preset = (preset.name)(),
+                        error = error
+                    ),
+                );
+                self.rumble_status = Some(RumbleStatus::Failed(error));
             }
         }
     }
@@ -627,7 +708,7 @@ impl TesterApp {
         painter.text(
             Pos2::new(mark.right() + 14.0, rect.center().y + 11.0),
             Align2::LEFT_CENTER,
-            "Diagnóstico de gamepads",
+            t!("app.tagline"),
             theme::regular(12.5),
             MUTED,
         );
@@ -639,10 +720,10 @@ impl TesterApp {
             Vec2::new(tabs_width, 36.0),
         );
         place(ui, tabs, |ui| {
-            let selected = TABS.iter().position(|(t, _)| *t == self.tab).unwrap_or(0);
-            let labels: Vec<&str> = TABS.iter().map(|(_, l)| *l).collect();
+            let selected = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
+            let labels: Vec<&str> = TABS.iter().map(|t| t.label()).collect();
             if let Some(i) = widgets::segmented(ui, &labels, selected, tabs_width) {
-                self.tab = TABS[i].0;
+                self.tab = TABS[i];
             }
         });
 
@@ -670,12 +751,18 @@ impl TesterApp {
                     })
                     .response;
                 response.on_hover_ui(|ui| {
-                    ui.label(RichText::new("Salud de lo ya medido").font(theme::semibold(13.0)));
+                    ui.label(
+                        RichText::new(t!("app.health_tooltip_title")).font(theme::semibold(13.0)),
+                    );
                     for (label, check, hint) in &checks {
                         let (mark, color, note) = match check {
                             Check::Pass => ("●", GREEN, String::new()),
-                            Check::Fail => ("●", RED, "  · falla".to_string()),
-                            Check::Pending => ("○", MUTED, format!("  · pendiente: {hint}")),
+                            Check::Fail => ("●", RED, format!("  · {}", t!("app.health_failed"))),
+                            Check::Pending => (
+                                "○",
+                                MUTED,
+                                format!("  · {}", t!("app.health_pending", hint = hint)),
+                            ),
                         };
                         ui.label(RichText::new(format!("{mark}  {label}{note}")).color(color));
                     }
@@ -691,17 +778,17 @@ impl TesterApp {
                     |ui| {
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("SALUD")
+                            RichText::new(t!("app.health_heading"))
                                 .font(theme::semibold(10.5))
                                 .color(MUTED)
                                 .extra_letter_spacing(1.2),
                         );
                         let (text, color) = if failed > 0 {
-                            (format!("{failed} con falla"), RED)
+                            (t!("app.health_failed_count", count = failed), RED)
                         } else if pending > 0 {
-                            (format!("faltan {pending}"), AMBER)
+                            (t!("app.health_pending_count", count = pending), AMBER)
                         } else {
-                            ("todo probado".to_string(), GREEN)
+                            (t!("app.health_all_tested").to_string(), GREEN)
                         };
                         ui.label(RichText::new(text).font(theme::semibold(11.0)).color(color));
                     },
@@ -719,7 +806,7 @@ impl TesterApp {
                         format!("{}…", name.chars().take(19).collect::<String>()),
                     ),
                     Some(name) => (GREEN, name.clone()),
-                    None => (RED, "Esperando control…".into()),
+                    None => (RED, t!("app.waiting_for_pad").into()),
                 };
                 widgets::pill(ui, dot, &name);
             },
@@ -733,7 +820,7 @@ impl TesterApp {
         let mut start_demo = false;
         let mut start_guided = false;
         place(ui, main, |ui| {
-            widgets::card(ui, main.size(), "Control en vivo", |ui| {
+            widgets::card(ui, main.size(), t!("app.card_live_pad"), |ui| {
                 let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                 draw::controller(
                     ui.painter(),
@@ -749,15 +836,24 @@ impl TesterApp {
                     let panel = Rect::from_center_size(rect.center(), Vec2::new(440.0, 230.0));
                     place(ui, panel, |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("Conecta un control").font(theme::heavy(26.0)));
+                            ui.label(
+                                RichText::new(t!("app.connect_a_pad")).font(theme::heavy(26.0)),
+                            );
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new("Por USB o Bluetooth. Los clones de Xbox 360 se despiertan solos en Mac. Al conectarlo, aparece aquí y se ilumina lo que presiones.")
+                                RichText::new(t!("app.connect_a_pad_body"))
                                     .font(theme::regular(14.0))
                                     .color(MUTED),
                             );
                             ui.add_space(14.0);
-                            if widgets::primary_button(ui, "Ver con un control simulado", Vec2::new(260.0, 42.0), ACCENT).clicked() {
+                            if widgets::primary_button(
+                                ui,
+                                t!("app.try_simulated_pad"),
+                                Vec2::new(260.0, 42.0),
+                                ACCENT,
+                            )
+                            .clicked()
+                            {
                                 start_demo = true;
                             }
                         });
@@ -771,7 +867,7 @@ impl TesterApp {
                         ui.vertical_centered(|ui| {
                             if widgets::ghost_button(
                                 ui,
-                                "Hacer el diagnóstico guiado  ·  4",
+                                t!("app.start_guided"),
                                 Vec2::new(300.0, 38.0),
                             )
                             .clicked()
@@ -795,13 +891,13 @@ impl TesterApp {
             Vec2::new(side, top_h - 150.0 - GUTTER),
         );
         place(ui, buttons, |ui| {
-            widgets::card(ui, buttons.size(), "Prueba de botones", |ui| {
+            widgets::card(ui, buttons.size(), t!("app.card_button_test"), |ui| {
                 let seen = self.state.seen.len();
                 let total = Control::ALL.len();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{seen}")).font(theme::heavy(30.0)));
                     ui.label(
-                        RichText::new(format!("de {total} probados"))
+                        RichText::new(t!("app.buttons_tested_of", total = total))
                             .font(theme::regular(14.0))
                             .color(MUTED),
                     );
@@ -869,7 +965,7 @@ impl TesterApp {
             Vec2::new(side, 150.0),
         );
         place(ui, triggers, |ui| {
-            widgets::card(ui, triggers.size(), "Gatillos", |ui| {
+            widgets::card(ui, triggers.size(), t!("app.card_triggers"), |ui| {
                 for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -897,7 +993,7 @@ impl TesterApp {
 
         let stream = Rect::from_min_max(Pos2::new(area.left(), main.bottom() + GUTTER), area.max);
         place(ui, stream, |ui| {
-            widgets::card(ui, stream.size(), "Flujo de eventos", |ui| {
+            widgets::card(ui, stream.size(), t!("app.card_event_stream"), |ui| {
                 self.event_stream(ui)
             });
         });
@@ -905,10 +1001,7 @@ impl TesterApp {
 
     fn event_stream(&self, ui: &mut Ui) {
         if self.state.log.is_empty() {
-            widgets::faint_text(
-                ui,
-                "Presiona cualquier botón: cada evento aparece aquí con su tiempo y su código.",
-            );
+            widgets::faint_text(ui, t!("app.event_stream_empty"));
             return;
         }
         egui::ScrollArea::vertical()
@@ -923,9 +1016,9 @@ impl TesterApp {
                                 .color(FAINT),
                         );
                         let (tag, color) = match entry.kind {
-                            EventKind::Button => ("BOTÓN", ACCENT),
-                            EventKind::System => ("SISTEMA", CYAN),
-                            EventKind::Rumble => ("VIBRACIÓN", AMBER),
+                            EventKind::Button => (t!("app.event_tag_button"), ACCENT),
+                            EventKind::System => (t!("app.event_tag_system"), CYAN),
+                            EventKind::Rumble => (t!("app.event_tag_rumble"), AMBER),
                         };
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::new(78.0, 20.0), Sense::hover());
@@ -949,9 +1042,12 @@ impl TesterApp {
         let stick_w = (area.width() - side - 2.0 * GUTTER) / 2.0;
         let now = Instant::now();
         let mut reset = false;
-        for (i, (title, color)) in [("Stick izquierdo", ACCENT), ("Stick derecho", CYAN)]
-            .iter()
-            .enumerate()
+        for (i, (title, color)) in [
+            (t!("app.card_left_stick"), ACCENT),
+            (t!("app.card_right_stick"), CYAN),
+        ]
+        .iter()
+        .enumerate()
         {
             let rect = Rect::from_min_size(
                 area.min + Vec2::new((stick_w + GUTTER) * i as f32, 0.0),
@@ -975,60 +1071,83 @@ impl TesterApp {
                     });
                     ui.add_space(6.0);
                     let rim = match analyzer.weak_sectors() {
-                        Some(0) => ("llega al tope en todo el giro".to_string(), GREEN),
-                        Some(weak) => (format!("{weak} zona(s) sin llegar al tope"), RED),
+                        Some(0) => (t!("app.rim_complete").to_string(), GREEN),
+                        Some(weak) => (crate::i18n::plural("app.rim_weak_zones", weak), RED),
                         None => (
-                            format!(
-                                "gira pegado al borde · {:.0} %",
-                                analyzer.coverage() * 100.0
+                            t!(
+                                "app.rim_in_progress",
+                                coverage = format!("{:.0}", analyzer.coverage() * 100.0)
                             ),
                             MUTED,
                         ),
                     };
-                    widgets::stat_row(ui, "Borde", &rim.0, rim.1);
+                    widgets::stat_row(ui, t!("app.stat_rim"), &rim.0, rim.1);
                     let shape = match (analyzer.circularity_error(), analyzer.squareness()) {
                         (Some(error), Some(ratio)) => {
                             let kind = if ratio > 1.2 {
-                                "cuadrada"
+                                t!("app.shape_square")
                             } else if ratio > 1.08 {
-                                "intermedia"
+                                t!("app.shape_in_between")
                             } else {
-                                "circular"
+                                t!("app.shape_circular")
                             };
-                            (format!("{kind} · {error:.1} % vs. círculo"), TEXT)
+                            (
+                                t!(
+                                    "app.shape_vs_circle",
+                                    kind = kind,
+                                    error = format!("{error:.1}")
+                                ),
+                                TEXT,
+                            )
                         }
                         _ => ("—".to_string(), MUTED),
                     };
-                    widgets::stat_row(ui, "Forma de salida", &shape.0, shape.1);
+                    widgets::stat_row(ui, t!("app.stat_output_shape"), &shape.0, shape.1);
                     let drift = analyzer
                         .rest_offset
-                        .map_or(("suelta el stick…".into(), MUTED), |o| {
+                        .map_or((t!("app.release_the_stick").into(), MUTED), |o| {
                             (format!("{o:.3}"), if o < 0.12 { GREEN } else { RED })
                         });
-                    widgets::stat_row(ui, "Drift en reposo", &drift.0, drift.1);
+                    widgets::stat_row(ui, t!("app.stat_rest_drift"), &drift.0, drift.1);
                     let deadzone = analyzer
                         .suggested_deadzone()
                         .map_or(("—".into(), MUTED), |d| {
                             (format!("{:.0} %", d * 100.0), AMBER)
                         });
-                    widgets::stat_row(ui, "Zona muerta sugerida", &deadzone.0, deadzone.1);
+                    widgets::stat_row(
+                        ui,
+                        t!("app.stat_suggested_deadzone"),
+                        &deadzone.0,
+                        deadzone.1,
+                    );
                     let v = analyzer.position;
                     let resolution = analyzer.resolution_steps().map_or(
-                        ("mueve el stick…".into(), MUTED),
+                        (t!("app.move_the_stick").into(), MUTED),
                         |steps| {
                             let bits = (steps as f32).log2().round();
                             (
-                                format!("≈ {steps} pasos ({bits:.0} bits)"),
+                                t!(
+                                    "app.resolution_steps",
+                                    steps = steps,
+                                    bits = format!("{bits:.0}")
+                                ),
                                 if steps >= 1000 { GREEN } else { TEXT },
                             )
                         },
                     );
-                    widgets::stat_row(ui, "Resolución por eje", &resolution.0, resolution.1);
-                    widgets::stat_row(ui, "Posición", &format!("{:+.3}  {:+.3}", v.x, v.y), TEXT);
-                    widgets::faint_text(
+                    widgets::stat_row(
                         ui,
-                        "Valores crudos, sin zona muerta ni filtro de temblor. Una salida cuadrada es normal en clones: no es un defecto.",
+                        t!("app.stat_axis_resolution"),
+                        &resolution.0,
+                        resolution.1,
                     );
+                    widgets::stat_row(
+                        ui,
+                        t!("app.stat_position"),
+                        &format!("{:+.3}  {:+.3}", v.x, v.y),
+                        TEXT,
+                    );
+                    widgets::faint_text(ui, t!("app.raw_values_note"));
                 });
             });
         }
@@ -1042,15 +1161,15 @@ impl TesterApp {
             Vec2::new(side, column.height() - rate_h - GUTTER),
         );
         place(ui, triggers, |ui| {
-            widgets::card(ui, triggers.size(), "Recorrido de gatillos", |ui| {
+            widgets::card(ui, triggers.size(), t!("app.card_trigger_travel"), |ui| {
                 for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(label).font(theme::semibold(14.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (text, color) = if trigger.full_travel {
-                                ("recorrido completo", GREEN)
+                                (t!("app.trigger_full_travel"), GREEN)
                             } else {
-                                ("apriétalo a fondo", MUTED)
+                                (t!("app.trigger_press_fully"), MUTED)
                             };
                             ui.label(RichText::new(text).font(theme::regular(12.5)).color(color));
                         });
@@ -1064,7 +1183,7 @@ impl TesterApp {
                     );
                     widgets::stat_row(
                         ui,
-                        "Máximo alcanzado",
+                        t!("app.stat_peak_reached"),
                         &format!("{:.0} %", trigger.peak * 100.0),
                         TEXT,
                     );
@@ -1073,17 +1192,14 @@ impl TesterApp {
                 ui.add_space(4.0);
                 if widgets::ghost_button(
                     ui,
-                    "Reiniciar mediciones",
+                    t!("app.reset_measurements"),
                     Vec2::new(ui.available_width(), 38.0),
                 )
                 .clicked()
                 {
                     reset = true;
                 }
-                widgets::faint_text(
-                    ui,
-                    "La línea blanca marca el máximo. Un gatillo sano llega al 100 %.",
-                );
+                widgets::faint_text(ui, t!("app.trigger_travel_note"));
             });
         });
         let rate = Rect::from_min_size(
@@ -1091,7 +1207,7 @@ impl TesterApp {
             Vec2::new(side, rate_h),
         );
         place(ui, rate, |ui| {
-            widgets::card(ui, rate.size(), "Tasa de entrada", |ui| {
+            widgets::card(ui, rate.size(), t!("app.card_input_rate"), |ui| {
                 let peak = self.state.rate.peak;
                 ui.horizontal(|ui| {
                     ui.label(
@@ -1099,16 +1215,15 @@ impl TesterApp {
                             .font(theme::heavy(40.0)),
                     );
                     ui.label(
-                        RichText::new("Hz máx.")
+                        RichText::new(t!("app.hz_max"))
                             .font(theme::semibold(16.0))
                             .color(MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let now = self
-                            .state
-                            .rate
-                            .hz()
-                            .map_or("— ahora".into(), |h| format!("{h:.0} ahora"));
+                        let now = self.state.rate.hz().map_or_else(
+                            || t!("app.rate_now", hz = "—"),
+                            |h| t!("app.rate_now", hz = format!("{h:.0}")),
+                        );
                         ui.label(RichText::new(now).font(theme::mono(13.0)).color(MUTED));
                     });
                 });
@@ -1122,12 +1237,14 @@ impl TesterApp {
                     CYAN,
                 );
                 if let Some(declared) = self.declared_hz {
-                    widgets::stat_row(ui, "Declarado por USB", &format!("{declared:.0} Hz"), CYAN);
+                    widgets::stat_row(
+                        ui,
+                        t!("app.stat_usb_declared"),
+                        &format!("{declared:.0} Hz"),
+                        CYAN,
+                    );
                 }
-                widgets::faint_text(
-                    ui,
-                    "El control solo avisa cuando algo cambia: gira un stick rápido y sin parar para medir el máximo real.",
-                );
+                widgets::faint_text(ui, t!("app.input_rate_note"));
             });
         });
         if reset {
@@ -1140,20 +1257,24 @@ impl TesterApp {
         let left = Rect::from_min_size(area.min, Vec2::new(left_w, area.height()));
         let mut play = false;
         place(ui, left, |ui| {
-            widgets::card(ui, left.size(), "Patrones", |ui| {
+            widgets::card(ui, left.size(), t!("app.card_patterns"), |ui| {
                 let motor_index = match self.motor {
                     Motor::Both => 0,
                     Motor::Left => 1,
                     Motor::Right => 2,
                 };
                 ui.label(
-                    RichText::new("Motor")
+                    RichText::new(t!("app.motor"))
                         .font(theme::semibold(13.0))
                         .color(MUTED),
                 );
                 if let Some(i) = widgets::segmented(
                     ui,
-                    &["Ambos", "Izquierdo · grande", "Derecho · chico"],
+                    &[
+                        t!("app.motor_both"),
+                        t!("app.motor_left_large"),
+                        t!("app.motor_right_small"),
+                    ],
                     motor_index,
                     ui.available_width(),
                 ) {
@@ -1162,7 +1283,7 @@ impl TesterApp {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Fuerza")
+                        RichText::new(t!("app.strength"))
                             .font(theme::semibold(13.0))
                             .color(MUTED),
                     );
@@ -1200,7 +1321,7 @@ impl TesterApp {
                             ui.painter().text(
                                 rect.left_top() + Vec2::new(14.0, 14.0),
                                 Align2::LEFT_TOP,
-                                preset.name,
+                                (preset.name)(),
                                 theme::semibold(14.5),
                                 TEXT,
                             );
@@ -1241,7 +1362,7 @@ impl TesterApp {
                             }
                         }
                     });
-                widgets::faint_text(ui, "Toca un patrón para sentirlo en el control.");
+                widgets::faint_text(ui, t!("app.patterns_note"));
             });
         });
 
@@ -1249,10 +1370,10 @@ impl TesterApp {
         let stage_h = 330.0;
         let stage = Rect::from_min_size(right.min, Vec2::new(right.width(), stage_h));
         place(ui, stage, |ui| {
-            widgets::card(ui, stage.size(), "Reproducción", |ui| {
+            widgets::card(ui, stage.size(), t!("app.card_playback"), |ui| {
                 let preset = &PRESETS[self.preset];
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(preset.name).font(theme::heavy(26.0)));
+                    ui.label(RichText::new((preset.name)()).font(theme::heavy(26.0)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("{:.2} s", pattern_length(preset.segments)))
@@ -1262,7 +1383,7 @@ impl TesterApp {
                     });
                 });
                 ui.label(
-                    RichText::new(preset.description)
+                    RichText::new((preset.description)())
                         .font(theme::regular(14.0))
                         .color(MUTED),
                 );
@@ -1283,18 +1404,18 @@ impl TesterApp {
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, "Reproducir", Vec2::new(150.0, 40.0), ACCENT)
+                    if widgets::primary_button(ui, t!("app.play"), Vec2::new(150.0, 40.0), ACCENT)
                         .clicked()
                     {
                         play = true;
                     }
-                    if widgets::ghost_button(ui, "Detener", Vec2::new(110.0, 40.0)).clicked() {
+                    if widgets::ghost_button(ui, t!("app.stop"), Vec2::new(110.0, 40.0)).clicked() {
                         self.rumble.stop_all();
                         self.playing = None;
-                        self.rumble_status = Some(("Detenido".into(), true));
+                        self.rumble_status = Some(RumbleStatus::Stopped);
                     }
                 });
-                if let Some((text, ok)) = &self.rumble_status {
+                if let Some((text, ok)) = &self.rumble_line() {
                     ui.label(
                         RichText::new(text)
                             .font(theme::regular(12.5))
@@ -1306,20 +1427,16 @@ impl TesterApp {
 
         let drive = Rect::from_min_max(Pos2::new(right.left(), stage.bottom() + GUTTER), right.max);
         place(ui, drive, |ui| {
-            widgets::card(ui, drive.size(), "Gatillos a motores", |ui| {
+            widgets::card(ui, drive.size(), t!("app.card_triggers_to_motors"), |ui| {
                 let before = self.trigger_drive;
-                widgets::toggle(
-                    ui,
-                    &mut self.trigger_drive,
-                    "LT mueve el motor izquierdo y RT el derecho",
-                );
+                widgets::toggle(ui, &mut self.trigger_drive, t!("app.triggers_drive_motors"));
                 if before && !self.trigger_drive {
                     self.rumble.stop_all();
                 }
                 ui.add_space(4.0);
                 for (label, value) in [
-                    ("Izquierdo", self.state.lt.value),
-                    ("Derecho", self.state.rt.value),
+                    (t!("app.motor_left"), self.state.lt.value),
+                    (t!("app.motor_right"), self.state.rt.value),
                 ] {
                     let level = if self.trigger_drive { value } else { 0.0 };
                     widgets::stat_row(
@@ -1333,9 +1450,8 @@ impl TesterApp {
                 ui.add_space(10.0);
                 let caps = &self.capabilities;
                 let motors = match caps.motors {
-                    0 => "Sin vibración".to_string(),
-                    1 => "1 motor".to_string(),
-                    n => format!("{n} motores"),
+                    0 => t!("app.no_rumble").to_string(),
+                    n => crate::i18n::plural("app.motors", usize::from(n)),
                 };
                 ui.horizontal_wrapped(|ui| {
                     widgets::pill(ui, if caps.motors > 0 { GREEN } else { RED }, &motors);
@@ -1343,7 +1459,11 @@ impl TesterApp {
                         widgets::pill(
                             ui,
                             if light { GREEN } else { FAINT },
-                            if light { "Luz" } else { "Sin luz" },
+                            if light {
+                                t!("app.light")
+                            } else {
+                                t!("app.no_light")
+                            },
                         );
                     }
                     if let Some(battery) = caps.battery {
@@ -1351,9 +1471,9 @@ impl TesterApp {
                             ui,
                             if battery { GREEN } else { FAINT },
                             if battery {
-                                "Batería"
+                                t!("app.battery")
                             } else {
-                                "Batería: no informa"
+                                t!("app.battery_unreported")
                             },
                         );
                     }
@@ -1380,10 +1500,10 @@ impl eframe::App for TesterApp {
         if self.state.pad_name != self.last_pad {
             if let Some(name) = &self.state.pad_name {
                 if self.demo.is_none() {
-                    self.toast(format!("Conectado: {name}"), true);
+                    self.toast(t!("app.connected", name = name), true);
                 }
             } else if self.last_pad.is_some() {
-                self.toast("Control desconectado".into(), false);
+                self.toast(t!("app.pad_disconnected").into(), false);
             }
             self.last_pad = self.state.pad_name.clone();
         }
@@ -1431,13 +1551,13 @@ impl eframe::App for TesterApp {
             };
             let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
             let what = match event {
-                crate::claude_hooks::Event::Done => "Claude terminó",
-                crate::claude_hooks::Event::NeedsInput => "Claude te necesita",
-                crate::claude_hooks::Event::Resumed => "Claude sigue",
+                crate::claude_hooks::Event::Done => t!("app.claude_done"),
+                crate::claude_hooks::Event::NeedsInput => t!("app.claude_needs_you"),
+                crate::claude_hooks::Event::Resumed => t!("app.claude_resumed"),
             };
             let text = match result {
-                Ok(()) => format!("{what}: vibración"),
-                Err(error) => format!("{what}: no se pudo vibrar ({error})"),
+                Ok(()) => t!("app.log_claude_rumble", what = what),
+                Err(error) => t!("app.log_claude_rumble_failed", what = what, error = error),
             };
             self.state.push_log(EventKind::Rumble, text);
         }
@@ -1449,9 +1569,9 @@ impl eframe::App for TesterApp {
             .and_then(|mut s| s.toggled.take());
         if let Some(enabled) = toggled {
             let text = if enabled {
-                "Modo mando activo (Vista + Menú)"
+                t!("app.toast_controller_mode_on")
             } else {
-                "Modo mando apagado (Vista + Menú)"
+                t!("app.toast_controller_mode_off")
             };
             self.toast(text.into(), true);
         }
@@ -1566,8 +1686,9 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "precision" => Tab::Precision,
         "rumble" => Tab::Rumble,
         "guided" => Tab::Guided,
+        // `mando` and `uso` are the old Spanish names, still accepted.
         "controller" | "mando" => Tab::Controller,
-        "uso" | "usage" => Tab::Usage,
+        "usage" | "uso" => Tab::Usage,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))

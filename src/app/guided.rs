@@ -12,10 +12,6 @@ use crate::ui::theme::{
 };
 use crate::ui::{draw, widgets};
 
-/// The rumble step plays the heartbeat preset (`PRESETS[3]`): strong and soft, twice, on both
-/// motors.
-const HEARTBEAT_PRESET: usize = 3;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Step {
     Buttons,
@@ -419,7 +415,10 @@ impl TesterApp {
             }
             Step::Rumble => {
                 ui.add_space(body.height() * 0.08);
-                let preset = HEARTBEAT_PRESET.min(super::PRESETS.len() - 1);
+                let preset = super::PRESETS
+                    .iter()
+                    .position(|p| p.id == "heartbeat")
+                    .unwrap_or(1);
                 ui.horizontal(|ui| {
                     if widgets::primary_button(
                         ui,
@@ -433,7 +432,7 @@ impl TesterApp {
                         self.motor = Motor::Both;
                         self.play_preset();
                     }
-                    if let Some((text, ok)) = &self.rumble_status {
+                    if let Some((text, ok)) = &self.rumble_line() {
                         ui.label(
                             RichText::new(text)
                                 .font(theme::regular(13.0))

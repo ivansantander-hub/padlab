@@ -1,1 +1,14 @@
-{}
+{
+  "usage_none": "Today: no usage data yet",
+  "controller_mode": "Controller mode",
+  "show_actions": "Show every action on screen",
+  "claude_haptics": "Rumble when Claude finishes or needs you",
+  "open": "Open PadLab",
+  "open_at_login": "Open at login",
+  "quit": "Quit PadLab",
+  "status_active": "Active · {name}",
+  "status_waiting": "Active · waiting for the pad",
+  "status_off": "Controller mode off",
+  "home_not_found": "Home folder not found",
+  "login_needs_bundle": "Open PadLab from PadLab.app to turn this on"
+}
