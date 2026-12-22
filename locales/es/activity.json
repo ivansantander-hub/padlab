@@ -1,1 +1,13 @@
-{}
+{
+  "action_claude_voice": "Voz de Claude",
+  "action_close": "Cerrar",
+  "action_jump_click": "Clic (modo salto)",
+  "action_switcher": "Switcher",
+  "device_keyboard": "Teclado",
+  "device_mouse": "Mouse",
+  "device_pad": "Control",
+  "device_trackpad": "Trackpad",
+  "device_voice": "Voz",
+  "today_line": "Hoy: {percent} % con control",
+  "today_switches": " · {rate} cambios de mano/h"
+}

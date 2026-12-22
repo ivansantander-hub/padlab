@@ -1,1 +1,13 @@
-{}
+{
+  "action_claude_voice": "Claude voice",
+  "action_close": "Close",
+  "action_jump_click": "Click (jump mode)",
+  "action_switcher": "Switcher",
+  "device_keyboard": "Keyboard",
+  "device_mouse": "Mouse",
+  "device_pad": "Controller",
+  "device_trackpad": "Trackpad",
+  "device_voice": "Voice",
+  "today_line": "Today: {percent} % with the controller",
+  "today_switches": " · {rate} hand switches/h"
+}

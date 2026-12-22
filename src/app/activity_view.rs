@@ -1,4 +1,4 @@
-//! The «Uso» tab: how much of your day goes through the keyboard, the trackpad, the mouse, the
+//! The usage tab: how much of your day goes through the keyboard, the trackpad, the mouse, the
 //! pad and your voice, and whether the pad is taking over (see [`crate::activity`]).
 
 use std::collections::HashMap;
@@ -10,7 +10,32 @@ use crate::activity::{self, BASELINE_DAYS, Day, Device, MIN_DAY, Source, Store};
 use crate::ui::theme::{self, ACCENT, AMBER, BLUE, CYAN, FAINT, GREEN, MUTED, TEXT, WELL};
 use crate::ui::widgets;
 
-const PERIODS: [&str; 3] = ["Hoy", "Semana", "Mes"];
+/// The period picker: today, the last 7 days, the last 30 days.
+fn periods() -> [&'static str; 3] {
+    [
+        t!("activity_view.period_today"),
+        t!("activity_view.period_week"),
+        t!("activity_view.period_month"),
+    ]
+}
+
+/// Short month names, January first.
+fn months() -> [&'static str; 12] {
+    [
+        t!("activity_view.month_jan"),
+        t!("activity_view.month_feb"),
+        t!("activity_view.month_mar"),
+        t!("activity_view.month_apr"),
+        t!("activity_view.month_may"),
+        t!("activity_view.month_jun"),
+        t!("activity_view.month_jul"),
+        t!("activity_view.month_aug"),
+        t!("activity_view.month_sep"),
+        t!("activity_view.month_oct"),
+        t!("activity_view.month_nov"),
+        t!("activity_view.month_dec"),
+    ]
+}
 const PINK: Color32 = Color32::from_rgb(236, 112, 178);
 /// Days on the trend chart.
 const TREND_DAYS: i64 = 30;
@@ -35,15 +60,16 @@ fn duration(seconds: f64) -> String {
     }
 }
 
-/// `2026-12-21` → `21 dic`.
+/// `2026-12-21` → `21 dic` (`Dec 21` in English).
 fn short_date(date: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
-    ];
     let mut parts = date.split('-').skip(1);
     let month: usize = parts.next().and_then(|m| m.parse().ok()).unwrap_or(1);
     let day: u32 = parts.next().and_then(|d| d.parse().ok()).unwrap_or(1);
-    format!("{day} {}", MONTHS[(month.clamp(1, 12)) - 1])
+    t!(
+        "activity_view.short_date",
+        day = day,
+        month = months()[month.clamp(1, 12) - 1]
+    )
 }
 
 fn percent(share: f64) -> String {
@@ -96,24 +122,31 @@ impl TesterApp {
             )
         };
         place(ui, card(0.0), |ui| {
-            widgets::card(ui, card(0.0).size(), "Cambios de mano", |ui| {
-                switches_card(ui, &store, &period, baseline.as_ref());
-            });
+            widgets::card(
+                ui,
+                card(0.0).size(),
+                t!("activity_view.hand_switches"),
+                |ui| {
+                    switches_card(ui, &store, &period, baseline.as_ref());
+                },
+            );
         });
         place(ui, card(1.0), |ui| {
-            widgets::card(ui, card(1.0).size(), "Tiempo ahorrado", |ui| {
+            widgets::card(ui, card(1.0).size(), t!("activity_view.time_saved"), |ui| {
                 let actions: u64 = period.actions.values().sum();
                 big(ui, &duration(period.saved), TEXT);
-                widgets::faint_text(
-                    ui,
-                    &format!("{actions} acciones del control · estimado con el modelo KLM"),
-                );
+                widgets::faint_text(ui, &t!("activity_view.actions_klm", count = actions));
             });
         });
         place(ui, card(2.0), |ui| {
-            widgets::card(ui, card(2.0).size(), "Control esta semana", |ui| {
-                week_card(ui, &week, &last_week);
-            });
+            widgets::card(
+                ui,
+                card(2.0).size(),
+                t!("activity_view.pad_this_week"),
+                |ui| {
+                    week_card(ui, &week, &last_week);
+                },
+            );
         });
 
         let bottom = row + cards_h + GUTTER;
@@ -125,18 +158,18 @@ impl TesterApp {
             Pos2::new(area.right(), area.bottom()),
         );
         place(ui, left, |ui| {
-            widgets::card(ui, left.size(), "% con control · media de 7 días", |ui| {
+            widgets::card(ui, left.size(), t!("activity_view.trend_title"), |ui| {
                 trend(ui, &store, &today, Vec2::new(left_w - 38.0, rest - 150.0));
                 ui.add_space(8.0);
                 source_line(ui, source);
             });
         });
         place(ui, right, |ui| {
-            widgets::card(ui, right.size(), "Por app", |ui| {
+            widgets::card(ui, right.size(), t!("activity_view.by_app"), |ui| {
                 self.apps(ui, &period, right.width() - 38.0);
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("ACCIONES DEL CONTROL")
+                    RichText::new(t!("activity_view.pad_actions"))
                         .font(theme::semibold(11.0))
                         .color(MUTED)
                         .extra_letter_spacing(1.2),
@@ -150,15 +183,18 @@ impl TesterApp {
     /// Title, period picker and the bar with each device's share.
     fn split(&mut self, ui: &mut Ui, period: &Day, width: f32) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Cómo usas tu Mac").font(theme::heavy(22.0)));
+            ui.label(RichText::new(t!("activity_view.how_you_use")).font(theme::heavy(22.0)));
             ui.add_space(14.0);
             ui.label(
-                RichText::new(format!("{} activo", duration(period.total())))
-                    .font(theme::semibold(14.0))
-                    .color(MUTED),
+                RichText::new(t!(
+                    "activity_view.active",
+                    duration = duration(period.total())
+                ))
+                .font(theme::semibold(14.0))
+                .color(MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(i) = widgets::segmented(ui, &PERIODS, self.usage_period, 270.0) {
+                if let Some(i) = widgets::segmented(ui, &periods(), self.usage_period, 270.0) {
                     self.usage_period = i;
                 }
             });
@@ -183,7 +219,7 @@ impl TesterApp {
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Aún no hay datos: PadLab empieza a contar desde ahora",
+                t!("activity_view.no_data"),
                 theme::regular(12.5),
                 FAINT,
             );
@@ -206,9 +242,13 @@ impl TesterApp {
             }
             ui.add_space(6.0);
             ui.label(
-                RichText::new(format!("{} teclas · {} clics", period.keys, period.clicks))
-                    .font(theme::regular(12.5))
-                    .color(FAINT),
+                RichText::new(t!(
+                    "activity_view.keys_clicks",
+                    keys = period.keys,
+                    clicks = period.clicks
+                ))
+                .font(theme::regular(12.5))
+                .color(FAINT),
             );
         });
     }
@@ -219,7 +259,7 @@ impl TesterApp {
         let mut apps: Vec<(&String, &[f64; 5])> = period.apps.iter().collect();
         apps.sort_by(|a, b| b.1.iter().sum::<f64>().total_cmp(&a.1.iter().sum::<f64>()));
         if apps.is_empty() {
-            widgets::faint_text(ui, "Aquí aparecerán las apps que más usas.");
+            widgets::faint_text(ui, t!("activity_view.apps_empty"));
             return;
         }
         for (bundle, seconds) in apps.into_iter().take(6) {
@@ -258,7 +298,11 @@ impl TesterApp {
                     x += w;
                 }
             }
-            let detail = format!("{} · {} ctrl", duration(total), percent(share(Device::Pad)));
+            let detail = t!(
+                "activity_view.app_detail",
+                duration = duration(total),
+                percent = percent(share(Device::Pad))
+            );
             p.text(
                 Pos2::new(bar.right() + 10.0, row.center().y),
                 Align2::LEFT_CENTER,
@@ -271,13 +315,11 @@ impl TesterApp {
                 ui.painter().text(
                     Pos2::new(row.right(), row.center().y),
                     Align2::RIGHT_CENTER,
-                    "mapear",
+                    t!("activity_view.map_hint"),
                     theme::semibold(12.0),
                     AMBER,
                 );
-                response.on_hover_text(
-                    "Aquí sigues usando sobre todo el trackpad o el mouse: un botón del control para lo que más haces en esta app te ahorraría ir a buscarlo.",
-                );
+                response.on_hover_text(t!("activity_view.map_hint_tooltip"));
             }
         }
     }
@@ -289,33 +331,48 @@ fn big(ui: &mut Ui, text: &str, color: Color32) {
 
 fn switches_card(ui: &mut Ui, store: &Store, period: &Day, baseline: Option<&Day>) {
     match period.switches_per_hour() {
-        Some(rate) => big(ui, &format!("{rate:.0} / hora"), TEXT),
+        Some(rate) => big(
+            ui,
+            &t!("activity_view.per_hour", rate = format!("{rate:.0}")),
+            TEXT,
+        ),
         None => big(ui, "—", FAINT),
     }
     let base_rate = baseline.and_then(Day::switches_per_hour);
     match (period.switches_per_hour(), base_rate) {
         (Some(rate), Some(base)) if base > 0.0 => {
             let change = (rate - base) / base;
-            let (word, tint) = if change <= 0.0 {
-                ("menos", GREEN)
+            let percent = format!("{:.0}", change.abs() * 100.0);
+            let base = format!("{base:.0}");
+            let (text, tint) = if change <= 0.0 {
+                (
+                    t!(
+                        "activity_view.below_baseline",
+                        percent = percent,
+                        base = base
+                    ),
+                    GREEN,
+                )
             } else {
-                ("más", AMBER)
+                (
+                    t!(
+                        "activity_view.above_baseline",
+                        percent = percent,
+                        base = base
+                    ),
+                    AMBER,
+                )
             };
-            ui.label(
-                RichText::new(format!(
-                    "{:.0} % {word} que tu línea base ({base:.0}/h)",
-                    change.abs() * 100.0
-                ))
-                .font(theme::semibold(12.5))
-                .color(tint),
-            );
+            ui.label(RichText::new(text).font(theme::semibold(12.5)).color(tint));
         }
         _ => {
             let have = store.days.values().filter(|d| d.total() >= MIN_DAY).count();
             widgets::faint_text(
                 ui,
-                &format!(
-                    "Teclado ↔ trackpad/mouse. La línea base se fija con tus primeros {BASELINE_DAYS} días ({have} de {BASELINE_DAYS})."
+                &t!(
+                    "activity_view.baseline_pending",
+                    days = BASELINE_DAYS,
+                    have = have
                 ),
             );
         }
@@ -326,16 +383,24 @@ fn week_card(ui: &mut Ui, week: &Day, last_week: &Day) {
     let now = week.share(Device::Pad) * 100.0;
     if last_week.total() < MIN_DAY {
         big(ui, &format!("{now:.0} %"), ACCENT);
-        widgets::faint_text(ui, "Sin semana anterior todavía para comparar.");
+        widgets::faint_text(ui, t!("activity_view.no_last_week"));
         return;
     }
     let before = last_week.share(Device::Pad) * 100.0;
     let delta = now - before;
     let tint = if delta >= 0.0 { GREEN } else { AMBER };
-    big(ui, &format!("{delta:+.0} pts"), tint);
+    big(
+        ui,
+        &t!("activity_view.points", delta = format!("{delta:+.0}")),
+        tint,
+    );
     widgets::faint_text(
         ui,
-        &format!("Esta semana {now:.0} % · la anterior {before:.0} %"),
+        &t!(
+            "activity_view.week_compare",
+            now = format!("{now:.0}"),
+            before = format!("{before:.0}")
+        ),
     );
 }
 
@@ -417,7 +482,7 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
         p.text(
             Pos2::new(x(i) + 4.0, plot.top()),
             Align2::LEFT_TOP,
-            "línea base",
+            t!("activity_view.baseline"),
             theme::regular(10.5),
             MUTED,
         );
@@ -453,7 +518,7 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
         p.text(
             plot.center(),
             Align2::CENTER_CENTER,
-            "La tendencia aparece después del primer día",
+            t!("activity_view.trend_empty"),
             theme::regular(12.5),
             FAINT,
         );
@@ -467,14 +532,14 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
             Stroke::new(1.0_f32, Color32::from_white_alpha(40)),
         );
         let text = match (daily[i], average[i]) {
-            (Some(d), Some(a)) => format!(
-                "{} · día {} · media {} · {}",
-                short_date(&dates[i]),
-                percent(d),
-                percent(a),
-                duration(days[i].total())
+            (Some(d), Some(a)) => t!(
+                "activity_view.hover_day",
+                date = short_date(&dates[i]),
+                day = percent(d),
+                average = percent(a),
+                duration = duration(days[i].total())
             ),
-            _ => format!("{} · sin uso", short_date(&dates[i])),
+            _ => t!("activity_view.hover_no_use", date = short_date(&dates[i])),
         };
         p.text(
             Pos2::new(plot.right(), plot.top()),
@@ -501,34 +566,42 @@ fn flush(p: &egui::Painter, run: &mut Vec<Pos2>) {
 /// How the keyboard and pointer are being read, and the privacy promise.
 fn source_line(ui: &mut Ui, source: Source) {
     ui.horizontal(|ui| match source {
-        Source::Devices => widgets::pill(ui, GREEN, "Leyendo teclado y trackpad físicos"),
+        Source::Devices => widgets::pill(ui, GREEN, t!("activity_view.source_devices")),
         Source::Approximate => {
-            widgets::pill(ui, AMBER, "Aproximado: falta «Monitorización de entrada»");
-            if widgets::ghost_button(ui, "Dar permiso", Vec2::new(120.0, 30.0)).clicked() {
+            widgets::pill(ui, AMBER, t!("activity_view.source_approximate"));
+            if widgets::ghost_button(
+                ui,
+                t!("activity_view.grant_permission"),
+                Vec2::new(120.0, 30.0),
+            )
+            .clicked()
+            {
                 activity::request_permission();
             }
         }
-        Source::Off => widgets::pill(ui, FAINT, "Arrancando…"),
+        Source::Off => widgets::pill(ui, FAINT, t!("activity_view.source_starting")),
     });
     ui.add_space(4.0);
-    widgets::faint_text(
-        ui,
-        "Solo se cuentan pulsaciones y tiempo, nunca qué tecla. Lo que el control escribe no cuenta como teclado. Todo queda en tu Mac.",
-    );
+    widgets::faint_text(ui, t!("activity_view.privacy"));
 }
 
 /// The pad actions used most in the period.
 fn actions(ui: &mut Ui, period: &Day) {
-    let mut list: Vec<(&String, &u64)> = period.actions.iter().collect();
-    list.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    // Old files stored built-in actions by their Spanish label: merge them with their id.
+    let mut merged: HashMap<&str, u64> = HashMap::new();
+    for (stored, n) in &period.actions {
+        *merged.entry(activity::action_id(stored)).or_default() += n;
+    }
+    let mut list: Vec<(&str, u64)> = merged.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     if list.is_empty() {
-        widgets::faint_text(ui, "Todavía ninguna en este periodo.");
+        widgets::faint_text(ui, t!("activity_view.actions_empty"));
         return;
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        for (label, n) in list.into_iter().take(10) {
-            widgets::pill(ui, ACCENT, &format!("{label} {n}"));
+        for (id, n) in list.into_iter().take(10) {
+            widgets::pill(ui, ACCENT, &format!("{} {n}", activity::action_name(id)));
         }
     });
 }

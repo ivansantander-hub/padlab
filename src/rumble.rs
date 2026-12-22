@@ -177,16 +177,14 @@ mod backend {
             if let Some(engine) = self.engines.get(&motor) {
                 return Ok(engine.clone());
             }
-            let controller = controller().ok_or("macOS todavía no ve el control")?;
+            let controller = controller().ok_or(t!("rumble.no_controller_yet"))?;
             // SAFETY: GameController / Core Haptics calls on the main thread with valid objects.
             let engine = unsafe {
-                let haptics = controller
-                    .haptics()
-                    .ok_or("este control no ofrece vibración")?;
+                let haptics = controller.haptics().ok_or(t!("rumble.no_haptics"))?;
                 // The binding gates this to iOS/tvOS, but macOS has had it since 11.0.
                 let engine: Option<Retained<CHHapticEngine>> =
                     objc2::msg_send![&*haptics, createEngineWithLocality: locality(motor)];
-                let engine = engine.ok_or("este control no ofrece ese motor")?;
+                let engine = engine.ok_or(t!("rumble.no_such_motor"))?;
                 engine
                     .startAndReturnError()
                     .map_err(|e| e.localizedDescription().to_string())?;
@@ -216,7 +214,7 @@ mod backend {
                     }
                 }
             }
-            Err("sin respuesta".into())
+            Err(t!("rumble.no_response").into())
         }
 
         pub fn set_gain(&mut self, _gilrs: &mut Gilrs, _motor: Motor, _level: f32) {}
@@ -307,7 +305,7 @@ mod backend {
         ) -> Result<(), String> {
             let ids = pads(gilrs);
             if ids.is_empty() {
-                return Err("ningún control conectado admite vibración".into());
+                return Err(t!("rumble.no_rumble_pad").into());
             }
             let ms = |seconds: f32| (seconds * 1000.0) as u32;
             let mut builder = EffectBuilder::new();

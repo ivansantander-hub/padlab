@@ -1,1 +1,7 @@
-{}
+{
+  "no_controller_yet": "macOS doesn't see the controller yet",
+  "no_haptics": "this controller has no rumble",
+  "no_response": "no response",
+  "no_rumble_pad": "no connected controller supports rumble",
+  "no_such_motor": "this controller doesn't have that motor"
+}

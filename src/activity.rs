@@ -1,5 +1,5 @@
 //! How much you use the keyboard, the trackpad, the mouse, the pad and your voice each day, and
-//! how that changes over the weeks — the «Uso» tab.
+//! how that changes over the weeks — the usage tab.
 //!
 //! - Only physical input counts: what PadLab itself types or moves for the pad is filtered out,
 //!   so the pad never shows up as keyboard or mouse.
@@ -65,13 +65,14 @@ impl Device {
         self as usize
     }
 
-    pub const fn label(self) -> &'static str {
+    /// The device's name in the interface language.
+    pub fn label(self) -> &'static str {
         match self {
-            Device::Keyboard => "Teclado",
-            Device::Trackpad => "Trackpad",
-            Device::Mouse => "Mouse",
-            Device::Pad => "Control",
-            Device::Voice => "Voz",
+            Device::Keyboard => t!("activity.device_keyboard"),
+            Device::Trackpad => t!("activity.device_trackpad"),
+            Device::Mouse => t!("activity.device_mouse"),
+            Device::Pad => t!("activity.device_pad"),
+            Device::Voice => t!("activity.device_voice"),
         }
     }
 
@@ -492,12 +493,42 @@ pub fn front(bundle: &str) {
     }
 }
 
-/// A pad action ran.
+/// Built-in pad actions, by the id stored in `activity.json`; older files stored their Spanish
+/// labels, which are read as the same action.
+const BUILT_IN_ACTIONS: [(&str, &str); 4] = [
+    ("close", "Cerrar"),
+    ("switcher", "Switcher"),
+    ("claude_voice", "Voz de Claude"),
+    ("jump_click", "Clic (modo salto)"),
+];
+
+/// The stored id of a built-in action (its English id, also for an old Spanish label), or the
+/// label itself for an action the user named.
+pub fn action_id(stored: &str) -> &str {
+    BUILT_IN_ACTIONS
+        .iter()
+        .find(|(id, legacy)| stored == *id || stored == *legacy)
+        .map_or(stored, |(id, _)| id)
+}
+
+/// How an action recorded under `stored` is shown: built-in actions in the interface language,
+/// the ones the user named as they were named.
+pub fn action_name(stored: &str) -> &str {
+    match action_id(stored) {
+        "close" => t!("activity.action_close"),
+        "switcher" => t!("activity.action_switcher"),
+        "claude_voice" => t!("activity.action_claude_voice"),
+        "jump_click" => t!("activity.action_jump_click"),
+        _ => stored,
+    }
+}
+
+/// A pad action ran; built-in actions are stored by their English id.
 pub fn action(label: &str, saved: f64) {
     let today = date(unix_now());
     if let Ok(mut shared) = SHARED.lock() {
         let day = shared.store.day(today);
-        *day.actions.entry(label.to_string()).or_default() += 1;
+        *day.actions.entry(action_id(label).to_string()).or_default() += 1;
         day.saved += saved.max(0.0);
     }
 }
@@ -518,9 +549,12 @@ pub fn today_line() -> Option<String> {
     if day.total() < 60.0 {
         return None;
     }
-    let mut line = format!("Hoy: {:.0} % con control", day.share(Device::Pad) * 100.0);
+    let mut line = t!(
+        "activity.today_line",
+        percent = format!("{:.0}", day.share(Device::Pad) * 100.0)
+    );
     if let Some(rate) = day.switches_per_hour() {
-        line.push_str(&format!(" · {rate:.0} cambios de mano/h"));
+        line.push_str(&t!("activity.today_switches", rate = format!("{rate:.0}")));
     }
     Some(line)
 }
@@ -778,6 +812,16 @@ mod tests {
         let base = store.baseline().expect("seven days");
         assert!((base.share(Device::Pad) - 600.0 / 4200.0).abs() < 1e-9);
         assert_eq!(store.baseline_end(), Some("2026-12-08"));
+    }
+
+    #[test]
+    fn old_spanish_action_labels_read_as_the_built_in_ids() {
+        assert_eq!(action_id("Cerrar"), "close");
+        assert_eq!(action_id("close"), "close");
+        assert_eq!(action_id("Clic (modo salto)"), "jump_click");
+        assert_eq!(action_id("Copiar"), "Copiar");
+        assert_eq!(action_name("Voz de Claude"), action_name("claude_voice"));
+        assert_eq!(action_name("Copiar"), "Copiar");
     }
 
     #[test]
