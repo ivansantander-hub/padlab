@@ -520,12 +520,48 @@ pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io:
         }
         let shown = shown.filter(|s| *s != place.size);
         Ok(Typed::Menu(crate::menu::Menu::follow(
-            terminal, screen, shown,
+            terminal, screen, shown, false,
         )))
     }
     #[cfg(not(unix))]
     {
         let _ = (place, text, shown);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// What a session is asking, to answer it here; `None` if its prompt is free. `shown` is as in
+/// [`type_in`].
+pub fn question(
+    place: &Place,
+    shown: Option<(u16, u16)>,
+) -> std::io::Result<Option<crate::menu::Menu>> {
+    #[cfg(unix)]
+    {
+        let (mut terminal, screen) = open(place)?;
+        let end = Instant::now() + OPENING;
+        let mut last = (String::new(), Instant::now());
+        loop {
+            std::thread::sleep(REPEAT * 3);
+            let (text, free) = screen.lock().map_or_else(
+                |_| (String::new(), false),
+                |s| (s.screen().contents(), Prompt::read(s.screen()).is_some()),
+            );
+            if text != last.0 {
+                last = (text, Instant::now());
+            } else if !text.trim().is_empty() && last.1.elapsed() > SETTLED {
+                let shown = shown.filter(|s| *s != place.size);
+                let menu = crate::menu::Menu::follow(terminal, screen, shown, true);
+                return Ok((!free).then_some(menu));
+            }
+            if Instant::now() > end || terminal.ended() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (place, shown);
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }

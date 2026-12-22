@@ -181,8 +181,12 @@
   "removed": "quitada",
   "hidden.one": "{count} oculta",
   "hidden.other": "{count} ocultas",
-  "show_away": "Ver ocultas",
-  "hide_away": "Ocultar",
+  "hidden_ones": "Ocultas",
+  "put_aside": "Ocultar",
+  "bring_back": "Recuperar",
+  "waiting_here": "Necesita una respuesta tuya: ábrela para dársela aquí.",
+  "looking": "Buscando lo que pregunta…",
+  "later": "Después",
   "copy_paste": "LT + Y copiar · LT + A pegar",
   "background_task": "tarea en segundo plano"
 }

@@ -82,6 +82,15 @@ impl Listed {
     }
 }
 
+/// Archives a conversation, or brings it back, with the mark `/resume` leaves.
+pub fn put_aside(file: &Path, archived: bool) -> std::io::Result<()> {
+    let folder = file.with_extension("");
+    std::fs::create_dir_all(&folder)?;
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mark = serde_json::json!({"archived": archived, "at": at, "by": "cli"});
+    std::fs::write(folder.join("archived.json"), mark.to_string())
+}
+
 /// Whether it was put aside, and has not been used since.
 fn away(file: &Path, id: &str, at: u64, background: bool, listed: &Listed) -> Option<Away> {
     let mark = std::fs::read(file.with_extension("").join("archived.json")).ok();
@@ -778,6 +787,10 @@ mod tests {
         write("ffffffff-1", None, Some((true, after)));
         write("ffffffff-2", None, Some((true, before)));
         write("ffffffff-3", bg, Some((false, after)));
+        let by_us = [("aaaaaaaa-2", true), ("aaaaaaaa-3", false)].map(|(id, archived)| {
+            write(id, bg, None);
+            put_aside(&folder.join(format!("{id}.jsonl")), archived).is_ok()
+        });
         let mut list = list(std::slice::from_ref(&root));
         let unknown = Listed::of(&root.join("none")).has("aaaaaaaa-1");
         std::fs::remove_dir_all(&root).unwrap_or_default();
@@ -787,8 +800,11 @@ mod tests {
         let none = None;
         assert_eq!(
             away,
-            [removed, none, none, none, none, archived, none, none]
+            [
+                removed, archived, none, none, none, none, none, archived, none, none
+            ]
         );
+        assert_eq!(by_us, [true, true]);
         assert!(unknown, "without the list nothing is hidden");
     }
 }
