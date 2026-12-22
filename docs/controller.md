@@ -116,7 +116,8 @@ an option.
 
 **Links, code and pictures.** The conversation is drawn as it was meant: titles, lists, tables, code
 and pictures, both the ones you sent and the last ones Claude looked at. ← → choose what can be used
-in it, starting with what is in view, and A does what fits: opens a link in the browser, shows a
+in it, starting with what is in view; so does A, or pointing at it with the mouse. Then A (or RT, as
+a click, if you pointed at it) does what fits: opens a link in the browser, shows a
 file in its folder (it never runs it), copies a block of code whole, or enlarges a picture. LT + Y
 copies what is in focus; with nothing in focus, Claude's whole last answer. While a link is in
 focus its real address is shown, whatever its text says. B lets go. Pictures on the web are not
@@ -126,7 +127,8 @@ last line says the step it is in, and what you are reading further up stays in p
 kept as screenshots are: in a folder only you can read, for a day.
 
 **The mouse.** The right stick moves it also while the panel or the switcher is open, but not while
-it chooses a part of the screen. RT does not click there: it has its own use in both.
+it chooses a part of the screen. RT only clicks on what the mouse chose in a conversation: for the
+rest it has its own use in both.
 
 **Commands.** ☰ in a conversation lists Claude Code's «/» commands, your skills and plugins
 included: first the ones you use most (the switcher's frecency, over what you typed in every
