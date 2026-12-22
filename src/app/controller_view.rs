@@ -1,4 +1,4 @@
-//! The «Mando» tab: turn the pad into keyboard and mouse, pick a profile, see and edit every
+//! The «Controller» tab: turn the pad into keyboard and mouse, pick a profile, see and edit every
 //! binding (click a row to change it, «+ Añadir botón» to bind a free button).
 
 use std::time::Duration;
@@ -6,9 +6,9 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::{GUTTER, TesterApp, place};
+use crate::controller::{accessibility_granted, open_accessibility_settings};
 use crate::input::Control;
 use crate::keymap::{self, Act, Binding, KEYS, KINDS, Mod, Profile, RESERVED};
-use crate::mando::{accessibility_granted, open_accessibility_settings};
 use crate::ui::theme::{
     self, ACCENT, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL,
 };
@@ -478,19 +478,19 @@ impl TesterApp {
         }
     }
 
-    pub(super) fn mando_view(&mut self, ui: &mut Ui, area: Rect) {
-        let Ok(mut config) = self.mando.config.lock().map(|c| c.clone()) else {
+    pub(super) fn controller_view(&mut self, ui: &mut Ui, area: Rect) {
+        let Ok(mut config) = self.controller.config.lock().map(|c| c.clone()) else {
             return;
         };
         let status = self
-            .mando
+            .controller
             .status
             .lock()
             .map(|s| s.clone())
             .unwrap_or_default();
         let before = config.clone();
         let granted = accessibility_granted();
-        let mut profiles: Vec<Profile> = self.mando.profiles().as_ref().clone();
+        let mut profiles: Vec<Profile> = self.controller.profiles().as_ref().clone();
         let profiles_before = profiles.clone();
         config.profile = config.profile.min(profiles.len().saturating_sub(1));
 
@@ -822,7 +822,7 @@ impl TesterApp {
         }
 
         if profiles != profiles_before && !profiles.is_empty() {
-            self.mando.set_profiles(profiles);
+            self.controller.set_profiles(profiles);
         }
         if config.enabled != before.enabled
             || config.profile != before.profile
@@ -841,7 +841,7 @@ impl TesterApp {
                 self.toast(text.into(), true);
             }
             config.save();
-            if let Ok(mut shared) = self.mando.config.lock() {
+            if let Ok(mut shared) = self.controller.config.lock() {
                 *shared = config;
             }
         }

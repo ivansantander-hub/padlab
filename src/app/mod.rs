@@ -17,8 +17,8 @@ use crate::ui::{draw, widgets};
 const GUTTER: f32 = 16.0;
 
 mod activity_view;
+mod controller_view;
 mod guided;
-mod mando_view;
 mod report;
 mod switcher_view;
 #[cfg(target_os = "macos")]
@@ -32,7 +32,7 @@ enum Tab {
     Precision,
     Rumble,
     Guided,
-    Mando,
+    Controller,
     Usage,
 }
 
@@ -41,7 +41,7 @@ const TABS: [(Tab, &str); 6] = [
     (Tab::Precision, "Precisión"),
     (Tab::Rumble, "Vibración"),
     (Tab::Guided, "Diagnóstico"),
-    (Tab::Mando, "Mando"),
+    (Tab::Controller, "Mando"),
     (Tab::Usage, "Uso"),
 ];
 
@@ -145,16 +145,16 @@ struct TesterApp {
     guided: Guided,
     toasts: Vec<Toast>,
     last_pad: Option<String>,
-    mando: crate::mando::Mando,
+    controller: crate::controller::Controller,
     /// The binding open in the map editor.
-    map_edit: Option<mando_view::MapEdit>,
+    map_edit: Option<controller_view::MapEdit>,
     /// The «Uso» tab's period: today, week, month.
     usage_period: usize,
     /// App names by bundle id, for the «Uso» tab.
     app_names: std::collections::HashMap<String, String>,
     /// Claude Code hook status (configurations ready, total) and when it was read.
     hooks_checked: Option<(Instant, (usize, usize))>,
-    /// The menu bar icon; while it exists, closing the window hides it and the mando keeps going.
+    /// The menu bar icon; while it exists, closing the window hides it and the controller mode keeps going.
     #[cfg(target_os = "macos")]
     tray: Option<tray::Tray>,
     #[cfg(target_os = "macos")]
@@ -307,23 +307,23 @@ impl TesterApp {
             guided: Guided::default(),
             toasts: Vec::new(),
             last_pad: None,
-            mando: {
-                let mando = crate::mando::Mando::start();
+            controller: {
+                let controller = crate::controller::Controller::start();
                 if std::env::args().any(|a| {
                     matches!(
                         a.as_str(),
                         "--picker" | "--picker-open" | "--picker-letters"
                     )
                 }) {
-                    mando.preview_picker();
+                    controller.preview_picker();
                 }
                 if std::env::args().any(|a| a == "--hud") {
-                    mando.preview_hud();
+                    controller.preview_hud();
                 }
                 if std::env::args().any(|a| a == "--jump") {
-                    mando.preview_jump();
+                    controller.preview_jump();
                 }
-                mando
+                controller
             },
             map_edit: None,
             usage_period: 0,
@@ -341,7 +341,7 @@ impl TesterApp {
             #[cfg(target_os = "macos")]
             _no_app_nap: {
                 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
-                // Keep the mando thread at full speed while the window is in the background.
+                // Keep the controller mode thread at full speed while the window is in the background.
                 NSProcessInfo::processInfo().beginActivityWithOptions_reason(
                     NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
                     &NSString::from_str("El control maneja el teclado y el mouse"),
@@ -437,6 +437,13 @@ impl TesterApp {
         if pressed(Key::D) {
             self.set_demo(self.demo.is_none());
         }
+        if pressed(Key::L) {
+            let next = match crate::i18n::lang() {
+                crate::i18n::Lang::Es => crate::i18n::Lang::En,
+                crate::i18n::Lang::En => crate::i18n::Lang::Es,
+            };
+            crate::i18n::set_lang(next);
+        }
         if pressed(Key::E) {
             self.export_report();
         }
@@ -461,13 +468,47 @@ impl TesterApp {
         } else {
             "entrada cruda"
         };
-        ui.painter().text(
+        let version = ui.painter().text(
             Pos2::new(rect.right() - 24.0, rect.center().y),
             Align2::RIGHT_CENTER,
             format!("v{} · {mode}", env!("CARGO_PKG_VERSION")),
             theme::mono(11.5),
             FAINT,
         );
+        self.language_switch(ui, Pos2::new(version.left() - 18.0, rect.center().y));
+    }
+
+    /// ES · EN at the right of the footer (L switches too): the language of every text.
+    fn language_switch(&self, ui: &mut Ui, right_center: Pos2) {
+        let mut right = right_center.x;
+        for lang in crate::i18n::Lang::ALL.into_iter().rev() {
+            let on = crate::i18n::lang() == lang;
+            let label = lang.code().to_uppercase();
+            let galley = ui.painter().layout_no_wrap(
+                label,
+                theme::semibold(11.5),
+                if on { TEXT } else { FAINT },
+            );
+            let size = galley.size() + Vec2::new(14.0, 6.0);
+            let chip = Rect::from_min_size(
+                Pos2::new(right - size.x, right_center.y - size.y / 2.0),
+                size,
+            );
+            let response = ui
+                .interact(chip, egui::Id::new(("language", lang.code())), Sense::click())
+                .on_hover_text(lang.name());
+            if on {
+                ui.painter().rect_filled(chip, 6.0, ACCENT.gamma_multiply(0.35));
+            } else if response.hovered() {
+                ui.painter().rect_filled(chip, 6.0, PANEL_HI);
+            }
+            ui.painter()
+                .galley(chip.center() - galley.size() / 2.0, galley, TEXT);
+            if response.clicked() {
+                crate::i18n::set_lang(lang);
+            }
+            right = chip.left() - 4.0;
+        }
     }
 
     fn draw_toasts(&mut self, ctx: &egui::Context) {
@@ -1347,9 +1388,9 @@ impl eframe::App for TesterApp {
             self.last_pad = self.state.pad_name.clone();
         }
         self.shortcuts(ctx);
-        self.mando.reload_if_changed();
+        self.controller.reload_if_changed();
         let voice = self
-            .mando
+            .controller
             .status
             .lock()
             .ok()
@@ -1364,12 +1405,16 @@ impl eframe::App for TesterApp {
             let _ = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
         }
         let claude = self
-            .mando
+            .controller
             .status
             .lock()
             .ok()
             .and_then(|mut s| s.claude.take());
-        let haptics = self.mando.config.lock().is_ok_and(|c| c.claude_haptics);
+        let haptics = self
+            .controller
+            .config
+            .lock()
+            .is_ok_and(|c| c.claude_haptics);
         if let Some(event) = claude.filter(|_| haptics) {
             // Full strength so it is felt with the pad resting in the hands. Done: two long
             // pulses. Needs you: three shorter, quicker ones.
@@ -1397,7 +1442,7 @@ impl eframe::App for TesterApp {
             self.state.push_log(EventKind::Rumble, text);
         }
         let toggled = self
-            .mando
+            .controller
             .status
             .lock()
             .ok()
@@ -1431,20 +1476,24 @@ impl eframe::App for TesterApp {
                     Tab::Precision => self.precision(ui, area),
                     Tab::Rumble => self.rumble_view(ui, area),
                     Tab::Guided => self.guided_view(ui, area),
-                    Tab::Mando => self.mando_view(ui, area),
+                    Tab::Controller => self.controller_view(ui, area),
                     Tab::Usage => self.activity_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
         let (picker, jump, jump_target, hud) = self
-            .mando
+            .controller
             .status
             .lock()
             .map(|s| (s.picker.clone(), s.jump, s.jump_target, s.hud.clone()))
             .unwrap_or_default();
         switcher_view::show(ctx, picker.as_ref());
         switcher_view::show_jump(ctx, jump, jump_target);
-        let hud_on = self.mando.config.lock().is_ok_and(|c| c.hud && c.enabled);
+        let hud_on = self
+            .controller
+            .config
+            .lock()
+            .is_ok_and(|c| c.hud && c.enabled);
         // The switcher already says what is going on; the label would only cover it.
         if hud_on && picker.is_none() {
             switcher_view::show_hud(ctx, hud.as_ref());
@@ -1463,7 +1512,7 @@ impl TesterApp {
         }
     }
 
-    /// The menu bar icon: closing the window hides it (the mando keeps running), and the menu
+    /// The menu bar icon: closing the window hides it (the controller mode keeps running), and the menu
     /// switches the main settings or brings the window back.
     fn menu_bar(&mut self, ctx: &egui::Context) {
         let Some(tray) = self.tray.as_ref() else {
@@ -1474,7 +1523,7 @@ impl TesterApp {
             Self::show_window(ctx, false);
         }
         let mut config = self
-            .mando
+            .controller
             .config
             .lock()
             .map(|c| c.clone())
@@ -1483,7 +1532,7 @@ impl TesterApp {
         for command in tray.commands() {
             match command {
                 tray::Command::Open => Self::show_window(ctx, true),
-                tray::Command::ToggleMando => config.enabled = !config.enabled,
+                tray::Command::ToggleController => config.enabled = !config.enabled,
                 tray::Command::ToggleHud => config.hud = !config.hud,
                 tray::Command::ToggleHaptics => config.claude_haptics = !config.claude_haptics,
                 tray::Command::ToggleLogin => {
@@ -1502,7 +1551,7 @@ impl TesterApp {
             || config.claude_haptics != before.claude_haptics
         {
             config.save();
-            if let Ok(mut shared) = self.mando.config.lock() {
+            if let Ok(mut shared) = self.controller.config.lock() {
                 *shared = config.clone();
             }
         }
@@ -1517,7 +1566,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "precision" => Tab::Precision,
         "rumble" => Tab::Rumble,
         "guided" => Tab::Guided,
-        "mando" => Tab::Mando,
+        "controller" | "mando" => Tab::Controller,
         "uso" | "usage" => Tab::Usage,
         _ => Tab::Live,
     };

@@ -1,5 +1,5 @@
 //! The LB switcher panel and jump mode's cues: floating, always-on-top windows over every app,
-//! drawn from the state the mando thread keeps. They never take focus or the mouse.
+//! drawn from the state the controller mode thread keeps. They never take focus or the mouse.
 //!
 //! The panel follows console ("10-foot") and app-switcher conventions: one list you drill into
 //! (apps → windows, tabs or terminals) with a breadcrumb, big icons and two-line rows, a single

@@ -77,8 +77,8 @@ pub struct Entry {
     pub target: Target,
 }
 
-/// What the LB panel shows and where its selection is. Lives in the mando status so the UI can
-/// draw it; the mando thread moves the selection and the fetch threads fill `entries`.
+/// What the LB panel shows and where its selection is. Lives in the controller mode status so the UI can
+/// draw it; the controller mode thread moves the selection and the fetch threads fill `entries`.
 #[derive(Clone, Debug, Default)]
 pub struct Picker {
     pub apps: Vec<AppInfo>,

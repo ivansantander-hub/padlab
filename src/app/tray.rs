@@ -1,5 +1,5 @@
 //! PadLab in the menu bar: a pad icon with the main switches, so closing the window keeps the
-//! mando running, and an «open at login» item (a LaunchAgent that opens PadLab in the background).
+//! controller running, and an «open at login» item (a LaunchAgent that opens PadLab in the background).
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
@@ -11,7 +11,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 /// What the user picked in the menu.
 pub enum Command {
     Open,
-    ToggleMando,
+    ToggleController,
     ToggleHud,
     ToggleHaptics,
     ToggleLogin,
@@ -22,7 +22,7 @@ pub struct Tray {
     _icon: TrayIcon,
     status: MenuItem,
     usage: MenuItem,
-    mando: CheckMenuItem,
+    controller: CheckMenuItem,
     hud: CheckMenuItem,
     haptics: CheckMenuItem,
     login: CheckMenuItem,
@@ -35,7 +35,7 @@ impl Tray {
     pub fn new(ctx: &egui::Context) -> Option<Self> {
         let status = MenuItem::new("PadLab", false, None);
         let usage = MenuItem::new("Hoy: aún sin datos de uso", false, None);
-        let mando = CheckMenuItem::new("Modo mando", true, false, None);
+        let controller = CheckMenuItem::new("Modo mando", true, false, None);
         let hud = CheckMenuItem::new("Mostrar cada acción en pantalla", true, false, None);
         let haptics = CheckMenuItem::new(
             "Vibrar cuando Claude termina o te necesita",
@@ -51,7 +51,7 @@ impl Tray {
             &status,
             &usage,
             &PredefinedMenuItem::separator(),
-            &mando,
+            &controller,
             &hud,
             &haptics,
             &PredefinedMenuItem::separator(),
@@ -63,7 +63,7 @@ impl Tray {
         .ok()?;
         let ids: Vec<(tray_icon::menu::MenuId, fn() -> Command)> = vec![
             (open.id().clone(), || Command::Open),
-            (mando.id().clone(), || Command::ToggleMando),
+            (controller.id().clone(), || Command::ToggleController),
             (hud.id().clone(), || Command::ToggleHud),
             (haptics.id().clone(), || Command::ToggleHaptics),
             (login.id().clone(), || Command::ToggleLogin),
@@ -86,7 +86,7 @@ impl Tray {
             _icon: icon,
             status,
             usage,
-            mando,
+            controller,
             hud,
             haptics,
             login,
@@ -109,7 +109,7 @@ impl Tray {
     }
 
     /// Keeps the check marks and the status line in step with the settings.
-    pub fn sync(&self, config: &crate::mando::Config, pad: Option<&str>) {
+    pub fn sync(&self, config: &crate::controller::Config, pad: Option<&str>) {
         let status = match (config.enabled, pad) {
             (true, Some(name)) => format!("Activo · {name}"),
             (true, None) => "Activo · esperando el control".to_string(),
@@ -124,7 +124,7 @@ impl Tray {
             self.usage.set_text(usage);
         }
         for (item, on) in [
-            (&self.mando, config.enabled),
+            (&self.controller, config.enabled),
             (&self.hud, config.hud),
             (&self.haptics, config.claude_haptics),
             (&self.login, login_enabled()),

@@ -179,7 +179,7 @@ pub fn now() -> u64 {
 }
 
 fn file() -> Option<std::path::PathBuf> {
-    crate::mando::settings_dir().map(|d| d.join("usage.json"))
+    crate::controller::settings_dir().map(|d| d.join("usage.json"))
 }
 
 fn load() -> Usage {

@@ -160,7 +160,7 @@ fn read_message(text: &str) -> Option<(Event, Origin)> {
 }
 
 fn socket_path() -> Option<PathBuf> {
-    crate::mando::settings_dir().map(|d| d.join("claude.sock"))
+    crate::controller::settings_dir().map(|d| d.join("claude.sock"))
 }
 
 /// Which event a hook call stands for. A `Notification` payload says why it fired: the reminder

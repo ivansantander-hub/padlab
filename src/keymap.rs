@@ -377,7 +377,7 @@ pub fn default_profiles() -> Vec<Profile> {
 }
 
 fn path() -> Option<std::path::PathBuf> {
-    crate::mando::settings_dir().map(|d| d.join("profiles.json"))
+    crate::controller::settings_dir().map(|d| d.join("profiles.json"))
 }
 
 /// Where the map is saved (to open it in an editor).
@@ -505,7 +505,7 @@ pub fn key_label(name: &str) -> String {
 
 /// The key to press for a stored name. On macOS every key is a raw virtual key code: enigo's
 /// character lookup asks the input-source manager, which macOS only allows on the main thread
-/// (the mando engine runs on its own and crashed with a dispatch queue assertion).
+/// (the controller mode engine runs on its own and crashed with a dispatch queue assertion).
 pub fn to_key(name: &str) -> Option<enigo::Key> {
     use enigo::Key;
     let (_, _, code) = KEYS.iter().find(|(n, _, _)| *n == name)?;

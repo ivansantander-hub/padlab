@@ -423,7 +423,7 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
 });
 
 fn file() -> Option<std::path::PathBuf> {
-    crate::mando::settings_dir().map(|d| d.join("activity.json"))
+    crate::controller::settings_dir().map(|d| d.join("activity.json"))
 }
 
 fn load() -> Store {

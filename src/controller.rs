@@ -1,4 +1,4 @@
-//! "Modo mando": the pad drives the computer. Buttons become keys (with LT as a second layer), the
+//! "controller mode": the pad drives the computer. Buttons become keys (with LT as a second layer), the
 //! right stick moves the mouse, the left stick scrolls and RT clicks. It runs on its own thread
 //! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
 
@@ -62,14 +62,20 @@ pub fn settings_dir() -> Option<std::path::PathBuf> {
 
 impl Config {
     fn path() -> Option<std::path::PathBuf> {
+        settings_dir().map(|d| d.join("controller.json"))
+    }
+
+    /// The file older versions saved to; read once when `controller.json` does not exist yet.
+    fn legacy_path() -> Option<std::path::PathBuf> {
         settings_dir().map(|d| d.join("mando.json"))
     }
 
-    /// The settings saved last time (Modo mando on/off, profile, speeds), else the defaults.
+    /// The settings saved last time (controller mode on/off, profile, speeds), else the defaults.
     pub fn load() -> Self {
         let mut config = Self::default();
         let saved = Self::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
+            .or_else(|| Self::legacy_path().and_then(|p| std::fs::read_to_string(p).ok()))
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
         if let Some(v) = saved {
             if let Some(on) = v["enabled"].as_bool() {
@@ -147,7 +153,7 @@ pub struct Status {
 /// The button map shared with the engine; the app swaps in a new one after every edit.
 pub type SharedProfiles = Arc<Mutex<Arc<Vec<Profile>>>>;
 
-pub struct Mando {
+pub struct Controller {
     pub config: Arc<Mutex<Config>>,
     pub status: Arc<Mutex<Status>>,
     pub profiles: SharedProfiles,
@@ -155,7 +161,7 @@ pub struct Mando {
     profiles_seen: Mutex<(Option<std::time::SystemTime>, Instant)>,
 }
 
-impl Mando {
+impl Controller {
     pub fn start() -> Self {
         let config = Arc::new(Mutex::new(Config::load()));
         let status = Arc::new(Mutex::new(Status::default()));
@@ -166,7 +172,7 @@ impl Mando {
             Arc::clone(&profiles),
         );
         thread::Builder::new()
-            .name("mando".into())
+            .name("controller".into())
             .spawn(move || run(&c, &s, &p))
             .ok();
         crate::activity::start();
@@ -299,7 +305,7 @@ fn profiles_mtime() -> Option<std::time::SystemTime> {
 }
 
 /// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
-/// Modo mando stays quiet so a button does not act twice (in the game and as a key).
+/// controller mode stays quiet so a button does not act twice (in the game and as a key).
 const GAME_BUNDLES: &[&str] = &[
     "com.epicgames.UnrealEditor",
     "com.epicgames.",

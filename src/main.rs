@@ -5,16 +5,19 @@
 //! - `wake`: send the init request third-party Xbox 360 pads need on macOS, once;
 //! - `daemon`: keep watching USB and wake every such pad when it is plugged in.
 
+// `t!` (interface texts) must be declared before the modules that use it.
+#[macro_use]
+mod i18n;
 mod activity;
 mod analysis;
 mod app;
 mod claude_hooks;
+mod controller;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
 mod input;
 mod jump;
 mod keymap;
-mod mando;
 mod media;
 mod rumble;
 mod switcher;
@@ -35,6 +38,7 @@ fn flag_value(name: &str) -> Option<String> {
 }
 
 fn main() -> ExitCode {
+    i18n::init();
     match std::env::args().nth(1).as_deref() {
         Some("wake") => match wake::wake_all() {
             Ok(0) => {
@@ -161,7 +165,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|mando|uso] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
+                "usage: padlab [--demo] [--tab=live|precision|rumble|guided|controller|usage] | wake | daemon | hooks [install|uninstall] | notify <stop|notification>"
             );
             ExitCode::SUCCESS
         }
