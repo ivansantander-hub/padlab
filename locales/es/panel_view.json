@@ -168,6 +168,14 @@
   "scroll": "Bajar",
   "menu_hide": "Ocultar",
   "browser_hint": "LB oculta el panel para autorizar en el navegador · LT + A pega el código",
+  "agent_done": "Terminó",
+  "agent_stopped": "Detenido",
+  "see_agent": "Ver subagente",
+  "subagent": "subagente",
+  "copy_answer": "LT + Y copiar su respuesta",
+  "copy_its_answer": "Copiar respuesta",
+  "more_agents.one": "y {count} más",
+  "more_agents.other": "y {count} más",
   "copy_paste": "LT + Y copiar · LT + A pegar",
   "background_task": "tarea en segundo plano"
 }

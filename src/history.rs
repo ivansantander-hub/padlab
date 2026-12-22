@@ -21,6 +21,11 @@ pub enum Line {
         yours: bool,
         files: Vec<PathBuf>,
     },
+    /// The call that started a subagent, and what it was asked.
+    Agent {
+        call: String,
+        name: String,
+    },
 }
 
 /// A saved conversation.
@@ -172,13 +177,43 @@ pub fn read(file: &Path) -> Page {
     said.drain(..extra);
     save_pictures(&last, &said);
     let now = doing(&last);
-    Page::new(said, now)
+    Page::with_agents(
+        said,
+        now,
+        &crate::subagents::list(file),
+        // Its own are in its text; the rest belong to the main conversation.
+        !crate::subagents::is_one(file),
+    )
+}
+
+/// The step a subagent is in, and whether the last thing it said was its answer.
+pub fn progress(file: &Path) -> (Option<String>, bool) {
+    let Some((entries, _)) = tail(file, GLANCE[0]) else {
+        return (None, false);
+    };
+    let now = doing(&entries);
+    let last = entries.iter().rev().find(|e| {
+        let kind = e["type"].as_str().unwrap_or_default();
+        kind == "assistant" || kind == "user"
+    });
+    let text = |e: &Value| {
+        let last = e["message"]["content"].as_array().and_then(|b| b.last());
+        e["type"] == "assistant" && last.is_some_and(|b| b["type"] == "text")
+    };
+    (now, last.is_some_and(text))
+}
+
+/// Whether an entry belongs to a subagent and not to the conversation it is in.
+fn is_aside(entry: &Value, all: &[Value]) -> bool {
+    let aside = |e: &Value| e["isSidechain"].as_bool() == Some(true);
+    // In a subagent's own conversation they all do.
+    aside(entry) && !all.first().is_some_and(aside)
 }
 
 /// The step Claude is in, if the last thing it did was to use a tool.
 fn doing(entries: &[Value]) -> Option<String> {
     let last = entries.iter().rev().find(|e| {
-        e["isSidechain"].as_bool() != Some(true)
+        !is_aside(e, entries)
             && (e["type"] == "assistant" || (e["type"] == "user" && !said(e).is_empty()))
     })?;
     let blocks = last["message"]["content"].as_array()?;
@@ -341,7 +376,7 @@ fn lines(entries: &[Value]) -> Vec<Line> {
     let mut out = Vec::new();
     let mut work = Work::default();
     for e in entries {
-        if e["isSidechain"].as_bool() == Some(true)
+        if is_aside(e, entries)
             || e["isMeta"].as_bool() == Some(true)
             || e["isCompactSummary"].as_bool() == Some(true)
         {
@@ -358,6 +393,13 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                                 work.told(&mut out);
                                 out.push(Line::Claude(text));
                             }
+                        }
+                        Some("tool_use") if block["name"] == "Agent" || block["name"] == "Task" => {
+                            let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+                            let name = clean(&text(&block["input"]["description"]));
+                            work.told(&mut out);
+                            let call = text(&block["id"]);
+                            out.push(Line::Agent { call, name });
                         }
                         Some("tool_use") => {
                             work.add(block["name"].as_str().unwrap_or_default(), &block["input"]);

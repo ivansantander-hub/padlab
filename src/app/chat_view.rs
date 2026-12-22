@@ -9,12 +9,13 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2,
 };
 
-use super::panel_view::{empty, state_mark};
+use super::panel_view::{ago, empty, state_mark};
 use super::pictures::{self, Picture};
 use super::switcher_view::{elide, glide, legend};
 use crate::page::{Block, Message, Page, Span, Who};
 use crate::panel::{Chat, Viewer, page_id};
 use crate::sessions::State;
+use crate::subagents::{self, Agent};
 use crate::ui::theme::{
     self, ACCENT, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
 };
@@ -32,6 +33,7 @@ enum Ink {
     Text(Pos2, Arc<Galley>, Color32),
     Box(Rect, CornerRadius, Color32, Color32),
     Picture(Rect, PathBuf),
+    State(Pos2, subagents::State),
 }
 
 /// A message ready to paint, from its own corner.
@@ -128,6 +130,13 @@ impl Sheet {
                 self.height += code.size().y;
                 self.inks.push(Ink::Text(Pos2::new(0.0, y), code, TEXT));
             }
+            Block::Agent(agent, thing) => self.agent(painter, agent, *thing, width),
+            Block::More(count) => {
+                let text = crate::i18n::plural("panel_view.more_agents", *count);
+                let more = painter.layout_no_wrap(text, theme::regular(12.5), MUTED);
+                self.height += more.size().y;
+                self.inks.push(Ink::Text(Pos2::new(14.0, y), more, MUTED));
+            }
             Block::Table(rows) => self.table(painter, rows, width),
             Block::Rule => {
                 let rect = Rect::from_min_size(Pos2::new(0.0, y + 3.0), Vec2::new(width, 1.0));
@@ -153,6 +162,43 @@ impl Sheet {
                 }
             }
         }
+    }
+
+    /// What it was asked and its kind; and under it, the step it is in or how it went.
+    fn agent(&mut self, painter: &Painter, agent: &Agent, thing: Option<usize>, width: f32) {
+        let y = self.height;
+        let rect = Rect::from_min_size(Pos2::new(0.0, y), Vec2::new(width.min(620.0), 54.0));
+        self.inks.push(Ink::Box(rect, ROUND, WELL, BORDER));
+        self.inks
+            .push(Ink::State(Pos2::new(24.0, y + 27.0), agent.state));
+        let line = |text: String, font, color| painter.layout_no_wrap(text, font, color);
+        let name = line(elide(&agent.name, 52), theme::semibold(14.0), TEXT);
+        let kind = line(elide(&agent.kind, 24), theme::semibold(12.0), FAINT);
+        let time = line(
+            ago(agent.time.as_millis() as u64),
+            theme::semibold(12.0),
+            MUTED,
+        );
+        let state = match agent.state {
+            subagents::State::Running => t!("panel_view.working"),
+            subagents::State::Done => t!("panel_view.agent_done"),
+            subagents::State::Stopped => t!("panel_view.agent_stopped"),
+        };
+        let step = agent.step.as_deref().unwrap_or(state);
+        let step = line(elide(step, 78), theme::regular(12.5), MUTED);
+        let beside = 44.0 + name.size().x + 10.0;
+        let right = rect.max.x - 14.0 - time.size().x;
+        self.inks
+            .push(Ink::Text(Pos2::new(44.0, y + 9.0), name, TEXT));
+        self.inks
+            .push(Ink::Text(Pos2::new(beside, y + 11.0), kind, FAINT));
+        self.inks
+            .push(Ink::Text(Pos2::new(right, y + 11.0), time, MUTED));
+        self.inks
+            .push(Ink::Text(Pos2::new(44.0, y + 30.0), step, MUTED));
+        self.things.extend(thing.map(|t| (t, rect)));
+        self.width = self.width.max(rect.width());
+        self.height += rect.height();
     }
 
     fn table(&mut self, painter: &Painter, rows: &[Vec<Vec<Span>>], width: f32) {
@@ -388,7 +434,7 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
     let bottom = view.max.y.min(view.min.y + total) + scroll;
     if working {
         let center = Pos2::new(view.min.x + 24.0, bottom - 16.0);
-        state_mark(ui, &painter, center, State::Working);
+        state_mark(&painter, center, State::Working);
         let mut text = t!("panel_view.working").to_string();
         if let Some(now) = &page.now {
             text = format!("{text} · {}", elide(now, 90));
@@ -471,6 +517,16 @@ pub(super) fn preview(painter: &Painter, text: &str, width: f32) -> Sheet {
     sheet
 }
 
+/// The mark of a subagent's state, as those of the sessions.
+fn mark(painter: &Painter, center: Pos2, state: subagents::State) {
+    let state = match state {
+        subagents::State::Running => State::Working,
+        subagents::State::Done => State::Done,
+        subagents::State::Stopped => State::Idle,
+    };
+    state_mark(painter, center, state);
+}
+
 pub(super) fn paint(painter: &Painter, sheet: &Sheet, corner: Pos2, focus: Option<usize>) {
     let by = corner.to_vec2();
     for ink in &sheet.inks {
@@ -483,6 +539,7 @@ pub(super) fn paint(painter: &Painter, sheet: &Sheet, corner: Pos2, focus: Optio
                 let rect = rect.translate(by);
                 painter.rect(rect, *radius, *fill, edge, StrokeKind::Inside);
             }
+            Ink::State(at, state) => mark(painter, *at + by, *state),
             Ink::Picture(rect, file) => {
                 let rect = rect.translate(by);
                 painter.rect_filled(rect, ROUND, WELL);
