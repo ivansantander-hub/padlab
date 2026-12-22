@@ -166,6 +166,8 @@
   "read_file": "Leer",
   "copy_all": "Copiar todo",
   "scroll": "Bajar",
+  "menu_hide": "Ocultar",
+  "browser_hint": "LB oculta el panel para autorizar en el navegador · LT + A pega el código",
   "copy_paste": "LT + Y copiar · LT + A pegar",
   "background_task": "tarea en segundo plano"
 }

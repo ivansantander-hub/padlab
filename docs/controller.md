@@ -138,8 +138,11 @@ account), then all from A to Z, with the same column of letters. A runs one and 
 the conversation; Y adds words to it by voice. `/model` shows its options; the one you choose is
 also the default for new sessions, as in Claude Code. The ones with a menu of their own
 (`/usage`, `/mcp`, `/config`…) show it here, as it is in the terminal: the stick or the d-pad are the
-arrows, A is Enter, X Space, RB Tab, LT and RT a page, and B Esc, which closes it. Leaving the panel
-closes it too.
+arrows, A is Enter, X Space, RB Tab, LT and RT a page, LT + A pastes, and B Esc, which closes it.
+LB hides the panel and leaves the menu open: LB twice comes back to it. When a menu asks you to
+authorize something in the browser (`/login`, `/mcp`), the panel hides by itself, a notice says how
+to come back, and another one when the browser is done. A menu nobody comes back to is closed after
+15 minutes.
 
 **Screenshots.** RT in a conversation takes the window behind, the whole screen, a part of it, or the
 last screenshot you saved. To choose a part, use it as a mouse: the right stick moves the cursor and

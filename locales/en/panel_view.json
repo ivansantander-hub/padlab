@@ -166,6 +166,8 @@
   "read_file": "Read",
   "copy_all": "Copy all",
   "scroll": "Scroll",
+  "menu_hide": "Hide",
+  "browser_hint": "LB hides the panel to authorize in the browser · LT + A pastes the code",
   "copy_paste": "LT + Y copy · LT + A paste",
   "background_task": "background task"
 }

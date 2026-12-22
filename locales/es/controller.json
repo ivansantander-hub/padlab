@@ -1,6 +1,9 @@
 {
   "preview_hud_enter": "Enter · enviar o aceptar",
   "preview_hud_tab": "Tab · autocompletar",
+  "aside": "dos veces: volver al menú de Claude",
+  "aside_browser": "dos veces: volver a Claude cuando autorices aquí",
+  "aside_done": "dos veces: Claude ya puede seguir",
   "claude_voice_listening": "Voz de Claude: escuchando",
   "claude_voice_stopped": "Voz de Claude: detenida",
   "mouse_position_failed": "no se pudo leer la posición del mouse",
