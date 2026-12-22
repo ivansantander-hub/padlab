@@ -12,12 +12,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # GitHub often has no free Apple silicon machines and cancels the job; Intel ones have their
+        # own queue. The program is still built for Apple silicon below.
+        os: [macos-15-intel, windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
@@ -26,10 +29,13 @@ jobs:
       - run: cargo clippy --release --all-targets -- -D warnings
       - run: cargo test --release
       - run: cargo build --release
+        if: runner.os != 'macOS'
+      - run: cargo build --release --target aarch64-apple-darwin
+        if: runner.os == 'macOS'
       - uses: actions/upload-artifact@v4
         with:
           name: padlab-${{ runner.os }}
           path: |
-            target/release/padlab
+            ${{ runner.os == 'macOS' && 'target/aarch64-apple-darwin/release/padlab' || 'target/release/padlab' }}
             target/release/padlab.exe
           if-no-files-found: ignore
