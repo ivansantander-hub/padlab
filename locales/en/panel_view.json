@@ -143,8 +143,10 @@
   "zone_draw": "Hold: draw the area",
   "erase_word": "Erase word",
   "paste": "Paste",
-  "copy": "Copy answer",
   "menu_move": "Move",
   "menu_space": "Space",
-  "menu_tab": "Tab"
+  "menu_tab": "Tab",
+  "capture_window": "Window",
+  "capture_screen": "Whole screen",
+  "copy_paste": "LT + Y copy · LT + A paste"
 }

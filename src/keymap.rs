@@ -78,10 +78,12 @@ pub enum Act {
     WindowCycle,
     /// Jump mode on or off: the d-pad jumps between clickable elements, A clicks.
     JumpMode,
+    /// Choose a part of the screen and copy it as a picture.
+    Screenshot,
 }
 
 /// The kinds of action, in the order the editor offers them: `(id, catalog key of its name)`.
-pub const KINDS: [(&str, &str); 12] = [
+pub const KINDS: [(&str, &str); 13] = [
     ("key", "keymap.kind_key"),
     ("seq", "keymap.kind_seq"),
     ("text", "keymap.kind_text"),
@@ -91,6 +93,7 @@ pub const KINDS: [(&str, &str); 12] = [
     ("app_switch", "keymap.kind_app_switch"),
     ("window_cycle", "keymap.kind_window_cycle"),
     ("jump", "keymap.kind_jump"),
+    ("screenshot", "keymap.kind_screenshot"),
     ("voice_toggle", "keymap.kind_voice_toggle"),
     ("dictation", "keymap.kind_dictation"),
     ("voice_control", "keymap.kind_voice_control"),
@@ -127,6 +130,7 @@ impl Act {
             Act::AppSwitch => "app_switch",
             Act::WindowCycle => "window_cycle",
             Act::JumpMode => "jump",
+            Act::Screenshot => "screenshot",
             Act::VoiceToggle => "voice_toggle",
             Act::Dictation => "dictation",
             Act::VoiceControl => "voice_control",
@@ -153,6 +157,7 @@ impl Act {
             "app_switch" => Act::AppSwitch,
             "window_cycle" => Act::WindowCycle,
             "jump" => Act::JumpMode,
+            "screenshot" => Act::Screenshot,
             "voice_toggle" => Act::VoiceToggle,
             "dictation" => Act::Dictation,
             "voice_control" => Act::VoiceControl,
@@ -203,7 +208,7 @@ fn chord_label_in(lang: Lang, key: &str, mods: &[Mod]) -> String {
 }
 
 /// The labels of the shipped bindings: `(id stored in profiles.json, catalog key)`.
-const LABELS: [(&str, &str); 26] = [
+const LABELS: [(&str, &str); 27] = [
     ("arrow_up", "keymap.label_arrow_up"),
     ("arrow_down", "keymap.label_arrow_down"),
     ("arrow_left", "keymap.label_arrow_left"),
@@ -222,6 +227,7 @@ const LABELS: [(&str, &str); 26] = [
     ("voice_control", "keymap.label_voice_control"),
     ("copy", "keymap.label_copy"),
     ("erase_word", "keymap.label_erase_word"),
+    ("screenshot", "keymap.label_screenshot"),
     ("ctrl_c_cancel", "keymap.label_ctrl_c_cancel"),
     ("approve_option_1", "keymap.label_approve_option_1"),
     ("page_up", "keymap.label_page_up"),
@@ -456,6 +462,14 @@ impl Profile {
         self.layer.splice(0..0, editing());
     }
 
+    /// Version 2 had no screenshots. LT + RT was the same as RT alone.
+    fn add_screenshot(&mut self) {
+        if self.is_preset() && !self.layer.iter().any(|b| b.control == Control::Rt) {
+            self.layer
+                .push(bind(Control::Rt, "screenshot", Act::Screenshot));
+        }
+    }
+
     pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
         let in_layer = if layer {
             self.layer.iter().find(|b| b.control == control)
@@ -522,7 +536,7 @@ fn arrows() -> Vec<Binding> {
     ]
 }
 
-/// Copy, paste and erase, on LT with the face buttons.
+/// Copy, paste, erase and take a screenshot, on LT.
 fn editing() -> Vec<Binding> {
     // By words, which terminals understand too. In other systems that is Ctrl+Backspace.
     let word = if cfg!(target_os = "macos") {
@@ -534,6 +548,7 @@ fn editing() -> Vec<Binding> {
         bind(Control::A, "paste", key("v", &[Mod::Primary])),
         bind(Control::Y, "copy", key("c", &[Mod::Primary])),
         bind(Control::X, "erase_word", key("backspace", &[word])),
+        bind(Control::Rt, "screenshot", Act::Screenshot),
     ]
 }
 
@@ -657,7 +672,7 @@ pub fn parse(text: &str) -> Option<Vec<Profile>> {
     read(text).map(|(profiles, _)| profiles)
 }
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The profiles in a file, and the version that wrote it.
 fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
@@ -666,6 +681,9 @@ fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
         profile.normalize();
         if saved.version < 2 {
             profile.gather_editing();
+        }
+        if saved.version < 3 {
+            profile.add_screenshot();
         }
     }
     (!saved.profiles.is_empty()).then_some((saved.profiles, saved.version))
@@ -913,6 +931,7 @@ mod tests {
             Control::Y,
             Control::Menu,
             Control::Rb,
+            Control::Rt,
         ] {
             assert_eq!(act(&new[0], control), act(&shipped[0], control));
         }

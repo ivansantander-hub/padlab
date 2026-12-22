@@ -49,6 +49,8 @@ pub struct Place {
     /// Put before what you said when it is sent: a command, or a picture's path. Not earlier,
     /// because Claude does not listen while its prompt starts with «/».
     pub before: String,
+    /// Start with what was copied, instead of listening.
+    pub paste: bool,
 }
 
 /// A terminal for a prompt nobody else shows: wide and tall enough for a long message.
@@ -205,8 +207,13 @@ fn converse(
     let mut suggestion = String::new();
     let mut heard = false;
     let mut changed = Instant::now();
+    let mut paste = place.paste;
     loop {
-        let order = inbox.recv_timeout(REPEAT);
+        let mut order = inbox.recv_timeout(REPEAT);
+        if paste && phase == Phase::Silent && order == Err(RecvTimeoutError::Timeout) {
+            paste = false;
+            order = Ok(Order::Paste);
+        }
         let now = Instant::now();
         let spent = now.duration_since(since);
         let prompt = look();
@@ -235,11 +242,7 @@ fn converse(
                 None
             }
             Ok(Order::Paste) if matches!(phase, Phase::Ready | Phase::Silent) => {
-                let copied = crate::clipboard::text();
-                let copied = copied.trim();
-                if copied.is_empty() {
-                    None
-                } else {
+                if let Some(copied) = crate::clipboard::content() {
                     // Apart from what was said.
                     let space = if text.is_empty() { "" } else { " " };
                     terminal
@@ -247,6 +250,8 @@ fn converse(
                         .write_all(&pasted(&format!("{space}{copied}")))?;
                     changed = now;
                     Some(Phase::Ready)
+                } else {
+                    None
                 }
             }
             // Everything was erased: nothing to send.
@@ -268,6 +273,8 @@ fn converse(
                 let mixed = !place.before.is_empty() && !text.is_empty();
                 Some(if mixed {
                     Phase::Draft
+                } else if place.paste {
+                    Phase::Silent
                 } else {
                     Phase::Listening
                 })
@@ -788,6 +795,7 @@ mod tests {
             size: SIZE,
             write_only: false,
             before: String::new(),
+            paste: false,
         }
     }
 
@@ -816,7 +824,7 @@ mod tests {
             p '{first}'; t=''
             while k=$(dd bs=1 count=1 2>/dev/null; echo .); do
               [ "$k" = "$(printf '\r.')" ] && break; t="$t${{k%.}}"
-              case "$t" in *201~) t=${{t#*200~}}; t=${{t%???????}}; p "$t";; esac
+              case "$t" in *201~) t=${{t#*200~}}; t=${{t%??????}}; p "$t";; esac
             done
             {after}; sleep 9"#
         ))
@@ -872,6 +880,23 @@ mod tests {
         assert_eq!(talk.view().text, "/compact run the");
         talk.send();
         assert_eq!(wait(&talk, Phase::Sent).text, "/compact run the tests");
+    }
+
+    /// It uses the real clipboard, and puts its text back.
+    #[test]
+    #[ignore = "replaces what you copied"]
+    fn starts_with_what_was_copied() {
+        let before = crate::clipboard::text();
+        crate::clipboard::copy("from another app");
+        let mut place = typing("", "p ''");
+        place.paste = true;
+        let talk = Talk::start(place);
+        assert_eq!(wait(&talk, Phase::Ready).text, "");
+        std::thread::sleep(SETTLED);
+        assert_eq!(talk.view().text, "from another app");
+        talk.send();
+        assert_eq!(wait(&talk, Phase::Sent).text, "from another app");
+        crate::clipboard::copy(&before);
     }
 
     #[test]

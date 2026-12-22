@@ -143,8 +143,10 @@
   "zone_draw": "Mantén: dibujar la zona",
   "erase_word": "Borrar palabra",
   "paste": "Pegar",
-  "copy": "Copiar respuesta",
   "menu_move": "Mover",
   "menu_space": "Espacio",
-  "menu_tab": "Tab"
+  "menu_tab": "Tab",
+  "capture_window": "Ventana",
+  "capture_screen": "Toda la pantalla",
+  "copy_paste": "LT + Y copiar · LT + A pegar"
 }

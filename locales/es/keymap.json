@@ -49,5 +49,7 @@
   "key_page_down": "Av Pág",
   "key_home": "Inicio",
   "key_end": "Fin",
-  "label_erase_word": "Borrar palabra (mantén: seguir borrando)"
+  "label_erase_word": "Borrar palabra (mantén: seguir borrando)",
+  "kind_screenshot": "Capturar pantalla",
+  "label_screenshot": "Capturar"
 }

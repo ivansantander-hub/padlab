@@ -74,5 +74,6 @@
   "button_removed": "Button removed from the map",
   "controller_mode_on": "Controller mode on",
   "controller_mode_off": "Controller mode off",
-  "edit": "Edit"
+  "edit": "Edit",
+  "hint_screenshot": "Choose a part of the screen (or the window, or all of it); it is copied, to paste anywhere."
 }

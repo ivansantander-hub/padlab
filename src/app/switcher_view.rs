@@ -70,6 +70,82 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
     label(ctx, "action-hud", button, action, *at, HUD_TIME);
 }
 
+/// How long LT is held before saying what it does.
+const LAYER_WAIT: f32 = 0.45;
+
+/// While LT is held, what it does with the other buttons.
+pub fn show_layer(
+    ctx: &egui::Context,
+    since: Option<std::time::Instant>,
+    profile: Option<&crate::keymap::Profile>,
+) {
+    use crate::input::Control;
+
+    let (Some(since), Some(profile)) = (since, profile) else {
+        return;
+    };
+    if since.elapsed().as_secs_f32() < LAYER_WAIT {
+        return;
+    }
+    let shown = [
+        ("Y", AMBER, Control::Y),
+        ("A", GREEN, Control::A),
+        ("X", BLUE, Control::X),
+        ("RT", MUTED, Control::Rt),
+        ("B", RED, Control::B),
+    ];
+    let of = |control| profile.layer.iter().find(|b| b.control == control);
+    let labels: Vec<_> = shown
+        .into_iter()
+        .filter_map(|(name, color, control)| {
+            let label = of(control)?.display_label();
+            // Without what it explains in brackets.
+            let label = label.split(" (").next().unwrap_or_default();
+            Some((name, color, elide(label, 24)))
+        })
+        .collect();
+    if labels.is_empty() {
+        return;
+    }
+    let items: Vec<_> = labels
+        .iter()
+        .map(|(n, c, l)| (*n, *c, l.as_str()))
+        .collect();
+    let texts: f32 = ctx.fonts(|f| {
+        let width = |l: &str| {
+            f.layout_no_wrap(l.into(), theme::semibold(13.0), TEXT)
+                .size()
+                .x
+        };
+        items.iter().map(|(_, _, l)| width(l) + 52.0).sum()
+    });
+    let monitor = ctx
+        .input(|i| i.viewport().monitor_size)
+        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let size = Vec2::new(texts + 24.0, 52.0);
+    let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("layer-help"),
+        overlay(t!("switcher_view.window_title_action"), position, size),
+        |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect(
+                        rect.shrink(1.0),
+                        egui::CornerRadius::same(16),
+                        PANEL,
+                        Stroke::new(1.0_f32, BORDER),
+                        StrokeKind::Inside,
+                    );
+                    legend(&painter, rect, &items);
+                });
+        },
+    );
+}
+
 fn label(
     ctx: &egui::Context,
     id: &str,

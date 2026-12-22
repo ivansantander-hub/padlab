@@ -44,7 +44,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
         return;
     }
     if let Some(selection) = &panel.zone {
-        show_zone(ctx, selection);
+        show_zone(ctx, selection, false);
         return;
     }
     let monitor = ctx
@@ -64,7 +64,8 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
 }
 
 /// The whole screen, dark except the part that will be the picture.
-fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection) {
+/// `alone`, outside the panel, it also offers the window and the whole screen.
+pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone: bool) {
     let (zone, cursor) = (selection.zone, selection.cursor);
     let (width, height) = crate::shot::screen();
     let size = Vec2::new(width as f32, height as f32);
@@ -88,13 +89,13 @@ fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection) {
                         Vec2::new(zone.width * size.x, zone.height * size.y),
                     );
                     let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
-                    draw_zone(ui.painter(), ctx.screen_rect(), part, cursor);
+                    draw_zone(ui.painter(), ctx.screen_rect(), part, cursor, alone);
                 });
         },
     );
 }
 
-fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2) {
+fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2, alone: bool) {
     let shade = Color32::from_black_alpha(130);
     for dark in [
         Rect::from_min_max(all.min, Pos2::new(all.max.x, part.min.y)),
@@ -131,7 +132,10 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2) {
     } else {
         all.max.y - 130.0
     };
-    let bar = Rect::from_center_size(Pos2::new(all.center().x, y), Vec2::new(700.0, FOOTER));
+    let bar = Rect::from_center_size(
+        Pos2::new(all.center().x, y),
+        Vec2::new(if alone { 960.0 } else { 700.0 }, FOOTER),
+    );
     painter.rect(
         bar,
         CornerRadius::same(16),
@@ -139,17 +143,20 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2) {
         Stroke::new(1.0_f32, BORDER),
         StrokeKind::Inside,
     );
-    legend(
-        painter,
-        bar,
-        &[
-            ("R", MUTED, t!("panel_view.zone_cursor")),
-            ("RT", MUTED, t!("panel_view.zone_draw")),
-            ("L", MUTED, t!("panel_view.zone_move")),
-            ("A", GREEN, t!("panel_view.capture")),
-            ("B", RED, t!("panel_view.back")),
-        ],
-    );
+    let mut items = vec![
+        ("R", MUTED, t!("panel_view.zone_cursor")),
+        ("RT", MUTED, t!("panel_view.zone_draw")),
+        ("L", MUTED, t!("panel_view.zone_move")),
+        ("A", GREEN, t!("panel_view.capture")),
+    ];
+    if alone {
+        items.push(("Y", AMBER, t!("panel_view.capture_window")));
+        items.push(("X", BLUE, t!("panel_view.capture_screen")));
+        items.push(("B", RED, t!("panel_view.cancel")));
+    } else {
+        items.push(("B", RED, t!("panel_view.back")));
+    }
+    legend(painter, bar, &items);
 }
 
 fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
@@ -869,6 +876,17 @@ fn draw_chat(
         let ink = Color32::from_rgb(12, 14, 18);
         painter.text(center, Align2::CENTER_CENTER, "Y", theme::heavy(11.5), ink);
         start.x += 28.0;
+        if chat.past.is_none() {
+            let right = Pos2::new(list.max.x - 14.0, center.y);
+            let help = t!("panel_view.copy_paste");
+            painter.text(
+                right,
+                Align2::RIGHT_CENTER,
+                help,
+                theme::semibold(13.0),
+                MUTED,
+            );
+        }
     }
     stack(painter, &below, start, width, &screen.list);
 
@@ -1692,9 +1710,6 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         if !waits && session.is_some_and(|s| s.job.is_some()) {
             items.push(("MENU", MUTED, t!("panel_view.commands")));
             items.push(shoot);
-            if screen.answer().is_some() {
-                items.push(("LT", MUTED, t!("panel_view.copy")));
-            }
         }
         if others_wait(board, session) {
             items.push(("RB", MUTED, t!("panel_view.next")));

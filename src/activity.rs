@@ -304,6 +304,7 @@ pub fn saving(act: &Act) -> f64 {
         Act::Text { text, enter } => keys(text.chars().count() + usize::from(*enter)),
         Act::AppSwitch | Act::WindowCycle => keys(2),
         Act::Dictation | Act::VoiceControl => keys(3),
+        Act::Screenshot => keys(4),
         Act::Click { .. } | Act::VoiceToggle | Act::JumpMode => 0.0,
     }
 }

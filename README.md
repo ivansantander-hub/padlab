@@ -56,7 +56,7 @@ switcher, jump-to-click and Claude Code voice.
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, run commands, send screenshots, start and close agents, and go back to past ones, in all your accounts |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
-| **Hold LT** | Second layer: copy (Y), paste (A), erase (X), Ctrl+C, page up/down, tabs, Voice Control |
+| **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off |
 
 Every button is editable in the app and saved as readable JSON. Full guide:

@@ -396,6 +396,9 @@ impl TesterApp {
                 if std::env::args().any(|a| a == "--hud") {
                     controller.preview_hud();
                 }
+                if std::env::args().any(|a| a == "--capture" || a == "--layer") {
+                    controller.preview_capture(std::env::args().any(|a| a == "--capture"));
+                }
                 if std::env::args().any(|a| a == "--jump") {
                     controller.preview_jump();
                 }
@@ -1632,6 +1635,15 @@ impl eframe::App for TesterApp {
         }
         switcher_view::show(ctx, picker.as_ref());
         switcher_view::show_jump(ctx, jump, jump_target);
+        let (capture, layer_since) = self
+            .controller
+            .status
+            .lock()
+            .map(|s| (s.capture, s.layer_since))
+            .unwrap_or_default();
+        if let Some(selection) = &capture {
+            panel_view::show_zone(ctx, selection, true);
+        }
         let hud_on = self
             .controller
             .config
@@ -1640,6 +1652,17 @@ impl eframe::App for TesterApp {
         // The switcher already says what is going on; the label would only cover it.
         if hud_on && picker.is_none() && panel.is_none() {
             switcher_view::show_hud(ctx, hud.as_ref());
+        }
+        // Even without those labels: nothing else says that LT has a second layer.
+        if capture.is_none() && picker.is_none() && panel.is_none() {
+            let config = self.controller.config.lock();
+            let (on, at) = config.map_or((false, 0), |c| (c.enabled, c.profile));
+            let profiles = self.controller.profiles.lock();
+            let profiles = profiles
+                .map(|p| std::sync::Arc::clone(&p))
+                .unwrap_or_default();
+            let profile = profiles.get(at).or_else(|| profiles.first());
+            switcher_view::show_layer(ctx, layer_since.filter(|_| on), profile);
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }

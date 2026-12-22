@@ -1,4 +1,4 @@
-//! Screenshots for Claude, taken from the panel: a window, the whole screen or a part of it, with
+//! Screenshots, for Claude or to paste anywhere: a window, the whole screen or a part of it, with
 //! macOS's own `screencapture`, or the last one you took. They go to a temporary folder only you
 //! can read, and are deleted a day later.
 
@@ -90,6 +90,17 @@ pub fn take(source: Source) -> Result<Shot, String> {
     })
 }
 
+/// The picture that was copied, if it is one.
+pub fn copied() -> Option<Shot> {
+    let file = crate::clipboard::image()?;
+    let (size, pixels) = thumbnail(&file)?;
+    Some(Shot {
+        file,
+        size,
+        pixels: Arc::new(pixels),
+    })
+}
+
 fn folder() -> std::io::Result<PathBuf> {
     let folder = std::env::temp_dir().join("padlab-shots");
     std::fs::create_dir_all(&folder)?;
@@ -106,6 +117,11 @@ fn folder() -> std::io::Result<PathBuf> {
         }
     }
     Ok(folder)
+}
+
+/// Where the next picture goes.
+pub fn new_file() -> std::io::Result<PathBuf> {
+    Ok(folder()?.join(format!("{}.png", crate::sessions::unix_ms())))
 }
 
 /// The width of the small copy, enough for a Retina screen.
@@ -199,9 +215,7 @@ mod mac {
         if !unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() } {
             return Err(t!("shot.no_permission").into());
         }
-        let name = format!("{}.png", crate::sessions::unix_ms());
-        let folder = super::folder().map_err(|e| e.to_string())?;
-        let file = folder.join(name);
+        let file = super::new_file().map_err(|e| e.to_string())?;
         let mut command = Command::new("/usr/sbin/screencapture");
         command.args(["-x", "-o", "-t", "png"]);
         match source {

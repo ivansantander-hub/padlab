@@ -22,12 +22,14 @@ mode from the pad.
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
 | LT + Y / LT + A | Copy / paste. To select first, hold RT and move the right stick. |
+| LT + RT | Screenshot, copied to paste it in any app: the right stick moves the cursor, RT held draws the part and A captures it; Y takes the window in front, X the whole screen, B cancels |
 | LT + X | Erase the word before the cursor, or what is selected; hold it to keep erasing |
 | LT + Menu | Option 1 |
 | LT + View | macOS Voice Control on/off (⌥⌘F5 — tick Voice Control in Accessibility → Shortcut) |
 | LT + … | Ctrl+C, page up/down, tab and app switching |
 
-LT + Y, A and X do the same in **Mouse only**.
+Hold LT for a moment and its buttons are listed at the bottom of the screen. LT + Y, A, X and RT do
+the same in **Mouse only**.
 
 **Y · Claude Code voice.** Y holds Space with key repeat, like holding it on the keyboard; the pad
 rumbles once to start and twice to stop. Like macOS Dictation it pauses what is playing — only
@@ -87,7 +89,8 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only |
 | RB | Next session that waits for you |
-| LT / RT | Open sessions / history. In a conversation: copy Claude's last answer / screenshot |
+| LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
+| LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text or a picture into your message, which A sends |
 | Menu (☰) | New agent. In a conversation: its commands |
 | B / LB | Close |
 
@@ -136,7 +139,7 @@ Support/PadLab`), where the folder choices are saved too:
 `{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
 
 **Talking.** With a background session you never leave the panel: Y listens, what you say appears
-as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, RT pastes
+as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, RT (or LT + A) pastes
 what you copied and B cancels (a draft the session already had stays). PadLab opens the session in a terminal nobody sees and uses
 Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and

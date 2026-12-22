@@ -74,5 +74,6 @@
   "button_removed": "Botón quitado del mapa",
   "controller_mode_on": "Modo mando activo",
   "controller_mode_off": "Modo mando apagado",
-  "edit": "Editar"
+  "edit": "Editar",
+  "hint_screenshot": "Eliges una parte de la pantalla (o la ventana, o toda) y queda copiada para pegarla donde quieras."
 }

@@ -263,6 +263,7 @@ fn act_hint(act: &Act) -> &'static str {
         Act::Dictation => t!("controller_view.hint_dictation"),
         Act::VoiceControl => t!("controller_view.hint_voice_control"),
         Act::JumpMode => t!("controller_view.hint_jump_mode"),
+        Act::Screenshot => t!("controller_view.hint_screenshot"),
         Act::AppSwitch => t!("controller_view.hint_app_switch"),
         Act::WindowCycle => t!("controller_view.hint_window_cycle"),
         _ => "",

@@ -24,5 +24,7 @@
   "not_typed": "No pude escribirle. Prueba en su terminal.",
   "opening_orca": "Abriendo Orca…",
   "copied": "Copié la última respuesta de Claude.",
-  "not_copied": "No pude copiarla."
+  "not_copied": "No pude copiarla.",
+  "shot_copied": "Captura copiada: pégala donde quieras",
+  "nothing_copied": "No hay nada copiado."
 }

@@ -24,5 +24,7 @@
   "not_typed": "Could not write to it. Try in its terminal.",
   "opening_orca": "Opening Orca…",
   "copied": "Copied Claude's last answer.",
-  "not_copied": "Could not copy it."
+  "not_copied": "Could not copy it.",
+  "shot_copied": "Screenshot copied: paste it anywhere",
+  "nothing_copied": "Nothing was copied."
 }

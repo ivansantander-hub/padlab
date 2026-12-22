@@ -48,6 +48,8 @@ pub struct Keys<'a> {
     /// The triggers, once per pull.
     pub lt: bool,
     pub rt: bool,
+    /// LT is held: Y copies and A pastes, as everywhere.
+    pub layer: bool,
     /// The left and right sticks (up is positive), and whether RT is held.
     pub stick: (f32, f32),
     pub cursor: (f32, f32),
@@ -75,6 +77,7 @@ pub enum Task {
     Type(String, String),
     Shoot(Source),
     Copy(String),
+    Paste,
 }
 
 /// Choosing a part of the screen, as with a mouse.
@@ -89,7 +92,34 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn new(zone: Zone, now: Instant) -> Self {
+    /// The right stick moves the cursor and RT held draws the zone, as in the rest of the Mac.
+    /// The left stick moves the zone.
+    pub fn follow(&mut self, keys: Keys, now: Instant) {
+        let time = now.duration_since(self.moved).as_secs_f32().min(0.05);
+        self.moved = now;
+        // Gentle near the center, to place it well; and as fast in both directions.
+        let curve = |v: f32| if v.abs() < 0.14 { 0.0 } else { v * v.abs() };
+        let (width, height) = crate::shot::screen();
+        let tall = (width / height) as f32;
+        let step = |(x, y): (f32, f32)| {
+            let speed = ZONE_SPEED * time;
+            (curve(x) * speed, -curve(y) * speed * tall)
+        };
+        self.from = keys.drag.then(|| self.from.unwrap_or(self.cursor));
+        let (x, y) = step(keys.cursor);
+        self.cursor.0 = (self.cursor.0 + x).clamp(0.0, 1.0);
+        self.cursor.1 = (self.cursor.1 + y).clamp(0.0, 1.0);
+        if let Some(from) = self.from {
+            // Until it moves it is only a click, and the zone stays.
+            if from != self.cursor {
+                self.zone = Zone::between(from, self.cursor);
+            }
+        } else {
+            self.zone.move_by(step(keys.stick));
+        }
+    }
+
+    pub fn new(zone: Zone, now: Instant) -> Self {
         Selection {
             zone,
             cursor: (0.5, 0.5),
@@ -521,6 +551,10 @@ impl Screen {
             self.leave_chat();
             return None;
         }
+        if keys.layer && on(Control::Y) {
+            self.tasks.extend(self.answer().map(Task::Copy));
+            return None;
+        }
         if let Some(past) = &chat.past {
             if on(Control::Y) {
                 let start = Start {
@@ -535,10 +569,10 @@ impl Screen {
         let id = chat.id.clone();
         self.list.move_option(board, side);
         let waits = board.get(&id).is_some_and(|s| s.state() == State::Waiting);
-        if keys.lt
-            && let Some(answer) = self.answer()
-        {
-            self.tasks.push(Task::Copy(answer));
+        if keys.layer && (on(Control::A) || on(Control::X)) {
+            if on(Control::A) && !waits && !self.sending {
+                self.tasks.push(Task::Paste);
+            }
             return None;
         }
         if (on(Control::Menu) || keys.rt) && !waits && !self.sending {
@@ -782,39 +816,12 @@ impl Screen {
         self.shot = shot.filter(|_| self.chat.is_some());
     }
 
-    /// The right stick moves a cursor and RT held draws the zone, as in the rest of the Mac. The
-    /// left stick moves the zone.
     fn zone_input(&mut self, keys: Keys, now: Instant) {
         let on = |control: Control| keys.pressed.contains(&control);
         let Some(selection) = &mut self.zone else {
             return;
         };
-        let time = now.duration_since(selection.moved).as_secs_f32().min(0.05);
-        selection.moved = now;
-        // Gentle near the center, to place it well; and as fast in both directions.
-        let curve = |v: f32| if v.abs() < 0.14 { 0.0 } else { v * v.abs() };
-        let (width, height) = crate::shot::screen();
-        let tall = (width / height) as f32;
-        let step = |(x, y): (f32, f32)| {
-            let speed = ZONE_SPEED * time;
-            (curve(x) * speed, -curve(y) * speed * tall)
-        };
-        let from = keys
-            .drag
-            .then(|| selection.from.unwrap_or(selection.cursor));
-        selection.from = from;
-        let (x, y) = step(keys.cursor);
-        let cursor = &mut selection.cursor;
-        cursor.0 = (cursor.0 + x).clamp(0.0, 1.0);
-        cursor.1 = (cursor.1 + y).clamp(0.0, 1.0);
-        if let Some(from) = from {
-            // Until it moves it is only a click, and the zone stays.
-            if from != *cursor {
-                selection.zone = Zone::between(from, *cursor);
-            }
-        } else {
-            selection.zone.move_by(step(keys.stick));
-        }
+        selection.follow(keys, now);
         let zone = selection.zone;
         if on(Control::A) {
             self.zone = None;
@@ -976,8 +983,30 @@ impl Screen {
         self.speak_after(board, before.unwrap_or_default())
     }
 
+    /// Starts a message with the text that was copied. Nothing is sent yet.
+    pub fn paste_text(&mut self, board: &mut Board) {
+        let of = |c: &Chat| board.get(&c.id).cloned();
+        let session = self.chat.as_ref().and_then(of);
+        let ready = self.voice.is_none() && !self.sending;
+        let Some(session) = session.filter(|s| ready && s.state() != State::Waiting) else {
+            return;
+        };
+        if session.job.is_none() {
+            self.note = Some(t!("panel.only_background").into());
+            return;
+        }
+        let shot = self.shot.as_ref();
+        let before = shot.map(|s| s.file.to_string_lossy().into_owned());
+        self.write(board, before.unwrap_or_default(), true);
+    }
+
     /// The same, with something written before.
     fn speak_after(&mut self, board: &mut Board, before: String) -> Option<Leave> {
+        self.write(board, before, false)
+    }
+
+    /// Listens for a message or, to `paste`, starts it with what was copied.
+    fn write(&mut self, board: &mut Board, before: String, paste: bool) -> Option<Leave> {
         let session = self.list.session(board)?.clone();
         let leave = self.list.speak(board)?;
         let Some(job) = session.job else {
@@ -986,6 +1015,7 @@ impl Screen {
         self.voice = Some(Voice {
             talk: Talk::start(Place {
                 before,
+                paste,
                 ..job.place()
             }),
             to: To::Session,
@@ -1000,6 +1030,7 @@ impl Screen {
             size: crate::talk::SIZE,
             write_only: true,
             before: String::new(),
+            paste: false,
         };
         self.voice = Some(Voice {
             talk: Talk::start(place),
@@ -1015,7 +1046,8 @@ impl Screen {
         });
     }
 
-    /// The buttons while talking: Y stops or goes on, A sends, X erases, RT pastes, B cancels.
+    /// The buttons while talking: Y stops or goes on, A sends, X erases, RT (or LT + A) pastes, B
+    /// cancels.
     fn talking(&mut self, keys: Keys) -> Option<Leave> {
         let on = |control: Control| keys.pressed.contains(&control);
         let (a, b, y) = (on(Control::A), on(Control::B), on(Control::Y));
@@ -1037,6 +1069,10 @@ impl Screen {
                 let id = self.list.order.get(self.list.selected).cloned();
                 self.voice = None;
                 return id.map(Leave::Speak);
+            }
+        } else if a && keys.layer {
+            if matches!(to, To::Session) {
+                talk.paste();
             }
         } else if a {
             talk.send();
@@ -1205,7 +1241,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "zone" => {
+        | "menu" | "zone" | "idle" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1712,17 +1748,28 @@ mod tests {
     }
 
     #[test]
-    fn copies_the_last_answer() {
+    fn lt_copies_and_pastes_as_in_any_app() {
         use crate::history::Line;
         let mut pad = conversation();
-        trigger(&mut pad, false);
-        assert!(pad.screen.take_tasks().is_empty(), "nothing said yet");
+        let with_lt = |pad: &mut Pad, control| {
+            pad.keys(Keys {
+                pressed: &[control],
+                layer: true,
+                ..Keys::default()
+            });
+            pad.screen.take_tasks()
+        };
+        assert_eq!(with_lt(&mut pad, Control::Y), [], "nothing said yet");
         if let Some(chat) = &mut pad.screen.chat {
             let said = [Line::Claude("one".into()), Line::Claude("two".into())];
             chat.lines = Some([&said[..], &[Line::You("ok".into())]].concat());
         }
         trigger(&mut pad, false);
-        assert_eq!(pad.screen.take_tasks(), [Task::Copy("two".into())]);
+        assert!(pad.screen.take_tasks().is_empty(), "LT alone does nothing");
+        assert_eq!(with_lt(&mut pad, Control::Y), [Task::Copy("two".into())]);
+        assert!(pad.screen.voice.is_none(), "Y does not listen");
+        assert_eq!(with_lt(&mut pad, Control::A), [Task::Paste]);
+        assert_eq!(with_lt(&mut pad, Control::A), [Task::Paste], "not two As");
     }
 
     #[test]

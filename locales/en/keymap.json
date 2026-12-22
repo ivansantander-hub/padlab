@@ -49,5 +49,7 @@
   "key_page_down": "Page Down",
   "key_home": "Home",
   "key_end": "End",
-  "label_erase_word": "Erase word (hold to keep erasing)"
+  "label_erase_word": "Erase word (hold to keep erasing)",
+  "kind_screenshot": "Screenshot",
+  "label_screenshot": "Screenshot"
 }

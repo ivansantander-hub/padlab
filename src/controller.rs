@@ -128,6 +128,10 @@ pub struct Status {
     pub last: Option<(String, Instant)>,
     pub error: Option<String>,
     pub layer: bool,
+    /// Since when LT is held, to say what it does.
+    pub layer_since: Option<Instant>,
+    /// The part of the screen being chosen for a screenshot, outside the panel.
+    pub capture: Option<crate::panel::Selection>,
     /// Claude voice is listening (Space is being held by the pad).
     pub voice: bool,
     /// Voice just started or stopped; the UI confirms it with a rumble.
@@ -276,6 +280,17 @@ impl Controller {
             s.board = crate::sessions::samples(kind);
             let panel = crate::panel::sample(kind, &mut s.board, Instant::now());
             s.panel = Some(panel);
+        });
+    }
+
+    /// Shows the choice of what to capture, or what LT does, without the pad (`--capture` and
+    /// `--layer`, to look at them).
+    pub fn preview_capture(&self, capture: bool) {
+        let zone = crate::shot::Zone::default();
+        let now = Instant::now();
+        report(&self.status, |s| {
+            s.capture = capture.then(|| crate::panel::Selection::new(zone, now));
+            s.layer_since = (!capture).then_some(now);
         });
     }
 
@@ -596,7 +611,7 @@ fn perform(enigo: &mut Enigo, act: &Act, direction: Direction) -> Result<(), Str
                 }
             })
         }
-        Act::JumpMode => Ok(()),
+        Act::JumpMode | Act::Screenshot => Ok(()),
         Act::AppSwitch => chord(
             enigo,
             Key::Tab,
@@ -838,12 +853,31 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             };
             with_panel(&status, |p| p.note = Some(note.into()));
         }
+        Task::Paste => {
+            let text = !crate::clipboard::text().trim().is_empty();
+            let shot = if text { None } else { crate::shot::copied() };
+            report(&status, |s| {
+                let Some(panel) = s.panel.as_mut() else {
+                    return;
+                };
+                if text {
+                    panel.paste_text(&mut s.board);
+                } else if shot.is_some() {
+                    panel.set_shot(shot);
+                } else {
+                    panel.note = Some(t!("controller.nothing_copied").into());
+                }
+            });
+        }
         Task::Shoot(source) => {
             if source != crate::shot::Source::Window {
                 // Time for the panel to leave the screen.
                 thread::sleep(Duration::from_millis(350));
             }
             let shot = crate::shot::take(source);
+            if let Ok(shot) = &shot {
+                crate::clipboard::copy_image(&shot.file);
+            }
             report(&status, |s| {
                 let (shot, error) = match shot {
                     Ok(shot) => (Some(shot), None),
@@ -855,6 +889,27 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 s.error = error;
             });
         }
+    });
+}
+
+/// Takes a screenshot outside the panel and copies it, to paste it in any app.
+fn capture(status: &Arc<Mutex<Status>>, source: crate::shot::Source) {
+    let status = Arc::clone(status);
+    thread::spawn(move || {
+        // Time for what is drawn over the screen to leave it.
+        thread::sleep(Duration::from_millis(350));
+        let copied = crate::shot::take(source).and_then(|shot| {
+            crate::clipboard::copy_image(&shot.file)
+                .then_some(())
+                .ok_or_else(|| t!("controller.not_copied").into())
+        });
+        report(&status, |s| {
+            let (button, text) = match copied {
+                Ok(()) => ("LT A", t!("controller.shot_copied").into()),
+                Err(error) => ("!", error),
+            };
+            s.notice = Some((button, text, Instant::now()));
+        });
     });
 }
 
@@ -1293,6 +1348,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let (mut lt, mut rt) = (0.0_f32, 0.0_f32);
     let mut rt_down = false; // RT is holding a mouse button
     let mut rt_held = false; // RT is past half
+    let mut rt_click: Option<Act> = None; // the click it holds
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
     let mut left_x = 0.0_f32;
@@ -1324,6 +1380,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut stick_dir: Option<Control> = None;
     let mut stick_next = Instant::now();
     let mut jump_mode = false;
+    // The part of the screen being chosen, and whether RT was let go since then.
+    let mut capturing: Option<crate::panel::Selection> = None;
+    let mut rt_armed = false;
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -1434,8 +1493,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     let _ = e.button(MouseButton::Left, Direction::Release);
                 }
                 rt_down = false;
+                rt_click = None;
             }
             rt_held = false;
+            if capturing.take().is_some() {
+                report(status, |s| s.capture = None);
+            }
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
                 picker_open = false;
@@ -1503,7 +1566,45 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             continue;
         };
         let layer = lt > 0.5;
-        report(status, |s| s.layer = layer);
+        report(status, |s| {
+            if layer != s.layer {
+                s.layer_since = layer.then_some(now);
+            }
+            s.layer = layer;
+        });
+
+        // Choosing what to capture takes the pad until it is done.
+        if let Some(selection) = &mut capturing {
+            use crate::shot::Source;
+            // The pull of RT that opened it does not draw.
+            rt_armed |= rt <= 0.5;
+            let keys = crate::panel::Keys {
+                stick: (left_x, left_y),
+                cursor: right,
+                drag: rt_armed && rt > 0.5,
+                ..crate::panel::Keys::default()
+            };
+            selection.follow(keys, now);
+            let on = |control: Control| pressed.contains(&control);
+            let source = if on(Control::A) {
+                Some(Source::Zone(selection.zone))
+            } else if on(Control::Y) {
+                Some(Source::Window)
+            } else if on(Control::X) {
+                Some(Source::Screen)
+            } else {
+                None
+            };
+            if source.is_some() || on(Control::B) || on(Control::Lb) {
+                capturing = None;
+            }
+            report(status, |s| s.capture = capturing);
+            if let Some(source) = source {
+                capture(status, source);
+            }
+            rt_held = rt > 0.5;
+            continue;
+        }
 
         if panel_open && status.lock().is_ok_and(|s| s.panel.is_none()) {
             panel_open = false;
@@ -1592,6 +1693,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     moved,
                     lt: picker_lt && !was_lt,
                     rt: picker_rt && !was_rt,
+                    layer,
                     stick: (left_x, left_y),
                     cursor: right,
                     drag: rt > 0.5,
@@ -1776,6 +1878,30 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let _ = e.key(Key::Space, Direction::Press);
             voice_next =
                 Some(next.max(now - Duration::from_millis(30)) + Duration::from_millis(30));
+        }
+
+        let shoots = |c: &Control| {
+            let action = profile.action(*c, layer);
+            action.is_some_and(|b| b.act == Act::Screenshot)
+        };
+        let pulled = rt > 0.5 && !rt_held && shoots(&Control::Rt);
+        // Not while Claude listens: that holds a key down.
+        if (pulled || pressed.iter().any(shoots)) && voice_next.is_none() {
+            capturing = Some(crate::panel::Selection::new(
+                crate::shot::Zone::default(),
+                now,
+            ));
+            rt_armed = false;
+            rt_held = rt > 0.5;
+            crate::activity::action("screenshot", crate::activity::saving(&Act::Screenshot));
+            report(status, |s| {
+                s.capture = capturing;
+                // They would be in the picture.
+                s.notice = None;
+                s.hud = None;
+                s.layer_since = None;
+            });
+            continue;
         }
 
         // Jump mode: R3 toggles it; while on, the d-pad jumps, A clicks and B leaves it.
@@ -1994,16 +2120,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let is_click = profile
                 .action(Control::Rt, layer)
                 .is_some_and(|b| matches!(b.act, Act::Click { .. }));
-            if rt_now || is_click {
-                run(
-                    Control::Rt,
-                    if rt_now {
-                        Direction::Press
-                    } else {
-                        Direction::Release
-                    },
-                    None,
-                );
+            if rt_now {
+                let action = profile.action(Control::Rt, layer);
+                rt_click = action.filter(|_| is_click).map(|b| b.act.clone());
+                run(Control::Rt, Direction::Press, None);
+            } else if let Some(click) = rt_click.take() {
+                // Whatever LT does by now, the button that went down goes up.
+                let release = Some((click, String::new(), String::new()));
+                run(Control::Rt, Direction::Release, release);
             }
             rt_down = rt_now && is_click;
             rt_held = rt_now;
@@ -2099,6 +2223,23 @@ mod tests {
         println!("FINISHED");
     }
 
+    /// Presses what LT + A, Y and X do in the app in front, one per word in `PADLAB_TEST_KEYS`.
+    #[test]
+    #[ignore = "presses keys in the app in front"]
+    fn presses_the_editing_keys() {
+        let mut enigo = Enigo::new(&Settings::default()).expect("Accessibility permission");
+        let profiles = crate::keymap::default_profiles();
+        for name in std::env::var("PADLAB_TEST_KEYS")
+            .unwrap_or_default()
+            .split_whitespace()
+        {
+            let of = |b: &&crate::keymap::Binding| b.label_id.as_deref() == Some(name);
+            let binding = profiles[0].layer.iter().find(of).expect("a shipped action");
+            assert_eq!(perform(&mut enigo, &binding.act, Direction::Press), Ok(()));
+            thread::sleep(Duration::from_millis(150));
+        }
+    }
+
     /// Runs a real agent from the panel: trusts a folder, listens, starts, reads, stops, closes
     /// it, finds it in the history and goes on with it. It uses your own account
     /// (`CLAUDE_CONFIG_DIR`, or `~/.claude`), a temporary folder and the microphone for a second:
@@ -2129,6 +2270,7 @@ mod tests {
             size: crate::talk::SIZE,
             write_only: true,
             before: String::new(),
+            paste: false,
         });
         let hear = |phase: Phase| {
             let end = Instant::now() + Duration::from_secs(15);
