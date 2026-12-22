@@ -9,11 +9,13 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
 
+use super::glass;
 use crate::claude_hooks::Event as ClaudeEvent;
 use crate::letters::Letters;
 use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
+use crate::ui::symbols::symbol;
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
 /// Room around the card for its shadow (the window is transparent).
@@ -82,7 +84,7 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
         Phase::Opening | Phase::Trust => (t!("switcher_view.dictation_opening"), MUTED),
         _ => (t!("switcher_view.dictation_writing"), AMBER),
     };
-    let text = ctx.fonts(|f| f.layout(view.text.clone(), theme::semibold(16.0), TEXT, 640.0));
+    let text = ctx.fonts_mut(|f| f.layout(view.text.clone(), theme::semibold(16.0), TEXT, 640.0));
     let line = 21.0;
     let seen = text.size().y.min(DICTATED_LINES * line);
     let size = Vec2::new(
@@ -99,20 +101,14 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("dictation"),
-        overlay(t!("switcher_view.window_title_action"), position, size),
+        overlay(t!("switcher_view.window_title_dictation"), position, size),
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
                 .show(ctx, |ui| {
                     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect(
-                        rect.shrink(1.0),
-                        egui::CornerRadius::same(16),
-                        PANEL,
-                        Stroke::new(1.0_f32, BORDER),
-                        StrokeKind::Inside,
-                    );
+                    glass::card(ui, rect.shrink(1.0), 16.0, 1.0);
                     let foot =
                         Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - 56.0), rect.max);
                     // The last words, and only whole lines.
@@ -189,8 +185,8 @@ pub fn show_layer(
         .iter()
         .map(|(n, c, l)| (*n, *c, l.as_str()))
         .collect();
-    let texts: f32 = ctx.fonts(|f| {
-        let width = |l: &str| {
+    let texts: f32 = ctx.fonts_mut(|f| {
+        let mut width = |l: &str| {
             f.layout_no_wrap(l.into(), theme::semibold(13.0), TEXT)
                 .size()
                 .x
@@ -204,20 +200,14 @@ pub fn show_layer(
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("layer-help"),
-        overlay(t!("switcher_view.window_title_action"), position, size),
+        overlay(t!("switcher_view.window_title_buttons"), position, size),
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
                 .show(ctx, |ui| {
                     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect(
-                        rect.shrink(1.0),
-                        egui::CornerRadius::same(16),
-                        PANEL,
-                        Stroke::new(1.0_f32, BORDER),
-                        StrokeKind::Inside,
-                    );
+                    glass::card(ui, rect.shrink(1.0), 16.0, 1.0);
                     legend(&painter, rect, &items);
                 });
         },
@@ -241,12 +231,12 @@ fn label(
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
     let action = elide(action, 60);
-    let text_w = ctx.fonts(|f| {
+    let text_w = ctx.fonts_mut(|f| {
         f.layout_no_wrap(action.clone(), theme::semibold(14.0), TEXT)
             .size()
             .x
     });
-    let cap_w = ctx.fonts(|f| {
+    let cap_w = ctx.fonts_mut(|f| {
         f.layout_no_wrap(button.to_string(), theme::heavy(13.0), TEXT)
             .size()
             .x
@@ -265,18 +255,12 @@ fn label(
                 .show(ctx, |ui| {
                     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect(
-                        rect.shrink(1.0),
-                        egui::CornerRadius::same(12),
-                        PANEL.gamma_multiply(alpha),
-                        Stroke::new(1.0_f32, BORDER.gamma_multiply(alpha)),
-                        StrokeKind::Inside,
-                    );
+                    glass::card(ui, rect.shrink(1.0), rect.height() / 2.0 - 1.0, alpha);
                     let cap = Rect::from_min_size(
                         Pos2::new(rect.min.x + 10.0, rect.center().y - 13.0),
                         Vec2::new(cap_w.max(30.0), 26.0),
                     );
-                    painter.rect_filled(cap, 7.0, ACCENT.gamma_multiply(alpha));
+                    painter.rect_filled(cap, 7.0, accent().gamma_multiply(alpha));
                     painter.text(
                         cap.center(),
                         Align2::CENTER_CENTER,
@@ -317,17 +301,11 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
                 .show(ctx, |ui| {
                     let (rect, _) = ui.allocate_exact_size(badge, Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect(
-                        rect.shrink(1.0),
-                        egui::CornerRadius::same(20),
-                        PANEL,
-                        Stroke::new(1.0_f32, ACCENT),
-                        StrokeKind::Inside,
-                    );
+                    glass::card(ui, rect.shrink(1.0), 20.0, 1.0);
                     painter.circle_filled(
                         Pos2::new(rect.min.x + 22.0, rect.center().y),
                         4.5,
-                        ACCENT,
+                        accent(),
                     );
                     painter.text(
                         Pos2::new(rect.min.x + 36.0, rect.center().y),
@@ -367,7 +345,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
                     ui.painter().rect_stroke(
                         rect.shrink(1.5),
                         egui::CornerRadius::same(8),
-                        Stroke::new(3.0_f32, ACCENT),
+                        Stroke::new(3.0_f32, accent()),
                         StrokeKind::Inside,
                     );
                 });
@@ -398,22 +376,7 @@ pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
 fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
     let card = Rect::from_min_size(Pos2::new(MARGIN, MARGIN), CARD);
     let painter = ui.painter().clone();
-    painter.add(
-        egui::Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        }
-        .as_shape(card, CornerRadius::same(22)),
-    );
-    painter.rect(
-        card,
-        CornerRadius::same(22),
-        PANEL,
-        Stroke::new(1.0_f32, BORDER),
-        StrokeKind::Inside,
-    );
+    glass::card(ui, card, 26.0, 1.0);
 
     let header = Rect::from_min_size(card.min, Vec2::new(card.width(), HEADER));
     let footer = Rect::from_min_max(Pos2::new(card.min.x, card.max.y - FOOTER), card.max);
@@ -481,7 +444,7 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
                 Pos2::new(rect.max.x - PAD, rect.min.y + 48.0),
                 Align2::RIGHT_CENTER,
                 format!("{count}"),
-                theme::mono(13.0),
+                theme::regular(13.0),
                 FAINT,
             );
         }
@@ -507,7 +470,7 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
                 Pos2::new(rect.max.x - PAD, icon.center().y),
                 Align2::RIGHT_CENTER,
                 format!("{} / {count}", picker.entry + 1),
-                theme::mono(13.0),
+                theme::regular(13.0),
                 FAINT,
             );
         }
@@ -663,7 +626,7 @@ fn draw_apps(
             badge,
             CornerRadius::same(16),
             PANEL_HI,
-            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.9)),
+            Stroke::new(1.0_f32, accent().gamma_multiply(0.9)),
             StrokeKind::Inside,
         );
         painter.text(
@@ -702,7 +665,7 @@ pub(super) fn letter_column(
     let place = |at: f32| Pos2::new(rail.center().x, top.y + (at + 0.5) * row);
     let at = glide(ui, &format!("{id}-letter"), column.at as f32);
     let mark = Rect::from_center_size(place(at), Vec2::new(rail.width(), row.max(24.0)));
-    painter.rect_filled(mark, CornerRadius::same(9), ACCENT.gamma_multiply(open));
+    painter.rect_filled(mark, CornerRadius::same(9), accent().gamma_multiply(open));
     for (i, (letter, _)) in letters.iter().enumerate() {
         let selected = i == column.at;
         let size = if selected {
@@ -804,7 +767,7 @@ fn draw_entries(ui: &egui::Ui, painter: &egui::Painter, list: Rect, picker: &Pic
                 clip.text(
                     Pos2::new(list.min.x + 14.0, y + SECTION - 10.0),
                     Align2::LEFT_BOTTOM,
-                    title.to_uppercase(),
+                    title.to_string(),
                     theme::semibold(11.0),
                     FAINT,
                 );
@@ -864,7 +827,7 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
     }
     if entry.current {
         let at = Pos2::new(row.max.x - 14.0, title.center().y);
-        pill_right(painter, at, t!("switcher_view.current"), ACCENT);
+        pill_right(painter, at, t!("switcher_view.current"), accent());
     }
     if let Some(event) = entry.claude {
         let _ = claude_pill(
@@ -909,7 +872,7 @@ fn zone_title(picker: &Picker, i: usize) -> Option<&'static str> {
 /// A thin line above a row with the zone's name on it.
 fn zone_divider(painter: &egui::Painter, row: Rect, title: &str) {
     let y = row.min.y - ZONE_GAP / 2.0 - 2.0;
-    let galley = painter.layout_no_wrap(title.to_uppercase(), theme::semibold(9.5), FAINT);
+    let galley = painter.layout_no_wrap(title.to_string(), theme::semibold(9.5), FAINT);
     let x = row.min.x + 12.0;
     painter.line_segment(
         [
@@ -924,6 +887,15 @@ fn zone_divider(painter: &egui::Painter, row: Rect, title: &str) {
 /// Little line icons for what an entry is: a tab, a window, a terminal or a worktree.
 fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color32) {
     let c = rect.center();
+    let name = match target {
+        Target::Tab { .. } => "globe",
+        Target::Window { .. } => "macwindow",
+        Target::OrcaTerminal { .. } => "terminal",
+        Target::OrcaWorktree { .. } => "arrow.triangle.branch",
+    };
+    if symbol(painter, name, c, 15.0, color) {
+        return;
+    }
     let stroke = Stroke::new(1.6_f32, color);
     match target {
         Target::Tab { .. } => {
@@ -1083,14 +1055,8 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
 
 /// The selection; red while X waits for its second press.
 pub(super) fn focus(painter: &egui::Painter, rect: Rect, closing: bool) {
-    let color = if closing { RED } else { ACCENT };
-    painter.rect(
-        rect,
-        CornerRadius::same(12),
-        color.gamma_multiply(0.22),
-        Stroke::new(1.0_f32, color.gamma_multiply(0.9)),
-        StrokeKind::Inside,
-    );
+    let color = if closing { RED } else { accent() };
+    painter.rect_filled(rect, CornerRadius::same(14), color.gamma_multiply(0.38));
 }
 
 fn pill(painter: &egui::Painter, left_center: Pos2, text: &str, color: Color32) -> Rect {
@@ -1149,7 +1115,7 @@ fn app_icon(painter: &egui::Painter, root: &egui::Context, rect: Rect, app: &App
         );
         return;
     };
-    let id = egui::Id::new(("switcher-icon", app.pid, &app.path));
+    let id = egui::Id::unique(("switcher-icon", app.pid, &app.path));
     let texture = root
         .data_mut(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
@@ -1173,7 +1139,7 @@ fn app_icon(painter: &egui::Painter, root: &egui::Context, rect: Rect, app: &App
 /// Smoothly follows `target` (for the focus highlight and the scroll).
 pub(super) fn glide(ui: &egui::Ui, id: &str, target: f32) -> f32 {
     ui.ctx()
-        .animate_value_with_time(egui::Id::new(id), target, 0.11)
+        .animate_value_with_time(egui::Id::unique(id), target, 0.11)
 }
 
 /// Scroll offset that keeps the selected row (with some context) in view.

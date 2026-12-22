@@ -59,8 +59,9 @@ impl Spaces {
                 let style: usize = msg_send![&window, styleMask];
                 if level == FLOATING {
                     panels |= visible;
+                    super::glass::follow(&window);
                     let behavior: usize = msg_send![&window, collectionBehavior];
-                    if behavior != EVERYWHERE {
+                    if behavior != EVERYWHERE && !crate::controller::Controller::still() {
                         let _: () = msg_send![&window, setCollectionBehavior: EVERYWHERE];
                     }
                 } else if visible && style & TITLED != 0 {

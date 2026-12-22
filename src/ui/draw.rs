@@ -6,7 +6,8 @@ use std::time::Instant;
 use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
 use super::theme::{
-    self, ACCENT, AMBER, BLUE, BODY, BODY_EDGE, BORDER, CYAN, FAINT, GREEN, MUTED, RED, TEXT, WELL,
+    self, AMBER, BLUE, BODY, BODY_EDGE, BODY_HOLE, BODY_KEY, BORDER, CYAN, FAINT, GREEN, MUTED,
+    RED, TEXT, WELL, accent,
 };
 use super::widgets::lerp_color;
 use crate::analysis::{SECTORS, StickAnalyzer};
@@ -113,7 +114,7 @@ pub fn controller(
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(r.left(), r.bottom() - fill_h), r.right_bottom()),
                 sp.s(12.0),
-                lerp_color(ACCENT, CYAN, trigger.value),
+                lerp_color(accent(), CYAN, trigger.value),
             );
         }
         painter.rect_stroke(
@@ -138,7 +139,11 @@ pub fn controller(
         let bx = if left { 138.0 } else { 362.0 };
         let bumper = if left { Control::Lb } else { Control::Rb };
         let br = sp.rect(bx, 50.0, bx + 100.0, 76.0);
-        painter.rect_filled(br, sp.s(13.0), state_fill(state, bumper, BODY_EDGE, ACCENT));
+        painter.rect_filled(
+            br,
+            sp.s(13.0),
+            state_fill(state, bumper, BODY_EDGE, accent()),
+        );
         if state.seen.contains(&bumper) && !state.pressed.contains(&bumper) {
             painter.rect_stroke(
                 br,
@@ -162,9 +167,9 @@ pub fn controller(
         let v = analyzer.position;
         let cap = c + Vec2::new(v.x, -v.y) * sp.s(16.0);
         let fill = if state.pressed.contains(&click) {
-            ACCENT
+            accent()
         } else {
-            Color32::from_rgb(56, 66, 82)
+            BODY_KEY
         };
         painter.circle_filled(
             cap + Vec2::new(0.0, sp.s(3.0)),
@@ -192,11 +197,7 @@ pub fn controller(
     ] {
         let center = dc + dir * arm * 1.15;
         let r = Rect::from_center_size(center, Vec2::splat(arm * 1.25));
-        painter.rect_filled(
-            r,
-            sp.s(5.0),
-            state_fill(state, control, Color32::from_rgb(56, 66, 82), ACCENT),
-        );
+        painter.rect_filled(r, sp.s(5.0), state_fill(state, control, BODY_KEY, accent()));
         if state.seen.contains(&control) && !state.pressed.contains(&control) {
             painter.rect_stroke(
                 r,
@@ -217,7 +218,7 @@ pub fn controller(
     painter.rect_filled(
         Rect::from_center_size(dc, Vec2::splat(arm * 1.25)),
         sp.s(3.0),
-        Color32::from_rgb(56, 66, 82),
+        BODY_KEY,
     );
 
     // Face buttons.
@@ -235,15 +236,7 @@ pub fn controller(
             sp.s(15.0),
             Color32::from_black_alpha(90),
         );
-        painter.circle_filled(
-            c,
-            sp.s(15.0),
-            if pressed {
-                color
-            } else {
-                Color32::from_rgb(30, 37, 48)
-            },
-        );
+        painter.circle_filled(c, sp.s(15.0), if pressed { color } else { BODY_HOLE });
         if pressed {
             painter.circle_stroke(
                 c,
@@ -265,11 +258,7 @@ pub fn controller(
     // View / Home / Menu.
     for (control, x) in [(Control::View, 262.0), (Control::Menu, 338.0)] {
         let r = Rect::from_center_size(sp.p(x, 150.0), Vec2::new(sp.s(22.0), sp.s(13.0)));
-        painter.rect_filled(
-            r,
-            sp.s(6.0),
-            state_fill(state, control, Color32::from_rgb(56, 66, 82), ACCENT),
-        );
+        painter.rect_filled(r, sp.s(6.0), state_fill(state, control, BODY_KEY, accent()));
         if state.seen.contains(&control) && !state.pressed.contains(&control) {
             painter.rect_stroke(
                 r,
@@ -282,17 +271,9 @@ pub fn controller(
     let home = sp.p(300.0, 112.0);
     let home_on = state.pressed.contains(&Control::Home);
     if home_on {
-        painter.circle_filled(home, sp.s(28.0), ACCENT.gamma_multiply(0.25));
+        painter.circle_filled(home, sp.s(28.0), accent().gamma_multiply(0.25));
     }
-    painter.circle_filled(
-        home,
-        sp.s(18.0),
-        if home_on {
-            ACCENT
-        } else {
-            Color32::from_rgb(30, 37, 48)
-        },
-    );
+    painter.circle_filled(home, sp.s(18.0), if home_on { accent() } else { BODY_HOLE });
     painter.circle_stroke(
         home,
         sp.s(10.0),
@@ -309,7 +290,7 @@ pub fn controller(
             painter.circle_stroke(
                 sp.p(x, y),
                 sp.s(r + 22.0 * t),
-                Stroke::new(sp.s(3.0) * (1.0 - t), ACCENT.gamma_multiply(1.0 - t)),
+                Stroke::new(sp.s(3.0) * (1.0 - t), accent().gamma_multiply(1.0 - t)),
             );
         }
     }
@@ -456,7 +437,7 @@ pub fn waveform(
         } else if played {
             CYAN
         } else {
-            lerp_color(ACCENT, CYAN, i as f32 / bars as f32).gamma_multiply(0.85)
+            lerp_color(accent(), CYAN, i as f32 / bars as f32).gamma_multiply(0.85)
         };
         let bar = Rect::from_min_max(
             Pos2::new(x + gap / 2.0, inner.center().y - h / 2.0),
