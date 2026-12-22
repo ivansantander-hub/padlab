@@ -8,7 +8,7 @@ or with **View + Menu** on the pad. macOS asks for the Accessibility permission.
 ## Profiles and buttons
 
 Two profiles ship with the app: **Claude Code + Orca** and **Mouse only**. In both, the right
-stick moves the mouse, the left stick scrolls, RT clicks and drags, and View + Menu toggles the
+stick moves the mouse, the left stick scrolls (up and down, or sideways in wide tables), RT clicks and drags, and View + Menu toggles the
 mode from the pad.
 
 **Claude Code + Orca**
