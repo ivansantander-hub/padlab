@@ -19,8 +19,7 @@ pub fn copy(text: &str) -> bool {
     run().is_ok_and(|status| status.success())
 }
 
-/// What was copied (only the voice pastes it, and there is none on Windows); empty when it is not text.
-#[cfg(unix)]
+/// What was copied; empty when it is not text.
 pub fn text() -> String {
     let mut command = Command::new("/usr/bin/pbpaste");
     let out = command.env("LC_CTYPE", "UTF-8").output();
