@@ -1422,6 +1422,16 @@ fn curve(value: f32, deadzone: f32) -> f32 {
     magnitude * magnitude * value.signum()
 }
 
+/// How much the left stick scrolls to the right and down. One way at a time, the one it leans to
+/// more: a thumb never goes quite straight, and reading down must not shift the page sideways.
+fn scrolls(x: f32, y: f32) -> (f32, f32) {
+    if x.abs() > y.abs() {
+        (curve(x, 0.22), 0.0)
+    } else {
+        (0.0, -curve(y, 0.22))
+    }
+}
+
 fn report(status: &Mutex<Status>, update: impl FnOnce(&mut Status)) {
     if let Ok(mut s) = status.lock() {
         update(&mut s);
@@ -1442,7 +1452,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
     let mut left_x = 0.0_f32;
-    let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, (0.0_f32, 0.0_f32));
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
@@ -2317,11 +2327,18 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             carry_x -= mx as f32;
             carry_y -= my as f32;
         }
-        carry_scroll -= curve(left_y, 0.22) * cfg.scroll_speed * dt;
-        let lines = carry_scroll.trunc() as i32;
-        if lines != 0 {
-            let _ = e.scroll(lines, ScrollAxis::Vertical);
-            carry_scroll -= lines as f32;
+        let (across, down) = scrolls(left_x, left_y);
+        carry_scroll.0 += across * cfg.scroll_speed * dt;
+        carry_scroll.1 += down * cfg.scroll_speed * dt;
+        for (carry, axis) in [
+            (&mut carry_scroll.0, ScrollAxis::Horizontal),
+            (&mut carry_scroll.1, ScrollAxis::Vertical),
+        ] {
+            let lines = carry.trunc() as i32;
+            if lines != 0 {
+                let _ = e.scroll(lines, axis);
+                *carry -= lines as f32;
+            }
         }
     }
 }
@@ -2659,6 +2676,26 @@ mod tests {
             let _ = std::fs::remove_file(file);
         }
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_left_stick_scrolls_one_way_at_a_time() {
+        assert_eq!(scrolls(1.0, 0.4), (1.0, 0.0));
+        assert_eq!(scrolls(-1.0, -0.4), (-1.0, 0.0));
+        assert_eq!(scrolls(0.4, 1.0), (0.0, -1.0), "up");
+        assert_eq!(scrolls(-0.4, -1.0), (0.0, 1.0));
+        assert_eq!(scrolls(0.2, 0.1), (0.0, 0.0));
+    }
+
+    /// Scrolls what is under the cursor five lines to the right.
+    #[test]
+    #[ignore = "scrolls the app in front"]
+    fn scrolls_to_the_right() {
+        let mut enigo = Enigo::new(&Settings::default()).expect("Accessibility permission");
+        for _ in 0..5 {
+            assert!(enigo.scroll(1, ScrollAxis::Horizontal).is_ok());
+            thread::sleep(Duration::from_millis(30));
+        }
     }
 
     #[test]
