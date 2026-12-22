@@ -1,9 +1,15 @@
 //! The button map: profiles of bindings (button → action), editable in the app and saved as JSON
 //! in `profiles.json` next to the other settings. Keys are stored by name ("a", "return", "f5") so
 //! the file is readable and portable; they are turned into key presses when a button fires.
+//!
+//! No translated text is stored: the shipped profiles keep an English id for their names, their
+//! descriptions and their bindings' labels (`preset`, `label_id`), and each text is looked up in
+//! the current language when drawn. A text the user typed is stored as typed. Files written by
+//! earlier versions, which stored the Spanish defaults, are recognised on load (see [`parse`]).
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Lang, text_in};
 use crate::input::Control;
 
 /// Modifiers by role. Primary is ⌘ on macOS and Ctrl elsewhere.
@@ -74,21 +80,34 @@ pub enum Act {
     JumpMode,
 }
 
-/// The kinds of action, in the order the editor offers them.
+/// The kinds of action, in the order the editor offers them: `(id, catalog key of its name)`.
 pub const KINDS: [(&str, &str); 12] = [
-    ("key", "Tecla o atajo"),
-    ("seq", "Secuencia de teclas"),
-    ("text", "Escribir un texto"),
-    ("click_left", "Clic"),
-    ("click_right", "Clic derecho"),
-    ("click_middle", "Clic central"),
-    ("app_switch", "Cambiar de app (Cmd+Tab)"),
-    ("window_cycle", "Cambiar de ventana (Cmd+`)"),
-    ("jump", "Modo salto"),
-    ("voice_toggle", "Voz de Claude (mantener Espacio)"),
-    ("dictation", "Dictado de macOS"),
-    ("voice_control", "Control por voz de macOS"),
+    ("key", "keymap.kind_key"),
+    ("seq", "keymap.kind_seq"),
+    ("text", "keymap.kind_text"),
+    ("click_left", "keymap.kind_click_left"),
+    ("click_right", "keymap.kind_click_right"),
+    ("click_middle", "keymap.kind_click_middle"),
+    ("app_switch", "keymap.kind_app_switch"),
+    ("window_cycle", "keymap.kind_window_cycle"),
+    ("jump", "keymap.kind_jump"),
+    ("voice_toggle", "keymap.kind_voice_toggle"),
+    ("dictation", "keymap.kind_dictation"),
+    ("voice_control", "keymap.kind_voice_control"),
 ];
+
+/// The name of a kind of action in `lang` (empty for an unknown kind).
+pub fn kind_label_in(lang: Lang, kind: &str) -> &'static str {
+    KINDS
+        .iter()
+        .find(|(id, _)| *id == kind)
+        .map_or("", |(_, key)| text_in(lang, key))
+}
+
+/// The name of a kind of action in the current language.
+pub fn kind_label(kind: &str) -> &'static str {
+    kind_label_in(crate::i18n::lang(), kind)
+}
 
 impl Act {
     pub fn kind(&self) -> &'static str {
@@ -144,50 +163,164 @@ impl Act {
         }
     }
 
-    /// A short human description («Cmd+Shift+]», «Esc Esc», «Escribe "/compact"»).
+    /// A short human description in the current language («Cmd+Shift+]», «Esc Esc»,
+    /// «Types "/compact"»).
     pub fn describe(&self) -> String {
+        self.describe_in(crate::i18n::lang())
+    }
+
+    /// [`Act::describe`] in `lang`.
+    pub fn describe_in(&self, lang: Lang) -> String {
         match self {
-            Act::Key { key, mods } => chord_label(key, mods),
-            Act::Seq { keys } if keys.is_empty() => "Secuencia vacía".into(),
+            Act::Key { key, mods } => chord_label_in(lang, key, mods),
+            Act::Seq { keys } if keys.is_empty() => text_in(lang, "keymap.empty_sequence").into(),
             Act::Seq { keys } => keys
                 .iter()
-                .map(|k| key_label(k))
+                .map(|k| key_label_in(lang, k))
                 .collect::<Vec<_>>()
                 .join(" "),
             Act::Text { text, enter } => {
-                let enter = if *enter { " + Enter" } else { "" };
-                format!("Escribe «{text}»{enter}")
+                let typed = text_in(lang, "keymap.types_text").replace("{text}", text);
+                if *enter {
+                    format!("{typed} + Enter")
+                } else {
+                    typed
+                }
             }
-            other => KINDS
-                .iter()
-                .find(|(id, _)| *id == other.kind())
-                .map_or_else(String::new, |(_, label)| (*label).to_string()),
+            other => kind_label_in(lang, other.kind()).to_string(),
         }
     }
 }
 
-pub fn chord_label(key: &str, mods: &[Mod]) -> String {
+fn chord_label_in(lang: Lang, key: &str, mods: &[Mod]) -> String {
     let mut parts: Vec<String> = Mod::ALL
         .iter()
         .filter(|m| mods.contains(m))
         .map(|m| m.symbol().to_string())
         .collect();
-    parts.push(key_label(key));
+    parts.push(key_label_in(lang, key));
     parts.join("+")
+}
+
+/// The labels of the shipped bindings: `(id stored in profiles.json, catalog key)`.
+const LABELS: [(&str, &str); 25] = [
+    ("arrow_up", "keymap.label_arrow_up"),
+    ("arrow_down", "keymap.label_arrow_down"),
+    ("arrow_left", "keymap.label_arrow_left"),
+    ("arrow_right", "keymap.label_arrow_right"),
+    ("enter_send", "keymap.label_enter_send"),
+    ("esc_interrupt", "keymap.label_esc_interrupt"),
+    ("voice_dictation", "keymap.label_voice_dictation"),
+    ("claude_voice", "keymap.label_claude_voice"),
+    ("shift_tab_switcher", "keymap.label_shift_tab_switcher"),
+    ("tab_complete", "keymap.label_tab_complete"),
+    ("slash_commands", "keymap.label_slash_commands"),
+    ("esc_esc_rewind", "keymap.label_esc_esc_rewind"),
+    ("click_drag", "keymap.label_click_drag"),
+    ("jump_mode", "keymap.label_jump_mode"),
+    ("paste", "keymap.label_paste"),
+    ("voice_control", "keymap.label_voice_control"),
+    ("copy", "keymap.label_copy"),
+    ("ctrl_c_cancel", "keymap.label_ctrl_c_cancel"),
+    ("approve_option_1", "keymap.label_approve_option_1"),
+    ("page_up", "keymap.label_page_up"),
+    ("page_down", "keymap.label_page_down"),
+    ("previous_tab", "keymap.label_previous_tab"),
+    ("next_tab", "keymap.label_next_tab"),
+    ("app_switch", "keymap.label_app_switch"),
+    ("window_cycle", "keymap.label_window_cycle"),
+];
+
+fn label_key(id: &str) -> Option<&'static str> {
+    LABELS.iter().find(|(i, _)| *i == id).map(|(_, key)| *key)
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Binding {
     pub control: Control,
+    /// A label the user typed; empty means the default one (from `label_id`, or else the action).
+    #[serde(default)]
     pub label: String,
+    /// A shipped label, as an id that is translated when drawn (see `LABELS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_id: Option<String>,
     pub act: Act,
 }
 
+impl Binding {
+    /// A binding with a label the user typed (shown as is in every language).
+    pub fn custom(control: Control, label: &str, act: Act) -> Self {
+        Self {
+            control,
+            label: label.to_string(),
+            label_id: None,
+            act,
+        }
+    }
+
+    /// A binding whose label follows its action.
+    pub fn plain(control: Control, act: Act) -> Self {
+        Self::custom(control, "", act)
+    }
+
+    /// The text shown for this binding in `lang`.
+    pub fn label_in(&self, lang: Lang) -> String {
+        if !self.label.trim().is_empty() {
+            return self.label.clone();
+        }
+        match self.label_id.as_deref().and_then(label_key) {
+            Some(key) => text_in(lang, key).to_string(),
+            None => self.act.describe_in(lang),
+        }
+    }
+
+    /// The text shown for this binding in the current language.
+    pub fn display_label(&self) -> String {
+        self.label_in(crate::i18n::lang())
+    }
+
+    /// Turns a label saved by an earlier version (the Spanish default text) into its id.
+    fn normalize(&mut self) {
+        if self.label.is_empty() {
+            return;
+        }
+        let shipped = LABELS
+            .iter()
+            .find(|(_, key)| text_in(Lang::Es, key) == self.label);
+        if let Some((id, _)) = shipped {
+            self.label_id = Some((*id).to_string());
+            self.label.clear();
+        } else if self.label_id.is_none() && self.label == self.act.describe_in(Lang::Es) {
+            self.label.clear();
+        }
+    }
+}
+
+/// The profiles PadLab ships with: `(id, catalog key of the name, of the description)`.
+const PRESETS: [(&str, &str, &str); 2] = [
+    (
+        "claude_orca",
+        "keymap.profile_claude_orca",
+        "keymap.profile_claude_orca_description",
+    ),
+    (
+        "mouse_only",
+        "keymap.profile_mouse_only",
+        "keymap.profile_mouse_only_description",
+    ),
+];
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Profile {
+    /// A name the user typed; empty means the preset's name.
+    #[serde(default)]
     pub name: String,
+    /// A description of the user's own; empty means the preset's description.
     #[serde(default)]
     pub description: String,
+    /// The shipped profile this one is (or was copied from), by id (see `PRESETS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     #[serde(default)]
     pub base: Vec<Binding>,
     /// Bindings while LT is held; a button missing here falls back to its base binding.
@@ -196,6 +329,73 @@ pub struct Profile {
 }
 
 impl Profile {
+    fn preset_keys(&self) -> Option<(&'static str, &'static str)> {
+        let id = self.preset.as_deref()?;
+        PRESETS
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, name, description)| (*name, *description))
+    }
+
+    /// The name shown in `lang`.
+    pub fn name_in(&self, lang: Lang) -> String {
+        match self.preset_keys() {
+            Some((key, _)) if self.name.trim().is_empty() => text_in(lang, key).to_string(),
+            _ => self.name.clone(),
+        }
+    }
+
+    /// The shipped name of this profile's preset in the current language, if it has one.
+    pub fn default_name(&self) -> Option<String> {
+        self.preset_keys()
+            .map(|(key, _)| crate::i18n::text(key).to_string())
+    }
+
+    /// The name shown in the current language.
+    pub fn display_name(&self) -> String {
+        self.name_in(crate::i18n::lang())
+    }
+
+    /// The description shown in `lang`.
+    pub fn description_in(&self, lang: Lang) -> String {
+        match self.preset_keys() {
+            Some((_, key)) if self.description.trim().is_empty() => text_in(lang, key).to_string(),
+            _ => self.description.clone(),
+        }
+    }
+
+    /// The description shown in the current language.
+    pub fn display_description(&self) -> String {
+        self.description_in(crate::i18n::lang())
+    }
+
+    /// Still the shipped profile under its own name, so it can be reset to factory values.
+    pub fn is_preset(&self) -> bool {
+        self.preset_keys().is_some() && self.name.trim().is_empty()
+    }
+
+    /// Recognises the Spanish default texts an earlier version saved and stores ids instead.
+    fn normalize(&mut self) {
+        for (id, name_key, description_key) in PRESETS {
+            let mine = self.preset.as_deref().is_none_or(|p| p == id);
+            if mine && !self.name.is_empty() && self.name == text_in(Lang::Es, name_key) {
+                self.preset = Some(id.to_string());
+                self.name.clear();
+            }
+            let mine = self.preset.as_deref().is_none_or(|p| p == id);
+            if mine
+                && !self.description.is_empty()
+                && self.description == text_in(Lang::Es, description_key)
+            {
+                self.preset = Some(id.to_string());
+                self.description.clear();
+            }
+        }
+        for binding in self.base.iter_mut().chain(self.layer.iter_mut()) {
+            binding.normalize();
+        }
+    }
+
     pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
         let in_layer = if layer {
             self.layer.iter().find(|b| b.control == control)
@@ -231,10 +431,13 @@ impl Profile {
 /// opens the switcher.)
 pub const RESERVED: [Control; 1] = [Control::Lt];
 
-fn bind(control: Control, label: &str, act: Act) -> Binding {
+/// A shipped binding with a translated label (`id` from `LABELS`).
+fn bind(control: Control, id: &str, act: Act) -> Binding {
+    debug_assert!(label_key(id).is_some(), "unknown label id {id}");
     Binding {
         control,
-        label: label.into(),
+        label: String::new(),
+        label_id: Some(id.to_string()),
         act,
     }
 }
@@ -252,124 +455,94 @@ fn click(button: Click) -> Act {
 
 fn arrows() -> Vec<Binding> {
     vec![
-        bind(Control::Up, "Flecha arriba", key("up", &[])),
-        bind(Control::Down, "Flecha abajo", key("down", &[])),
-        bind(Control::Left, "Flecha izquierda", key("left", &[])),
-        bind(Control::Right, "Flecha derecha", key("right", &[])),
+        bind(Control::Up, "arrow_up", key("up", &[])),
+        bind(Control::Down, "arrow_down", key("down", &[])),
+        bind(Control::Left, "arrow_left", key("left", &[])),
+        bind(Control::Right, "arrow_right", key("right", &[])),
     ]
 }
 
-/// The profiles PadLab ships with (and that «Restablecer» brings back).
+/// The profiles PadLab ships with (and that «Reset» brings back).
 pub fn default_profiles() -> Vec<Profile> {
     let mut claude = vec![
-        bind(Control::A, "Enter · enviar o aceptar", key("return", &[])),
-        bind(
-            Control::B,
-            "Esc · interrumpir o cancelar",
-            key("escape", &[]),
-        ),
-        bind(Control::X, "Dictado por voz", Act::Dictation),
-        bind(
-            Control::Y,
-            "Voz de Claude: escuchar / parar",
-            Act::VoiceToggle,
-        ),
+        bind(Control::A, "enter_send", key("return", &[])),
+        bind(Control::B, "esc_interrupt", key("escape", &[])),
+        bind(Control::X, "voice_dictation", Act::Dictation),
+        bind(Control::Y, "claude_voice", Act::VoiceToggle),
     ];
     claude.extend(arrows());
     claude.extend([
-        bind(
-            Control::Lb,
-            "Shift+Tab · mantener: cambiar app, ventana o pestaña",
-            key("tab", &[Mod::Shift]),
-        ),
-        bind(Control::Rb, "Tab · autocompletar", key("tab", &[])),
+        bind(Control::Lb, "shift_tab_switcher", key("tab", &[Mod::Shift])),
+        bind(Control::Rb, "tab_complete", key("tab", &[])),
         bind(
             Control::Menu,
-            "/ · comandos",
+            "slash_commands",
             Act::Seq {
                 keys: vec!["/".into()],
             },
         ),
         bind(
             Control::View,
-            "Esc Esc · volver a un mensaje",
+            "esc_esc_rewind",
             Act::Seq {
                 keys: vec!["escape".into(), "escape".into()],
             },
         ),
-        bind(
-            Control::Rt,
-            "Clic (mantén para arrastrar)",
-            click(Click::Left),
-        ),
-        bind(
-            Control::R3,
-            "Modo salto: la cruceta salta entre botones y enlaces",
-            Act::JumpMode,
-        ),
-        bind(Control::L3, "Clic derecho", click(Click::Right)),
+        bind(Control::Rt, "click_drag", click(Click::Left)),
+        bind(Control::R3, "jump_mode", Act::JumpMode),
+        Binding::plain(Control::L3, click(Click::Right)),
     ]);
     let claude_layer = vec![
-        bind(Control::A, "Pegar", key("v", &[Mod::Primary])),
-        bind(
-            Control::X,
-            "Órdenes por voz (Control por voz)",
-            Act::VoiceControl,
-        ),
-        bind(Control::Menu, "Copiar", key("c", &[Mod::Primary])),
-        bind(Control::B, "Ctrl+C · cancelar", key("c", &[Mod::Ctrl])),
+        bind(Control::A, "paste", key("v", &[Mod::Primary])),
+        bind(Control::X, "voice_control", Act::VoiceControl),
+        bind(Control::Menu, "copy", key("c", &[Mod::Primary])),
+        bind(Control::B, "ctrl_c_cancel", key("c", &[Mod::Ctrl])),
         bind(
             Control::Y,
-            "1 · aprobar (opción 1)",
+            "approve_option_1",
             Act::Seq {
                 keys: vec!["1".into()],
             },
         ),
-        bind(Control::Up, "Página arriba", key("page_up", &[])),
-        bind(Control::Down, "Página abajo", key("page_down", &[])),
+        bind(Control::Up, "page_up", key("page_up", &[])),
+        bind(Control::Down, "page_down", key("page_down", &[])),
         bind(
             Control::Left,
-            "Pestaña anterior (Cmd+Shift+[)",
+            "previous_tab",
             key("[", &[Mod::Primary, Mod::Shift]),
         ),
         bind(
             Control::Right,
-            "Pestaña siguiente (Cmd+Shift+])",
+            "next_tab",
             key("]", &[Mod::Primary, Mod::Shift]),
         ),
-        bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
-        bind(Control::Lb, "Cambiar de ventana", Act::WindowCycle),
+        bind(Control::Rb, "app_switch", Act::AppSwitch),
+        bind(Control::Lb, "window_cycle", Act::WindowCycle),
     ];
     let mut mouse = vec![
-        bind(Control::A, "Clic", click(Click::Left)),
-        bind(Control::B, "Clic derecho", click(Click::Right)),
-        bind(
-            Control::Rt,
-            "Clic (mantén para arrastrar)",
-            click(Click::Left),
-        ),
-        bind(Control::Y, "Enter", key("return", &[])),
-        bind(Control::X, "Esc", key("escape", &[])),
+        Binding::plain(Control::A, click(Click::Left)),
+        Binding::plain(Control::B, click(Click::Right)),
+        bind(Control::Rt, "click_drag", click(Click::Left)),
+        Binding::plain(Control::Y, key("return", &[])),
+        Binding::plain(Control::X, key("escape", &[])),
     ];
     mouse.extend(arrows());
     mouse.extend([
-        bind(Control::Rb, "Cambiar de app", Act::AppSwitch),
-        bind(
-            Control::R3,
-            "Modo salto: la cruceta salta entre botones y enlaces",
-            Act::JumpMode,
-        ),
+        bind(Control::Rb, "app_switch", Act::AppSwitch),
+        bind(Control::R3, "jump_mode", Act::JumpMode),
     ]);
     vec![
         Profile {
-            name: "Claude Code + Orca".into(),
-            description: "Teclas de Claude Code en la terminal; mouse y atajos del sistema para moverte por Orca.".into(),
+            name: String::new(),
+            description: String::new(),
+            preset: Some("claude_orca".into()),
             base: claude,
             layer: claude_layer,
         },
         Profile {
-            name: "Solo mouse".into(),
-            description: "El control como mouse: stick derecho para mover, A clic, B clic derecho, stick izquierdo para scroll.".into(),
+            name: String::new(),
+            description: String::new(),
+            preset: Some("mouse_only".into()),
             base: mouse,
             layer: Vec::new(),
         },
@@ -399,8 +572,13 @@ pub fn load() -> Vec<Profile> {
         .unwrap_or_else(default_profiles)
 }
 
+/// Reads `profiles.json`. Files from earlier versions stored the Spanish default names, labels
+/// and descriptions as text; those are recognised and turned into ids, so they are translated.
 pub fn parse(text: &str) -> Option<Vec<Profile>> {
-    let saved: Saved = serde_json::from_str(text).ok()?;
+    let mut saved: Saved = serde_json::from_str(text).ok()?;
+    for profile in &mut saved.profiles {
+        profile.normalize();
+    }
     (!saved.profiles.is_empty()).then_some(saved.profiles)
 }
 
@@ -420,22 +598,24 @@ pub fn save(profiles: &[Profile]) {
     let _ = std::fs::write(path, to_json(profiles));
 }
 
-/// Every key the map knows: stored name, label shown, macOS virtual key code.
+/// Every key the map knows: stored name, label shown, macOS virtual key code. Keys whose name
+/// is a word in the interface (Space, Home…) are translated in [`key_label`]; the label here is
+/// the English fallback.
 pub const KEYS: &[(&str, &str, u16)] = &[
     ("return", "Enter", 36),
     ("escape", "Esc", 53),
-    ("space", "Espacio", 49),
+    ("space", "Space", 49),
     ("tab", "Tab", 48),
-    ("backspace", "Borrar", 51),
-    ("delete", "Supr", 117),
+    ("backspace", "Backspace", 51),
+    ("delete", "Delete", 117),
     ("up", "↑", 126),
     ("down", "↓", 125),
     ("left", "←", 123),
     ("right", "→", 124),
-    ("page_up", "Re Pág", 116),
-    ("page_down", "Av Pág", 121),
-    ("home", "Inicio", 115),
-    ("end", "Fin", 119),
+    ("page_up", "Page Up", 116),
+    ("page_down", "Page Down", 121),
+    ("home", "Home", 115),
+    ("end", "End", 119),
     ("a", "A", 0),
     ("b", "B", 11),
     ("c", "C", 8),
@@ -497,7 +677,26 @@ pub const KEYS: &[(&str, &str, u16)] = &[
     ("f12", "F12", 111),
 ];
 
+/// How a key is shown in the current language («Enter», «Space», «F5»).
 pub fn key_label(name: &str) -> String {
+    key_label_in(crate::i18n::lang(), name)
+}
+
+/// [`key_label`] in `lang`.
+pub fn key_label_in(lang: Lang, name: &str) -> String {
+    let translated = match name {
+        "space" => Some(text_in(lang, "keymap.key_space")),
+        "backspace" => Some(text_in(lang, "keymap.key_backspace")),
+        "delete" => Some(text_in(lang, "keymap.key_delete")),
+        "page_up" => Some(text_in(lang, "keymap.key_page_up")),
+        "page_down" => Some(text_in(lang, "keymap.key_page_down")),
+        "home" => Some(text_in(lang, "keymap.key_home")),
+        "end" => Some(text_in(lang, "keymap.key_end")),
+        _ => None,
+    };
+    if let Some(label) = translated {
+        return label.to_string();
+    }
     KEYS.iter()
         .find(|(n, _, _)| *n == name)
         .map_or_else(|| name.to_uppercase(), |(_, label, _)| (*label).to_string())
@@ -606,10 +805,15 @@ mod tests {
     #[test]
     fn set_replaces_and_remove_drops() {
         let mut profile = default_profiles().remove(1);
-        profile.set(false, bind(Control::A, "Escape", key("escape", &[])));
+        profile.set(
+            false,
+            Binding::custom(Control::A, "Escape", key("escape", &[])),
+        );
         assert_eq!(
-            profile.action(Control::A, false).map(|b| b.label.as_str()),
-            Some("Escape")
+            profile
+                .action(Control::A, false)
+                .map(Binding::display_label),
+            Some("Escape".to_string())
         );
         assert_eq!(
             profile
@@ -636,5 +840,127 @@ mod tests {
         for (kind, _) in KINDS {
             assert_eq!(Act::of_kind(kind).kind(), kind);
         }
+    }
+
+    #[test]
+    fn every_shipped_text_exists_in_both_languages() {
+        let keys = LABELS
+            .iter()
+            .map(|(_, key)| *key)
+            .chain(KINDS.iter().map(|(_, key)| *key))
+            .chain(
+                PRESETS
+                    .iter()
+                    .flat_map(|(_, name, description)| [*name, *description]),
+            );
+        for key in keys {
+            for lang in Lang::ALL {
+                assert_ne!(text_in(lang, key), key, "{key} missing in {lang:?}");
+            }
+        }
+        for name in [
+            "space",
+            "backspace",
+            "delete",
+            "page_up",
+            "page_down",
+            "home",
+            "end",
+        ] {
+            assert_ne!(key_label_in(Lang::En, name), key_label_in(Lang::Es, name));
+        }
+    }
+
+    #[test]
+    fn shipped_texts_are_ids_translated_when_shown() {
+        let profiles = default_profiles();
+        let claude = &profiles[0];
+        assert_eq!(claude.name_in(Lang::Es), "Claude Code + Orca");
+        assert_eq!(claude.name_in(Lang::En), "Claude Code + Orca");
+        assert!(claude.is_preset());
+        let mouse = &profiles[1];
+        assert_eq!(mouse.name_in(Lang::Es), "Solo mouse");
+        assert_eq!(mouse.name_in(Lang::En), "Mouse only");
+        let window = claude.action(Control::Lb, true);
+        assert_eq!(
+            window.map(|b| b.label_in(Lang::Es)).as_deref(),
+            Some("Cambiar de ventana")
+        );
+        assert_eq!(
+            window.map(|b| b.label_in(Lang::En)).as_deref(),
+            Some("Switch window")
+        );
+        // No shipped text is written to disk, only ids.
+        let json = to_json(&profiles);
+        assert!(!json.contains("Cambiar de ventana"), "{json}");
+        assert!(json.contains(r#""label_id": "window_cycle""#));
+        assert!(json.contains(r#""preset": "mouse_only""#));
+    }
+
+    /// A `profiles.json` written before the interface was translated stored the Spanish
+    /// defaults as text: it still loads, its defaults show in English, and typed texts stay.
+    #[test]
+    fn old_files_with_spanish_defaults_load_and_translate() {
+        let old = r#"{
+          "version": 1,
+          "profiles": [
+            {
+              "name": "Solo mouse",
+              "description": "El control como mouse: stick derecho para mover, A clic, B clic derecho, stick izquierdo para scroll.",
+              "base": [
+                { "control": "a", "label": "Clic", "act": { "type": "click", "button": "left" } },
+                { "control": "rt", "label": "Clic (mantén para arrastrar)", "act": { "type": "click", "button": "left" } },
+                { "control": "rb", "label": "Cambiar de app", "act": { "type": "app_switch" } },
+                { "control": "up", "label": "Flecha arriba", "act": { "type": "key", "key": "up" } },
+                { "control": "y", "label": "Escribe «/compact»", "act": { "type": "text", "text": "/compact" } },
+                { "control": "x", "label": "Mi atajo", "act": { "type": "key", "key": "escape" } }
+              ],
+              "layer": []
+            },
+            {
+              "name": "Mi perfil",
+              "description": "",
+              "base": [
+                { "control": "a", "label": "Re Pág", "act": { "type": "key", "key": "page_up" } }
+              ]
+            }
+          ]
+        }"#;
+        let profiles = parse(old).unwrap_or_default();
+        assert_eq!(profiles.len(), 2);
+        let mouse = &profiles[0];
+        assert_eq!(mouse.name_in(Lang::En), "Mouse only");
+        assert_eq!(mouse.name_in(Lang::Es), "Solo mouse");
+        assert!(
+            mouse.is_preset(),
+            "a saved default profile can still be reset"
+        );
+        assert!(
+            mouse
+                .description_in(Lang::En)
+                .starts_with("The pad as a mouse")
+        );
+        let label = |control, lang| {
+            mouse
+                .action(control, false)
+                .map(|b| b.label_in(lang))
+                .unwrap_or_default()
+        };
+        assert_eq!(label(Control::A, Lang::En), "Click");
+        assert_eq!(label(Control::Rt, Lang::En), "Click (hold to drag)");
+        assert_eq!(label(Control::Rt, Lang::Es), "Clic (mantén para arrastrar)");
+        assert_eq!(label(Control::Rb, Lang::En), "Switch app");
+        assert_eq!(label(Control::Up, Lang::En), "Up arrow");
+        assert_eq!(label(Control::Y, Lang::En), "Types «/compact»");
+        assert_eq!(label(Control::X, Lang::En), "Mi atajo");
+        let mine = &profiles[1];
+        assert_eq!(mine.name_in(Lang::En), "Mi perfil");
+        assert!(!mine.is_preset());
+        assert_eq!(
+            mine.action(Control::A, false).map(|b| b.label_in(Lang::En)),
+            Some("Page Up".to_string())
+        );
+        // Saved again, it keeps loading the same way.
+        assert_eq!(parse(&to_json(&profiles)), Some(profiles));
     }
 }
