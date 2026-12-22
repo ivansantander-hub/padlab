@@ -913,7 +913,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 match started {
                     Ok(id) => {
                         panel.started = Some(id);
-                        crate::activity::action("claude_agent", 0.0);
+                        crate::activity::action("claude_agent");
                     }
                     Err(error) => {
                         panel.starting = false;
@@ -1241,7 +1241,7 @@ fn panel_input(
     let talking = panel.voice.is_some();
     let leave = panel.input(&mut s.board, keys, Instant::now());
     if !talking && panel.voice.is_some() {
-        crate::activity::action("claude_voice", 0.0);
+        crate::activity::action("claude_voice");
     }
     let tasks = panel.take_tasks();
     match leave {
@@ -1250,7 +1250,7 @@ fn panel_input(
         None => {}
     }
     if s.board.waiting() < waiting {
-        crate::activity::action("claude_answer", crate::activity::SWITCHER_SAVING);
+        crate::activity::action("claude_answer");
         // What was answered here no longer needs a mark in the switcher.
         let board = &s.board;
         s.waiting.retain(|w| {
@@ -1309,7 +1309,7 @@ fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
     let back = crate::switcher::frontmost().map(|(pid, _)| pid);
     let session = status.lock().ok().and_then(|s| s.board.get(id).cloned());
     let Some(session) = session else { return };
-    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let prefer = crate::folders::Choices::load().terminal;
@@ -1470,7 +1470,7 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
 
 /// Closes what X picked in the switcher and updates the list, which stays open to close more.
 fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
-    crate::activity::action("close", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("close");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let mut result = crate::switcher::close(&choice);
@@ -1536,7 +1536,7 @@ fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
                 .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
         });
     }
-    crate::activity::action("switcher", crate::activity::SWITCHER_SAVING);
+    crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
         let result = match &choice {
@@ -2170,7 +2170,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 crate::activity::voice(on);
                 if on {
-                    crate::activity::action("claude_voice", 0.0);
+                    crate::activity::action("claude_voice");
                 }
                 report(status, |s| {
                     s.voice = on;
@@ -2205,7 +2205,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             ));
             rt_armed = false;
             rt_held = rt > 0.5;
-            crate::activity::action("screenshot", crate::activity::saving(&Act::Screenshot));
+            crate::activity::action("screenshot");
             report(status, |s| {
                 s.capture = capturing;
                 // They would be in the picture.
@@ -2248,7 +2248,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             if pressed.contains(&Control::A) {
                 let result = e.button(MouseButton::Left, Direction::Click);
-                crate::activity::action("jump_click", 0.0);
+                crate::activity::action("jump_click");
                 report(status, |s| {
                     s.jump_target = None;
                     s.last = Some((t!("controller.click").into(), now));
@@ -2346,7 +2346,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     perform(e, &act, direction)
                 };
                 if result.is_ok() && direction == Direction::Press {
-                    crate::activity::action(&counted_as, crate::activity::saving(&act));
+                    crate::activity::action(&counted_as);
                     if act == Act::Dictation && !claude {
                         crate::activity::dictation();
                     }

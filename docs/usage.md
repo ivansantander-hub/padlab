@@ -14,8 +14,8 @@ Voice is the time Claude's voice is on (Y, or dictating with X) plus macOS Dicta
 while macOS itself is recording: a call or another app with the microphone open does not count (only
 who records is read, never the sound). Voice stops counting after five minutes without touching
 anything, and nothing counts while the screen is locked. It shows the split, **hand switches per hour** between keyboard and
-pointer (each costs ~0.4 s, KLM homing) against a baseline set by the first 7 days with real use,
-the time the pad saved (Keystroke-Level Model estimate), the pad's share this week against the
+pointer against a baseline set by the first 7 days with real use,
+the pad's share this week against the
 last, a 30-day trend with its 7-day average, the apps with the most use (flagging those still
 driven mostly by the pointer) and the pad actions used most. Time with PadLab's own window in front
 is not counted (that is testing, not daily use). Only counts and seconds per day and

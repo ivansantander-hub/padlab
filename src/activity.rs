@@ -7,10 +7,9 @@
 //! - Time is active time: each input counts until the next one, but at most [`LINGER`] seconds,
 //!   so a brief touch of the trackpad while you read or sit in a call is a few seconds, not
 //!   minutes. Pauses longer than that belong to no device.
-//! - Hand switches: each move of the hand between the keyboard and a pointer (trackpad or mouse)
-//!   costs about 0.4 s (KLM's homing). Fewer per hour means the pad is saving work.
-//! - Time saved is an estimate with the Keystroke-Level Model: what the action would cost with
-//!   keyboard and mouse minus a pad press.
+//! - Hand switches: each move of the hand between the keyboard and a pointer (trackpad or mouse).
+//! - Only what is measured is shown. There is no «time saved»: nobody measured the same work
+//!   without the pad.
 //!
 //! Time with PadLab's own window in front is not counted (that is testing, not daily use).
 //!
@@ -25,8 +24,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::keymap::Act;
-
 /// PadLab's own bundle id: time in its window is not counted.
 const OWN_BUNDLE: &str = "local.padlab";
 /// The most one input counts for, in seconds (the pause after it, up to the next input).
@@ -37,13 +34,6 @@ const KEEP_DAYS: usize = 400;
 pub const BASELINE_DAYS: usize = 7;
 /// A day counts for the baseline and the trends with at least this much use, in seconds.
 pub const MIN_DAY: f64 = 15.0 * 60.0;
-
-/// KLM keystroke (an average skilled typist), in seconds; a pad button press costs the same.
-const K: f64 = 0.28;
-/// KLM homing (hand between devices), point with a mouse, and a button press and release.
-const H: f64 = 0.4;
-const P: f64 = 1.1;
-const BB: f64 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Device {
@@ -96,8 +86,6 @@ pub struct Day {
     pub keys: u64,
     pub clicks: u64,
     pub switches: u64,
-    /// Estimated seconds the pad saved.
-    pub saved: f64,
     /// How many times each pad action ran, by its label.
     #[serde(default)]
     pub actions: BTreeMap<String, u64>,
@@ -119,7 +107,6 @@ impl Day {
         self.keys += other.keys;
         self.clicks += other.clicks;
         self.switches += other.switches;
-        self.saved += other.saved;
         for (label, n) in &other.actions {
             *self.actions.entry(label.clone()).or_default() += n;
         }
@@ -307,25 +294,6 @@ impl Tracker {
         day.clicks += pulses.clicks;
     }
 }
-
-/// Estimated seconds a pad action saves (Keystroke-Level Model): what it costs with keyboard
-/// and mouse minus one pad press.
-pub fn saving(act: &Act) -> f64 {
-    let keys = |n: usize| (n as f64 - 1.0).max(0.0) * K;
-    match act {
-        Act::Key { mods, .. } => keys(mods.len() + 1),
-        Act::Seq { keys: list } => keys(list.len()),
-        Act::Text { text, enter } => keys(text.chars().count() + usize::from(*enter)),
-        Act::AppSwitch | Act::WindowCycle => keys(2),
-        Act::Dictation | Act::VoiceControl => keys(3),
-        Act::Screenshot => keys(4),
-        Act::Click { .. } | Act::VoiceToggle | Act::JumpMode => 0.0,
-    }
-}
-
-/// Going to an app or a tab with the switcher instead of reaching for the mouse: home, point,
-/// click, against holding LB and pressing A.
-pub const SWITCHER_SAVING: f64 = H + P + BB - (0.25 + 2.0 * K);
 
 pub fn unix_now() -> f64 {
     SystemTime::now()
@@ -542,12 +510,11 @@ pub fn action_name(stored: &str) -> &str {
 }
 
 /// A pad action ran; built-in actions are stored by their English id.
-pub fn action(label: &str, saved: f64) {
+pub fn action(label: &str) {
     let today = date(unix_now());
     if let Ok(mut shared) = SHARED.lock() {
         let day = shared.store.day(today);
         *day.actions.entry(action_id(label).to_string()).or_default() += 1;
-        day.saved += saved.max(0.0);
     }
 }
 
@@ -800,22 +767,6 @@ mod tests {
         let press = pulses(&[(4000.5, Device::Pad)]);
         t.tick(&press, true, (4000.0, 4001.0), "", &mut Day::default());
         assert!((talk(&mut t, 4001, 4101) - VOICE_ALONE - 100.0).abs() < 1.0);
-    }
-
-    #[test]
-    fn savings_follow_the_keystroke_level_model() {
-        use crate::keymap::Mod;
-        let paste = Act::Key {
-            key: "v".into(),
-            mods: vec![Mod::Primary],
-        };
-        assert!((saving(&paste) - K).abs() < 1e-9);
-        let enter = Act::Key {
-            key: "return".into(),
-            mods: vec![],
-        };
-        assert_eq!(saving(&enter), 0.0);
-        const { assert!(SWITCHER_SAVING > 0.5) };
     }
 
     #[test]

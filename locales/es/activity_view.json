@@ -1,7 +1,6 @@
 {
   "above_baseline": "{percent} % más que tu línea base ({base}/h)",
   "actions_empty": "Todavía ninguna en este periodo.",
-  "actions_klm": "{count} acciones del control · estimado con el modelo KLM",
   "active": "{duration} activo",
   "app_detail": "{duration} · {percent} ctrl",
   "apps_empty": "Aquí aparecerán las apps que más usas.",
@@ -43,7 +42,6 @@
   "source_approximate": "Aproximado: falta «Monitorización de entrada»",
   "source_devices": "Leyendo teclado y trackpad físicos",
   "source_starting": "Arrancando…",
-  "time_saved": "Tiempo ahorrado",
   "trend_empty": "La tendencia aparece después del primer día",
   "trend_title": "% con control · media de 7 días",
   "week_compare": "Esta semana {now} % · la anterior {before} %"
