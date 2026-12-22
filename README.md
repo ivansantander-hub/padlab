@@ -4,14 +4,14 @@
 
 # PadLab
 
-**A native gamepad tester that also turns your controller into a Mac remote for Claude Code.**
+**A macOS app that tests your gamepad and turns it into a remote for your Mac and Claude Code.**
 
 Raw stick values, the real input rate and rumble — what browser testers can't measure — plus a
 controller mode with an app switcher, jump-to-click and Claude Code voice.
 
 [![CI](https://github.com/ivansantander-hub/padlab/actions/workflows/ci.yml/badge.svg)](https://github.com/ivansantander-hub/padlab/actions/workflows/ci.yml)
-![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
-![Platforms](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-informational)
+![Rust](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
+![macOS](https://img.shields.io/badge/macOS-only-black?logo=apple)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Languages](https://img.shields.io/badge/UI-Español%20·%20English-8b5cf6)
 
@@ -75,14 +75,19 @@ cargo run --release -- probe                         # raw axis ranges and the d
 cargo test                                           # unit tests, i18n checks included
 ```
 
-Linux needs `libudev-dev` plus the usual X11/Wayland and GL development packages; libusb is
-vendored. CI builds and tests on macOS, Windows and Linux.
+Requires macOS. Input goes through gilrs (IOKit HID), rumble through Core Haptics
+(GameController), and Xbox 360 clones are woken over libusb (vendored).
 
-| | macOS | Windows | Linux |
-|---|---|---|---|
-| Input | gilrs (IOKit HID) | gilrs (XInput / WGI) | gilrs (evdev) |
-| Rumble | Core Haptics via GameController | gilrs force feedback | gilrs force feedback |
-| Wake Xbox 360 clones | `wake` / `daemon` (libusb) | not needed | not needed (xpad) |
+<details>
+<summary>Windows and Linux (experimental)</summary>
+
+The code stays portable and CI builds and tests it on Windows and Linux too, but the app has not
+been tried on those systems. There, the tester (live, precision, rumble, diagnosis) and the basic
+controller mode (keys, mouse, scroll through enigo; on Linux, X11) should work; the switcher, jump
+mode, dictation, pausing media, the usage tab and the menu bar are macOS only. Linux needs
+`libudev-dev` plus the usual X11/Wayland and GL development packages.
+
+</details>
 
 Keyboard shortcuts in the app: `1`–`6` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
 report · `L` language.

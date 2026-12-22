@@ -2,7 +2,7 @@
 name = "padlab"
 version = "0.7.0"
 edition = "2024"
-description = "Cross-platform gamepad tester: live input, stick precision (circularity, drift, resolution, rate) and rumble patterns."
+description = "macOS gamepad tester and controller mode: live input, stick precision, rumble, an app switcher and Claude Code voice."
 license = "MIT"
 readme = "README.md"
 keywords = ["gamepad", "controller", "tester", "egui", "rumble"]
