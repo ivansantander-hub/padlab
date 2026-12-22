@@ -65,13 +65,13 @@ impl Control {
             Control::Rt => "RT",
             Control::L3 => "L3",
             Control::R3 => "R3",
-            Control::View => "Vista",
-            Control::Menu => "Menú",
+            Control::View => t!("input.control_view"),
+            Control::Menu => t!("input.control_menu"),
             Control::Home => "Home",
-            Control::Up => "Arriba",
-            Control::Down => "Abajo",
-            Control::Left => "Izq.",
-            Control::Right => "Der.",
+            Control::Up => t!("input.control_up"),
+            Control::Down => t!("input.control_down"),
+            Control::Left => t!("input.control_left"),
+            Control::Right => t!("input.control_right"),
         }
     }
 
@@ -106,6 +106,8 @@ pub enum EventKind {
     Rumble,
 }
 
+/// One line of the event log. `text` is written in the interface language of the moment it was
+/// logged; lines logged before a language switch keep their language.
 pub struct LogEntry {
     pub at: Instant,
     pub kind: EventKind,
@@ -243,22 +245,19 @@ pub fn poll_gilrs(gilrs: &mut Gilrs, state: &mut InputState) {
         match event.event {
             EventType::Connected => {
                 let name = gilrs.gamepad(event.id).name().to_string();
-                state.push_log(EventKind::System, format!("Conectado: {name}"));
+                state.push_log(EventKind::System, t!("input.connected", name = name));
                 state.pad_name = Some(name);
             }
             EventType::Disconnected => {
-                state.push_log(EventKind::System, "Control desconectado".into());
+                state.push_log(EventKind::System, t!("input.disconnected").into());
                 state.pad_name = None;
                 state.pressed.clear();
             }
             EventType::ButtonPressed(button, code) => {
                 if let Some(control) = Control::from_button(button) {
-                    state.press(control, &format!(" · código {code}"));
+                    state.press(control, &t!("input.code_detail", code = code));
                 } else {
-                    state.push_log(
-                        EventKind::Button,
-                        format!("Botón sin nombre · código {code}"),
-                    );
+                    state.push_log(EventKind::Button, t!("input.unnamed_button", code = code));
                 }
             }
             EventType::ButtonReleased(button, _) => {
@@ -295,8 +294,8 @@ pub struct Demo {
 
 impl Demo {
     pub fn new(state: &mut InputState) -> Self {
-        state.pad_name = Some("Control de demostración".into());
-        state.push_log(EventKind::System, "Modo demo: entrada simulada".into());
+        state.pad_name = Some(t!("input.demo_pad").into());
+        state.push_log(EventKind::System, t!("input.demo_mode").into());
         Self {
             started: Instant::now(),
             step: 0,
@@ -305,6 +304,11 @@ impl Demo {
     }
 
     pub fn step(&mut self, state: &mut InputState) {
+        // The demo pad's name follows the interface language.
+        let name = t!("input.demo_pad");
+        if state.pad_name.as_deref() != Some(name) {
+            state.pad_name = Some(name.into());
+        }
         let now = Instant::now();
         let t = now.duration_since(self.started).as_secs_f32();
         // Left stick: full-rim circles for 6 s, then rests with a little drift.
@@ -325,7 +329,7 @@ impl Demo {
             let previous = Control::ALL[(self.step + Control::ALL.len() - 1) % Control::ALL.len()];
             state.release(previous);
             let control = Control::ALL[self.step % Control::ALL.len()];
-            state.press(control, " · demo");
+            state.press(control, t!("input.demo_detail"));
             self.step += 1;
             self.next_press = t + 0.45;
         }

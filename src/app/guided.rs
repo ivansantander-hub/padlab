@@ -12,6 +12,10 @@ use crate::ui::theme::{
 };
 use crate::ui::{draw, widgets};
 
+/// The rumble step plays the heartbeat preset (`PRESETS[3]`): strong and soft, twice, on both
+/// motors.
+const HEARTBEAT_PRESET: usize = 3;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Step {
     Buttons,
@@ -34,42 +38,34 @@ impl Step {
 
     fn title(self) -> &'static str {
         match self {
-            Step::Buttons => "Botones",
-            Step::Triggers => "Gatillos",
-            Step::Sticks => "Sticks",
-            Step::Rest => "Reposo",
-            Step::Rumble => "Vibración",
-            Step::Report => "Resultado",
+            Step::Buttons => t!("guided.step_buttons"),
+            Step::Triggers => t!("guided.step_triggers"),
+            Step::Sticks => t!("guided.step_sticks"),
+            Step::Rest => t!("guided.step_rest"),
+            Step::Rumble => t!("guided.step_rumble"),
+            Step::Report => t!("guided.step_report"),
         }
     }
 
     fn instruction(self) -> &'static str {
         match self {
-            Step::Buttons => "Presiona cada botón una vez",
-            Step::Triggers => "Aprieta LT y RT hasta el fondo",
-            Step::Sticks => "Gira cada stick pegado al borde",
-            Step::Rest => "Suelta los sticks y no los toques",
-            Step::Rumble => "Siente la vibración",
-            Step::Report => "Diagnóstico completo",
+            Step::Buttons => t!("guided.instruction_buttons"),
+            Step::Triggers => t!("guided.instruction_triggers"),
+            Step::Sticks => t!("guided.instruction_sticks"),
+            Step::Rest => t!("guided.instruction_rest"),
+            Step::Rumble => t!("guided.instruction_rumble"),
+            Step::Report => t!("guided.instruction_report"),
         }
     }
 
     fn detail(self) -> &'static str {
         match self {
-            Step::Buttons => {
-                "El botón que falta brilla en el control. También cuentan la cruceta, los sticks presionados (L3, R3) y Home."
-            }
-            Step::Triggers => {
-                "Un gatillo sano llega al 100 %. Si se queda corto, el recorrido está limitado."
-            }
-            Step::Sticks => {
-                "Una o dos vueltas lentas, empujando contra el tope. Se marca cualquier ángulo donde no llegue al borde."
-            }
-            Step::Rest => {
-                "Con el stick quieto se mide cuánto se aleja del centro (drift) y la zona muerta que lo ocultaría."
-            }
-            Step::Rumble => "Pulsa «Vibrar» y responde qué sentiste.",
-            Step::Report => "Puedes exportar el informe o repetir el diagnóstico.",
+            Step::Buttons => t!("guided.detail_buttons"),
+            Step::Triggers => t!("guided.detail_triggers"),
+            Step::Sticks => t!("guided.detail_sticks"),
+            Step::Rest => t!("guided.detail_rest"),
+            Step::Rumble => t!("guided.detail_rumble"),
+            Step::Report => t!("guided.detail_report"),
         }
     }
 
@@ -134,7 +130,7 @@ impl TesterApp {
         let rail_w = 280.0;
         let rail = Rect::from_min_size(area.min, Vec2::new(rail_w, area.height()));
         place(ui, rail, |ui| {
-            widgets::card(ui, rail.size(), "Diagnóstico guiado", |ui| {
+            widgets::card(ui, rail.size(), t!("guided.title"), |ui| {
                 ui.add_space(6.0);
                 for (i, s) in Step::ALL.iter().enumerate() {
                     let (rect, response) = ui
@@ -210,7 +206,7 @@ impl TesterApp {
                     None,
                     if done == 5 { GREEN } else { ACCENT },
                 );
-                widgets::faint_text(ui, &format!("{done} de 5 pasos completos"));
+                widgets::faint_text(ui, &t!("guided.steps_done", done = done));
             });
         });
 
@@ -219,7 +215,7 @@ impl TesterApp {
             widgets::card(ui, stage.size(), "", |ui| {
                 let step = self.guided.step;
                 ui.label(
-                    RichText::new(format!("PASO {} DE 6", step.index() + 1))
+                    RichText::new(t!("guided.step_counter", step = step.index() + 1))
                         .font(theme::semibold(11.0))
                         .color(CYAN)
                         .extra_letter_spacing(1.2),
@@ -239,7 +235,8 @@ impl TesterApp {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if step != Step::Buttons
-                        && widgets::ghost_button(ui, "Atrás", Vec2::new(110.0, 40.0)).clicked()
+                        && widgets::ghost_button(ui, t!("guided.back"), Vec2::new(110.0, 40.0))
+                            .clicked()
                     {
                         self.go(Step::ALL[step.index() - 1]);
                     }
@@ -249,7 +246,7 @@ impl TesterApp {
                             Step::Report => {
                                 if widgets::primary_button(
                                     ui,
-                                    "Exportar informe",
+                                    t!("guided.export_report"),
                                     Vec2::new(180.0, 40.0),
                                     ACCENT,
                                 )
@@ -259,7 +256,7 @@ impl TesterApp {
                                 }
                                 if widgets::ghost_button(
                                     ui,
-                                    "Repetir diagnóstico",
+                                    t!("guided.repeat"),
                                     Vec2::new(180.0, 40.0),
                                 )
                                 .clicked()
@@ -271,9 +268,9 @@ impl TesterApp {
                             _ => {
                                 let done = self.step_done(step);
                                 let (label, color) = if done {
-                                    ("Siguiente", GREEN)
+                                    (t!("guided.next"), GREEN)
                                 } else {
-                                    ("Saltar paso", PANEL_HI)
+                                    (t!("guided.skip_step"), PANEL_HI)
                                 };
                                 if widgets::primary_button(ui, label, Vec2::new(150.0, 40.0), color)
                                     .clicked()
@@ -328,9 +325,10 @@ impl TesterApp {
                         ui.label(RichText::new(label).font(theme::heavy(22.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (text, color) = if trigger.full_travel {
-                                ("recorrido completo".to_string(), GREEN)
+                                (t!("guided.full_travel").to_string(), GREEN)
                             } else {
-                                (format!("máximo {:.0} %", trigger.peak * 100.0), MUTED)
+                                let percent = format!("{:.0}", trigger.peak * 100.0);
+                                (t!("guided.trigger_peak", percent = percent), MUTED)
                             };
                             ui.label(RichText::new(text).font(theme::semibold(14.0)).color(color));
                         });
@@ -362,9 +360,12 @@ impl TesterApp {
             }
             Step::Sticks | Step::Rest => {
                 let w = (body.width() - GUTTER) / 2.0;
-                for (i, (title, color)) in [("Izquierdo", ACCENT), ("Derecho", CYAN)]
-                    .iter()
-                    .enumerate()
+                for (i, (title, color)) in [
+                    (t!("guided.stick_left"), ACCENT),
+                    (t!("guided.stick_right"), CYAN),
+                ]
+                .iter()
+                .enumerate()
                 {
                     let analyzer = if i == 0 {
                         &self.state.left
@@ -383,25 +384,27 @@ impl TesterApp {
                     draw::stick_plot(ui.painter(), plot, analyzer, now, *color);
                     let (status, status_color) = if step == Step::Sticks {
                         match analyzer.weak_sectors() {
-                            Some(0) => ("llega al tope en todo el giro".to_string(), GREEN),
-                            Some(weak) => (format!("{weak} zona(s) sin llegar al tope"), RED),
-                            None => (
-                                format!("borde recorrido: {:.0} %", analyzer.coverage() * 100.0),
-                                MUTED,
-                            ),
+                            Some(0) => (t!("guided.rim_full").to_string(), GREEN),
+                            Some(weak) => (t!("guided.rim_weak", weak = weak), RED),
+                            None => {
+                                let percent = format!("{:.0}", analyzer.coverage() * 100.0);
+                                (t!("guided.rim_coverage", percent = percent), MUTED)
+                            }
                         }
                     } else {
                         match analyzer.rest_offset {
-                            Some(o) if o < 0.12 => (format!("drift {o:.3}: bien"), GREEN),
-                            Some(o) => (format!("drift {o:.3}: alto"), RED),
-                            None => ("midiendo… no lo toques".to_string(), AMBER),
+                            Some(o) if o < 0.12 => {
+                                (t!("guided.drift_ok", value = format!("{o:.3}")), GREEN)
+                            }
+                            Some(o) => (t!("guided.drift_high", value = format!("{o:.3}")), RED),
+                            None => (t!("guided.measuring_rest").to_string(), AMBER),
                         }
                     };
                     let text_pos = Pos2::new(column.center().x, plot.bottom() + 22.0);
                     ui.painter().text(
                         text_pos,
                         Align2::CENTER_CENTER,
-                        format!("Stick {}", title.to_lowercase()),
+                        *title,
                         theme::semibold(13.0),
                         MUTED,
                     );
@@ -416,13 +419,15 @@ impl TesterApp {
             }
             Step::Rumble => {
                 ui.add_space(body.height() * 0.08);
-                let preset = super::PRESETS
-                    .iter()
-                    .position(|p| p.name == "Latido")
-                    .unwrap_or(1);
+                let preset = HEARTBEAT_PRESET.min(super::PRESETS.len() - 1);
                 ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, "Vibrar", Vec2::new(160.0, 48.0), ACCENT)
-                        .clicked()
+                    if widgets::primary_button(
+                        ui,
+                        t!("guided.rumble_button"),
+                        Vec2::new(160.0, 48.0),
+                        ACCENT,
+                    )
+                    .clicked()
                     {
                         self.preset = preset;
                         self.motor = Motor::Both;
@@ -453,12 +458,12 @@ impl TesterApp {
                     false,
                 );
                 ui.add_space(18.0);
-                ui.label(RichText::new("¿Qué sentiste?").font(theme::semibold(16.0)));
+                ui.label(RichText::new(t!("guided.what_did_you_feel")).font(theme::semibold(16.0)));
                 ui.horizontal(|ui| {
                     for (felt, label) in [
-                        (Felt::Both, "En las dos manos"),
-                        (Felt::One, "Solo en una"),
-                        (Felt::Nothing, "Nada"),
+                        (Felt::Both, t!("guided.felt_both")),
+                        (Felt::One, t!("guided.felt_one")),
+                        (Felt::Nothing, t!("guided.felt_nothing")),
                     ] {
                         let selected = self.guided.felt == Some(felt);
                         let color = if selected { ACCENT } else { PANEL_HI };
@@ -485,18 +490,22 @@ impl TesterApp {
             + usize::from(self.guided.felt.is_none());
         let (verdict, detail, color) = if failed > 0 {
             (
-                "Revisar el control",
-                "Hay pruebas con falla: mira el detalle abajo.",
+                t!("guided.verdict_check"),
+                t!("guided.verdict_check_detail"),
                 RED,
             )
         } else if pending > 0 {
             (
-                "Diagnóstico incompleto",
-                "Algunas pruebas se saltaron; el resultado es parcial.",
+                t!("guided.verdict_incomplete"),
+                t!("guided.verdict_incomplete_detail"),
                 AMBER,
             )
         } else {
-            ("Control en buen estado", "Pasó todas las pruebas.", GREEN)
+            (
+                t!("guided.verdict_good"),
+                t!("guided.verdict_good_detail"),
+                GREEN,
+            )
         };
         ui.horizontal(|ui| {
             widgets::ring(
@@ -505,7 +514,7 @@ impl TesterApp {
                 score,
                 color,
                 &format!("{}", (score * 100.0).round()),
-                "SALUD",
+                t!("guided.health"),
             );
             ui.add_space(10.0);
             ui.vertical(|ui| {
@@ -520,49 +529,51 @@ impl TesterApp {
         });
         ui.add_space(12.0);
         let rumble = match self.guided.felt {
-            Some(Felt::Both) => (Check::Pass, "en las dos manos"),
-            Some(Felt::One) => (Check::Fail, "solo en una mano"),
-            Some(Felt::Nothing) => (Check::Fail, "no se sintió"),
-            None => (Check::Pending, "sin probar"),
+            Some(Felt::Both) => (Check::Pass, t!("guided.rumble_both")),
+            Some(Felt::One) => (Check::Fail, t!("guided.rumble_one")),
+            Some(Felt::Nothing) => (Check::Fail, t!("guided.rumble_nothing")),
+            None => (Check::Pending, t!("guided.rumble_untested")),
         };
-        let rows: Vec<(String, Check, String)> = checks
+        // (label, result, hint, whether the hint is the whole note: the rumble row)
+        let rows: Vec<(&str, Check, &str, bool)> = checks
             .iter()
-            .map(|(label, check, hint)| (label.to_string(), *check, hint.to_string()))
+            .map(|(label, check, hint)| (*label, *check, *hint, false))
             .chain(std::iter::once((
-                "Vibración".to_string(),
+                t!("guided.step_rumble"),
                 rumble.0,
-                rumble.1.to_string(),
+                rumble.1,
+                true,
             )))
             .collect();
         egui::Grid::new("report")
             .num_columns(2)
             .spacing([28.0, 10.0])
             .show(ui, |ui| {
-                for (i, (label, check, hint)) in rows.iter().enumerate() {
+                for (i, (label, check, hint, hint_only)) in rows.iter().enumerate() {
                     let (mark, color, note) = match check {
-                        Check::Pass => ("●", GREEN, "aprobado".to_string()),
+                        Check::Pass => ("●", GREEN, t!("guided.passed").to_string()),
                         Check::Fail => (
                             "●",
                             RED,
-                            if label == "Vibración" {
-                                hint.clone()
+                            if *hint_only {
+                                (*hint).to_string()
                             } else {
-                                "falla".to_string()
+                                t!("guided.failed").to_string()
                             },
                         ),
                         Check::Pending => (
                             "○",
                             MUTED,
-                            if label == "Vibración" {
-                                hint.clone()
+                            if *hint_only {
+                                (*hint).to_string()
                             } else {
-                                format!("pendiente: {hint}")
+                                t!("guided.pending", hint = hint)
                             },
                         ),
                     };
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(mark).color(color));
-                        ui.label(RichText::new(label).font(theme::semibold(14.0)));
+                        ui.label(RichText::new(*label).font(theme::semibold(14.0)));
                         ui.label(RichText::new(note).font(theme::regular(13.0)).color(color));
                     });
                     if i % 2 == 1 {
@@ -573,30 +584,33 @@ impl TesterApp {
         ui.add_space(10.0);
         let s = &self.state;
         let shape = |a: &crate::analysis::StickAnalyzer| match a.squareness() {
-            Some(r) if r > 1.2 => "cuadrada",
-            Some(r) if r > 1.08 => "intermedia",
-            Some(_) => "circular",
+            Some(r) if r > 1.2 => t!("guided.shape_square"),
+            Some(r) if r > 1.08 => t!("guided.shape_mid"),
+            Some(_) => t!("guided.shape_round"),
             None => "—",
         };
         let resolution = |a: &crate::analysis::StickAnalyzer| {
-            a.resolution_steps()
-                .map_or("—".to_string(), |r| format!("{r} pasos"))
+            a.resolution_steps().map_or("—".to_string(), |r| {
+                t!("guided.resolution_steps", steps = r)
+            })
         };
         let rate = s
             .rate
             .peak
             .map_or("—".to_string(), |p| format!("{p:.0} Hz"));
-        let declared = self
-            .declared_hz
-            .map_or(String::new(), |d| format!(" · USB declara {d:.0} Hz"));
+        let declared = self.declared_hz.map_or(String::new(), |d| {
+            t!("guided.usb_declared", hz = format!("{d:.0}"))
+        });
         widgets::faint_text(
             ui,
-            &format!(
-                "Forma: izq. {} · der. {}   ·   Resolución: izq. {} · der. {}   ·   Tasa máx. {rate}{declared}",
-                shape(&s.left),
-                shape(&s.right),
-                resolution(&s.left),
-                resolution(&s.right)
+            &t!(
+                "guided.summary",
+                left_shape = shape(&s.left),
+                right_shape = shape(&s.right),
+                left_resolution = resolution(&s.left),
+                right_resolution = resolution(&s.right),
+                rate = rate,
+                declared = declared,
             ),
         );
     }

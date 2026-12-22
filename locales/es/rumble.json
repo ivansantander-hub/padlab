@@ -1,1 +1,7 @@
-{}
+{
+  "no_controller_yet": "macOS todavía no ve el control",
+  "no_haptics": "este control no ofrece vibración",
+  "no_response": "sin respuesta",
+  "no_rumble_pad": "ningún control conectado admite vibración",
+  "no_such_motor": "este control no ofrece ese motor"
+}

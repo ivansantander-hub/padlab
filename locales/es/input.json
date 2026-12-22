@@ -1,1 +1,15 @@
-{}
+{
+  "code_detail": " · código {code}",
+  "connected": "Conectado: {name}",
+  "control_down": "Abajo",
+  "control_left": "Izq.",
+  "control_menu": "Menú",
+  "control_right": "Der.",
+  "control_up": "Arriba",
+  "control_view": "Vista",
+  "demo_detail": " · demo",
+  "demo_mode": "Modo demo: entrada simulada",
+  "demo_pad": "Control de demostración",
+  "disconnected": "Control desconectado",
+  "unnamed_button": "Botón sin nombre · código {code}"
+}

@@ -41,36 +41,44 @@ fn downloads_dir() -> PathBuf {
     }
 }
 
-fn stick_lines(name: &str, a: &StickAnalyzer) -> String {
+fn stick_lines(stick: &str, a: &StickAnalyzer) -> String {
+    let not_measured = || t!("report.not_measured").to_string();
     let rim = match a.weak_sectors() {
-        Some(0) => "llega al tope en todo el giro".to_string(),
-        Some(w) => format!("{w} zona(s) sin llegar al tope"),
-        None => "sin medir".to_string(),
+        Some(0) => t!("report.rim_full").to_string(),
+        Some(w) => t!("report.rim_weak", weak = w),
+        None => not_measured(),
     };
     let shape = match (a.squareness(), a.circularity_error()) {
-        (Some(r), Some(e)) => format!(
-            "{} ({e:.1} % vs. círculo)",
-            if r > 1.2 {
-                "cuadrada"
+        (Some(r), Some(e)) => t!(
+            "report.shape_vs_circle",
+            shape = if r > 1.2 {
+                t!("report.shape_square")
             } else if r > 1.08 {
-                "intermedia"
+                t!("report.shape_mid")
             } else {
-                "circular"
-            }
+                t!("report.shape_round")
+            },
+            error = format!("{e:.1}"),
         ),
-        _ => "sin medir".to_string(),
+        _ => not_measured(),
     };
     let drift = a
         .rest_offset
-        .map_or("sin medir".to_string(), |o| format!("{o:.3}"));
+        .map_or_else(not_measured, |o| format!("{o:.3}"));
     let deadzone = a
         .suggested_deadzone()
         .map_or("—".to_string(), |d| format!("{:.0} %", d * 100.0));
-    let resolution = a
-        .resolution_steps()
-        .map_or("sin medir".to_string(), |r| format!("≈ {r} pasos por eje"));
-    format!(
-        "### Stick {name}\n\n| Medida | Valor |\n|---|---|\n| Borde | {rim} |\n| Forma de salida | {shape} |\n| Drift en reposo | {drift} |\n| Zona muerta sugerida | {deadzone} |\n| Resolución | {resolution} |\n"
+    let resolution = a.resolution_steps().map_or_else(not_measured, |r| {
+        t!("report.resolution_per_axis", steps = r)
+    });
+    t!(
+        "report.stick_section",
+        stick = stick,
+        rim = rim,
+        shape = shape,
+        drift = drift,
+        deadzone = deadzone,
+        resolution = resolution,
     )
 }
 
@@ -82,54 +90,66 @@ impl TesterApp {
             .map_or(0, |d| d.as_secs());
         let (y, mo, d, h, mi) = utc(secs);
         let (score, checks) = health(s);
-        let mut out = format!(
-            "# Informe del control\n\n- **Control:** {}\n- **Fecha:** {y}-{mo:02}-{d:02} {h:02}:{mi:02} UTC\n- **Salud:** {:.0} / 100\n\n## Pruebas\n\n| Prueba | Resultado |\n|---|---|\n",
-            s.pad_name.as_deref().unwrap_or("sin conectar"),
-            score * 100.0
+        let mut out = t!(
+            "report.header",
+            pad = s.pad_name.as_deref().unwrap_or(t!("report.not_connected")),
+            date = format!("{y}-{mo:02}-{d:02} {h:02}:{mi:02}"),
+            score = format!("{:.0}", score * 100.0),
         );
         for (label, check, hint) in &checks {
             let result = match check {
-                Check::Pass => "aprobado".to_string(),
-                Check::Fail => "**falla**".to_string(),
-                Check::Pending => format!("pendiente ({hint})"),
+                Check::Pass => t!("report.passed").to_string(),
+                Check::Fail => t!("report.failed").to_string(),
+                Check::Pending => t!("report.pending", hint = hint),
             };
             out.push_str(&format!("| {label} | {result} |\n"));
         }
         let rumble = match self.guided.felt {
-            Some(Felt::Both) => "se sintió en las dos manos",
-            Some(Felt::One) => "**solo en una mano**",
-            Some(Felt::Nothing) => "**no se sintió**",
-            None => "sin probar",
+            Some(Felt::Both) => t!("report.rumble_both"),
+            Some(Felt::One) => t!("report.rumble_one"),
+            Some(Felt::Nothing) => t!("report.rumble_nothing"),
+            None => t!("report.untested"),
         };
-        out.push_str(&format!(
-            "| Vibración | {rumble} |\n\n## Botones\n\n| Botón | Pulsaciones |\n|---|---|\n"
-        ));
+        out.push_str(&t!("report.rumble_and_buttons", rumble = rumble));
         for control in Control::ALL {
             let count = s.presses.get(&control).copied().unwrap_or(0);
             out.push_str(&format!(
                 "| {} | {} |\n",
                 control.label(),
                 if count == 0 {
-                    "sin probar".to_string()
+                    t!("report.untested").to_string()
                 } else {
                     count.to_string()
                 }
             ));
         }
-        out.push_str(&format!(
-            "\n## Gatillos\n\n| Gatillo | Máximo | Recorrido completo |\n|---|---|---|\n| LT | {:.0} % | {} |\n| RT | {:.0} % | {} |\n\n## Sticks\n\n",
-            s.lt.peak * 100.0,
-            if s.lt.full_travel { "sí" } else { "no" },
-            s.rt.peak * 100.0,
-            if s.rt.full_travel { "sí" } else { "no" }
+        let yes_no = |full: bool| {
+            if full {
+                t!("report.yes")
+            } else {
+                t!("report.no")
+            }
+        };
+        out.push_str(&t!(
+            "report.triggers",
+            lt_peak = format!("{:.0}", s.lt.peak * 100.0),
+            lt_full = yes_no(s.lt.full_travel),
+            rt_peak = format!("{:.0}", s.rt.peak * 100.0),
+            rt_full = yes_no(s.rt.full_travel),
         ));
-        out.push_str(&stick_lines("izquierdo", &s.left));
+        out.push_str(&stick_lines(t!("report.stick_left"), &s.left));
         out.push('\n');
-        out.push_str(&stick_lines("derecho", &s.right));
-        out.push_str(&format!(
-            "\n## Tasa de entrada\n\n- Máximo sostenido medido: {}\n- Declarado por USB: {}\n\n_Generado por PadLab. Una salida cuadrada es normal en muchos controles y no es un defecto._\n",
-            s.rate.peak.map_or("sin medir".to_string(), |p| format!("{p:.0} Hz")),
-            self.declared_hz.map_or("no disponible".to_string(), |d| format!("{d:.0} Hz"))
+        out.push_str(&stick_lines(t!("report.stick_right"), &s.right));
+        out.push_str(&t!(
+            "report.input_rate",
+            measured = s.rate.peak.map_or_else(
+                || t!("report.not_measured").to_string(),
+                |p| format!("{p:.0} Hz")
+            ),
+            declared = self.declared_hz.map_or_else(
+                || t!("report.not_available").to_string(),
+                |d| format!("{d:.0} Hz")
+            ),
         ));
         out
     }
@@ -139,11 +159,11 @@ impl TesterApp {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let (y, mo, d, h, mi) = utc(secs);
-        let path =
-            downloads_dir().join(format!("informe-control-{y}{mo:02}{d:02}-{h:02}{mi:02}.md"));
+        let stamp = format!("{y}{mo:02}{d:02}-{h:02}{mi:02}");
+        let path = downloads_dir().join(t!("report.file_name", stamp = stamp));
         match std::fs::write(&path, self.report_markdown()) {
-            Ok(()) => self.toast(format!("Informe guardado en {}", path.display()), true),
-            Err(error) => self.toast(format!("No se pudo guardar el informe: {error}"), false),
+            Ok(()) => self.toast(t!("report.saved", path = path.display()), true),
+            Err(error) => self.toast(t!("report.save_failed", error = error), false),
         }
     }
 }
