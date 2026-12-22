@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::page::{Page, plain};
+
 /// A piece of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -14,6 +16,11 @@ pub enum Line {
     Claude(String),
     /// What Claude did in between, in a few words.
     Work(String),
+    /// Pictures you sent, or that Claude looked at.
+    Pictures {
+        yours: bool,
+        files: Vec<PathBuf>,
+    },
 }
 
 /// A saved conversation.
@@ -121,7 +128,8 @@ fn glance(file: &Path, config: &Path) -> Option<Past> {
             .or_else(|| field("aiTitle"))
             .or_else(|| field("agentName"))
             .map(|t| crate::sessions::title(&t.replace('-', " ")));
-        let (you, claude) = (you.unwrap_or_default(), claude.unwrap_or_default());
+        let you = plain(&you.unwrap_or_default());
+        let claude = claude.unwrap_or_default();
         if you.is_empty() && claude.is_empty() {
             return None;
         }
@@ -145,21 +153,130 @@ fn unix_ms(timestamp: &str) -> Option<u64> {
 }
 
 /// The end of a conversation.
-pub fn read(file: &Path) -> Vec<Line> {
+pub fn read(file: &Path) -> Page {
     let mut said = Vec::new();
+    let mut last = Vec::new();
     for bytes in READ {
         let Some((entries, whole)) = tail(file, bytes) else {
             break;
         };
         said = lines(&entries);
-        let messages = said.iter().filter(|l| !matches!(l, Line::Work(_))).count();
+        let words = |l: &&Line| matches!(l, Line::You(_) | Line::Claude(_));
+        let messages = said.iter().filter(words).count();
+        last = entries;
         if whole || messages >= MESSAGES {
             break;
         }
     }
     let extra = said.len().saturating_sub(MESSAGES * 2);
     said.drain(..extra);
-    said
+    save_pictures(&last, &said);
+    let now = doing(&last);
+    Page::new(said, now)
+}
+
+/// The step Claude is in, if the last thing it did was to use a tool.
+fn doing(entries: &[Value]) -> Option<String> {
+    let last = entries.iter().rev().find(|e| {
+        e["isSidechain"].as_bool() != Some(true)
+            && (e["type"] == "assistant" || (e["type"] == "user" && !said(e).is_empty()))
+    })?;
+    let blocks = last["message"]["content"].as_array()?;
+    let tool = blocks.iter().rev().find(|b| b["type"] == "tool_use")?;
+    let (name, input) = (tool["name"].as_str()?, &tool["input"]);
+    let text = |field: &str| input[field].as_str().filter(|t| !t.is_empty());
+    let file = || Some(crate::agents::file_name(Path::new(text("file_path")?)));
+    let step = match name {
+        "Edit" | "Write" | "MultiEdit" => file().map(|f| t!("history.editing", file = f)),
+        "Read" => file().map(|f| t!("history.reading", file = f)),
+        _ => text("description").or(text("command")).map(String::from),
+    };
+    let step = step.unwrap_or_else(|| name.to_string());
+    Some(crate::sessions::visible(step.lines().next()?))
+}
+
+/// The pictures in a message or in what a tool answered: the file each one is kept in, and its
+/// data.
+fn pictures_in(entry: &Value) -> Vec<(PathBuf, &str)> {
+    fn find<'a>(content: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+        for block in content.as_array().into_iter().flatten() {
+            let source = &block["source"];
+            if block["type"] == "tool_result" {
+                find(&block["content"], out);
+            } else if block["type"] == "image"
+                && let (Some(kind), Some(data)) =
+                    (source["media_type"].as_str(), source["data"].as_str())
+            {
+                out.push((kind, data));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    find(&entry["message"]["content"], &mut found);
+    find(&entry["attachment"]["prompt"], &mut found);
+    // It is part of a file's name.
+    let id = entry["uuid"].as_str().unwrap_or_default();
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Vec::new();
+    }
+    let kept = found
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (kind, data))| {
+            let kind = match kind {
+                "image/png" => "png",
+                "image/jpeg" => "jpg",
+                "image/gif" => "gif",
+                "image/webp" => "webp",
+                _ => return None,
+            };
+            Some((crate::shot::place(&format!("chat-{id}-{i}.{kind}")), data))
+        });
+    kept.collect()
+}
+
+/// Writes the pictures these lines show, the ones that are not there yet.
+fn save_pictures(entries: &[Value], lines: &[Line]) {
+    let mut missing: Vec<&PathBuf> = lines
+        .iter()
+        .filter_map(|l| match l {
+            Line::Pictures { files, .. } => Some(files),
+            _ => None,
+        })
+        .flatten()
+        .filter(|f| !f.exists())
+        .collect();
+    if missing.is_empty() || crate::shot::folder().is_err() {
+        return;
+    }
+    for (file, data) in entries.iter().flat_map(pictures_in) {
+        if let Some(at) = missing.iter().position(|m| **m == file) {
+            missing.swap_remove(at);
+            let _ = std::fs::write(&file, from_base64(data));
+        }
+    }
+}
+
+fn from_base64(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0_u32, 0);
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = (bits << 6) | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    out
 }
 
 /// What Claude did between two messages.
@@ -169,7 +286,12 @@ struct Work {
     edited: Vec<String>,
     read: usize,
     other: usize,
+    /// The pictures it looked at.
+    seen: Vec<PathBuf>,
 }
+
+/// How many of the pictures it looked at are shown: the last ones.
+const SEEN: usize = 5;
 
 impl Work {
     fn add(&mut self, tool: &str, input: &Value) {
@@ -190,7 +312,7 @@ impl Work {
     }
 
     fn told(&mut self, out: &mut Vec<Line>) {
-        let done = std::mem::take(self);
+        let mut done = std::mem::take(self);
         let parts: Vec<String> = [
             ("history.edited", done.edited.len()),
             ("history.ran", done.ran),
@@ -206,6 +328,11 @@ impl Work {
             let mut letters = text.chars();
             let first = letters.next().into_iter().flat_map(char::to_uppercase);
             out.push(Line::Work(first.chain(letters.clone()).collect()));
+        }
+        if !done.seen.is_empty() {
+            let files = done.seen.split_off(done.seen.len().saturating_sub(SEEN));
+            let yours = false;
+            out.push(Line::Pictures { yours, files });
         }
     }
 }
@@ -226,7 +353,7 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("text") => {
-                            let text = plain(block["text"].as_str().unwrap_or_default());
+                            let text = clean(block["text"].as_str().unwrap_or_default());
                             if !text.is_empty() {
                                 work.told(&mut out);
                                 out.push(Line::Claude(text));
@@ -245,28 +372,47 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                 out.extend(command(e));
             }
             Some("user") => {
-                let text = said(content);
+                let text = said(e);
+                let files = pictures_in(e).into_iter().map(|(file, _)| file);
+                let answers = content.as_array().into_iter().flatten();
+                if answers.into_iter().any(|b| b["type"] == "tool_result") {
+                    work.seen.extend(files);
+                    continue;
+                }
                 if text.starts_with("[Request interrupted") {
                     work.told(&mut out);
                     out.push(Line::Work(t!("history.interrupted").into()));
-                } else if by_you(&e["origin"]) && !text.is_empty() {
-                    work.told(&mut out);
-                    out.push(Line::You(text));
+                } else if by_you(&e["origin"]) {
+                    yours(text, files.collect(), &mut work, &mut out);
                 }
             }
             // What you wrote while Claude was working.
-            Some("attachment") if e["attachment"]["type"] == "queued_command" => {
-                let text = said(&e["attachment"]["prompt"]);
-                if by_you(&e["attachment"]["origin"]) && !text.is_empty() {
-                    work.told(&mut out);
-                    out.push(Line::You(text));
-                }
+            Some("attachment")
+                if e["attachment"]["type"] == "queued_command"
+                    && by_you(&e["attachment"]["origin"]) =>
+            {
+                let files = pictures_in(e).into_iter().map(|(file, _)| file);
+                yours(said(e), files.collect(), &mut work, &mut out);
             }
             _ => {}
         }
     }
     work.told(&mut out);
     out
+}
+
+/// What you sent: your words, and then your pictures.
+fn yours(text: String, files: Vec<PathBuf>, work: &mut Work, out: &mut Vec<Line>) {
+    if text.is_empty() && files.is_empty() {
+        return;
+    }
+    work.told(out);
+    if !text.is_empty() {
+        out.push(Line::You(text));
+    }
+    if !files.is_empty() {
+        out.push(Line::Pictures { yours: true, files });
+    }
 }
 
 /// A command you ran, or what it said.
@@ -305,8 +451,8 @@ fn without_colors(text: &str) -> String {
     })
 }
 
-/// Pictures are said, not drawn.
-fn pictures(text: &str) -> String {
+/// Text without its marks for pictures, or with a word in their place when they are not shown.
+fn pictures(text: &str, shown: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("[Image #") {
@@ -314,7 +460,9 @@ fn pictures(text: &str) -> String {
             break;
         };
         out.push_str(&rest[..at]);
-        out.push_str(t!("history.picture"));
+        if !shown {
+            out.push_str(t!("history.picture"));
+        }
         rest = &rest[at + end + 1..];
     }
     out + rest
@@ -325,7 +473,11 @@ fn by_you(origin: &Value) -> bool {
 }
 
 /// The words of a message of yours, without what Claude Code adds to it.
-fn said(content: &Value) -> String {
+fn said(entry: &Value) -> String {
+    let content = match &entry["attachment"]["prompt"] {
+        Value::Null => &entry["message"]["content"],
+        prompt => prompt,
+    };
     let text = match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => {
@@ -341,7 +493,15 @@ fn said(content: &Value) -> String {
     if text.starts_with('<') {
         return String::new();
     }
-    pictures(&plain(text))
+    let shown = !pictures_in(entry).is_empty();
+    pictures(&clean(text), shown).trim().to_string()
+}
+
+/// As it was written, but for what would deceive the eye. Tabs stay: code may need them.
+pub fn clean(text: &str) -> String {
+    let text = text.trim().replace("\r\n", "\n");
+    let parts: Vec<String> = text.split('\t').map(crate::sessions::visible).collect();
+    parts.join("\t")
 }
 
 fn without(text: &str, open: &str, close: &str) -> String {
@@ -355,41 +515,6 @@ fn without(text: &str, open: &str, close: &str) -> String {
         rest = &rest[start + end + close.len()..];
     }
     out + rest
-}
-
-/// Text as it is read: without Markdown's marks, which the panel does not draw.
-fn plain(text: &str) -> String {
-    let mut code = false;
-    let mut out: Vec<String> = Vec::new();
-    for line in text.trim().lines() {
-        if line.trim_start().starts_with("```") {
-            code = !code;
-            continue;
-        }
-        if code {
-            out.push(line.to_string());
-            continue;
-        }
-        let bare = line.trim_start();
-        let indent = &line[..line.len() - bare.len()];
-        let heading = bare.trim_start_matches('#');
-        let bare = if heading.len() < bare.len() && heading.starts_with(' ') {
-            heading.trim_start()
-        } else {
-            bare
-        };
-        let item = bare.strip_prefix("- ").or_else(|| bare.strip_prefix("* "));
-        let line = item.map_or_else(|| bare.to_string(), |i| format!("• {i}"));
-        // The ruler under a table's header.
-        if line.starts_with('|') && line.chars().all(|c| "|-: ".contains(c)) {
-            continue;
-        }
-        out.push(format!(
-            "{indent}{}",
-            line.replace("**", "").replace('`', "")
-        ));
-    }
-    crate::sessions::visible(out.join("\n").trim())
 }
 
 #[cfg(test)]
@@ -447,7 +572,7 @@ mod tests {
                 work,
                 Line::You(format!("{} look", t!("history.picture"))),
                 Line::You("and hurry".into()),
-                Line::Claude("Done\nTwo things in a:\n• one\nlet **x**;".into()),
+                Line::Claude("## Done\n**Two** things in `a`:\n- one\n```\nlet **x**;\n```".into()),
             ]
         );
     }
@@ -484,6 +609,35 @@ mod tests {
         assert_eq!(titles, ["add a cart", "Hello"]);
         assert_eq!((&*list[0].you, &*list[0].claude), ("Later", "Done."));
         assert_eq!(list[0].folder, Path::new("/work/shop"));
-        assert_eq!(said, Some(vec![Line::You("Hello".into())]));
+        assert_eq!(said.map(|p| p.lines), Some(vec![Line::You("Hello".into())]));
+    }
+
+    #[test]
+    fn shows_the_pictures_each_one_sent() {
+        assert_eq!(from_base64("aGk="), b"hi");
+        assert_eq!(from_base64("aGkh"), b"hi!");
+        let image = json!({"type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}});
+        let mut mine = user("");
+        mine["uuid"] = json!(format!("test-{}", std::process::id()));
+        mine["message"]["content"] = json!([{"type": "text", "text": "[Image #1] look"}, image]);
+        let mut seen = user("");
+        seen["uuid"] = json!("../../bad");
+        seen["message"]["content"] = json!([{"type": "tool_result", "content": [image]}]);
+        let step = json!([{"type": "tool_use", "name": "Bash",
+            "input": {"command": "ls", "description": "List files"}}]);
+        let entries = [mine, seen, claude(&step)];
+        let said = lines(&entries);
+        let Line::Pictures { yours: true, files } = &said[1] else {
+            panic!("{said:?}")
+        };
+        assert_eq!(said[0], Line::You("look".into()));
+        assert_eq!(said.len(), 3, "a name that leaves the folder is not used");
+        save_pictures(&entries, &said);
+        let kept = std::fs::read(&files[0]).unwrap_or_default();
+        let _ = std::fs::remove_file(&files[0]);
+        assert_eq!(kept, b"hi");
+        assert_eq!(doing(&entries), Some("List files".into()));
+        assert_eq!(doing(&entries[..1]), None);
     }
 }

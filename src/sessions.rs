@@ -448,6 +448,11 @@ pub fn unix_ms() -> u64 {
         .unwrap_or_default()
 }
 
+/// What Claude said, as it wrote it: the panel draws it with its format.
+fn said(text: &str) -> String {
+    crate::history::clean(text).chars().take(1500).collect()
+}
+
 /// One line of plain text for a row.
 fn one_line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -510,13 +515,13 @@ impl Board {
                 // Requests of its subagents may still be waiting.
                 session.requests.retain(|r| r.by_agent);
                 session.set(State::Done, now);
-                session.message = one_line(&message.text);
+                session.message = said(&message.text);
             }
             Event::NeedsInput => session.set(State::Waiting, now),
             Event::Resumed => {
                 session.requests.clear();
                 session.set(State::Working, now);
-                session.message = one_line(&message.text);
+                session.message = said(&message.text);
             }
             Event::AgentStarted => session.agents.push(message.agent.clone()),
             Event::AgentStopped => session.agents.retain(|a| *a != message.agent),
@@ -661,6 +666,8 @@ fn deny(message: &str, interrupt: bool) -> Value {
 /// What leaves the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leave {
+    /// Out of the way, as it is, to come back to it.
+    Aside,
     Close,
     /// Go to this session's terminal.
     Go(String),
@@ -1294,7 +1301,7 @@ mod tests {
         board.on_message(&m, 1000);
         board.sync(&[listed("a", 1, State::Idle, 1005)], |_| true, 5000);
         assert_eq!(board.sessions[0].state(), State::Done);
-        assert_eq!(board.sessions[0].message, "All done.");
+        assert_eq!(board.sessions[0].message, "All\n done.");
         board.sync(&[listed("a", 1, State::Working, 6000)], |_| true, 7000);
         assert_eq!(board.sessions[0].state(), State::Working);
     }

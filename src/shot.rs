@@ -101,8 +101,14 @@ pub fn copied() -> Option<Shot> {
     })
 }
 
-fn folder() -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("padlab-shots");
+/// Where a picture with this name is kept.
+pub fn place(name: &str) -> PathBuf {
+    std::env::temp_dir().join("padlab-shots").join(name)
+}
+
+/// The folder, ready to write in, without the old ones.
+pub fn folder() -> std::io::Result<PathBuf> {
+    let folder = place("");
     std::fs::create_dir_all(&folder)?;
     #[cfg(unix)]
     {

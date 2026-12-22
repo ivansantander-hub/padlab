@@ -101,7 +101,7 @@ does not change while the panel is open.
 | Hold A | Approve what it asks, or choose the option in focus, without opening it |
 | X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
-| ← → | Options of a question; otherwise, show one account only |
+| ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
 | LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
@@ -114,14 +114,35 @@ background session that is working, stops it. Something risky (deletes, force pu
 deploys…) or too long to show in full needs A held here too; in a multiple-choice question X marks
 an option.
 
+**Links, code and pictures.** The conversation is drawn as it was meant: titles, lists, tables, code
+and pictures, both the ones you sent and the last ones Claude looked at. ← → choose what can be used
+in it, starting with what is in view; so does A, or pointing at it with the mouse. Then A (or RT, as
+a click, if you pointed at it) does what fits: opens a link in the browser, reads a
+file here (Y copies it, X shows it in its folder; what is not text only shows in its folder, and is
+never run), copies a block of code whole, or enlarges a picture. LT + Y
+copies what is in focus; with nothing in focus, Claude's whole last answer. While a link is in
+focus its real address is shown, whatever its text says. B lets go. Pictures on the web are not
+downloaded: they open in the browser. In a picture, RT and LT zoom, the left stick moves over it,
+A switches between whole and double, ← → go to the others and Y copies it. Opening something outside
+closes the panel, which would cover it. ↑↓ also scroll while you talk. While Claude works, the
+last line says the step it is in, and what you are reading further up stays in place. Pictures are
+kept as screenshots are: in a folder only you can read, for a day.
+
+**The mouse.** The right stick moves it also while the panel or the switcher is open, but not while
+it chooses a part of the screen. RT only clicks on what the mouse chose in a conversation: for the
+rest it has its own use in both.
+
 **Commands.** ☰ in a conversation lists Claude Code's «/» commands, your skills and plugins
 included: first the ones you use most (the switcher's frecency, over what you typed in every
 account), then all from A to Z, with the same column of letters. A runs one and its answer shows in
 the conversation; Y adds words to it by voice. `/model` shows its options; the one you choose is
 also the default for new sessions, as in Claude Code. The ones with a menu of their own
 (`/usage`, `/mcp`, `/config`…) show it here, as it is in the terminal: the stick or the d-pad are the
-arrows, A is Enter, X Space, RB Tab, LT and RT a page, and B Esc, which closes it. Leaving the panel
-closes it too.
+arrows, A is Enter, X Space, RB Tab, LT and RT a page, LT + A pastes, and B Esc, which closes it.
+LB hides the panel and leaves the menu open: LB twice comes back to it. When a menu asks you to
+authorize something in the browser (`/login`, `/mcp`), the panel hides by itself, a notice says how
+to come back, and another one when the browser is done. A menu nobody comes back to is closed after
+15 minutes.
 
 **Screenshots.** RT in a conversation takes the window behind, the whole screen, a part of it, or the
 last screenshot you saved. To choose a part, use it as a mouse: the right stick moves the cursor and
@@ -174,7 +195,8 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone`) shows the panel with samples.
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
+`rich|link|code|picture|viewer|file`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

@@ -17,9 +17,11 @@ use crate::ui::{draw, widgets};
 const GUTTER: f32 = 16.0;
 
 mod activity_view;
+mod chat_view;
 mod controller_view;
 mod guided;
 mod panel_view;
+mod pictures;
 mod report;
 #[cfg(target_os = "macos")]
 mod spaces;

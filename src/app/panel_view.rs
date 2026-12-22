@@ -3,7 +3,6 @@
 //! draws; `panel` and `sessions` decide.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use eframe::egui::{
@@ -11,8 +10,9 @@ use eframe::egui::{
     Vec2,
 };
 
+use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
-use crate::history::Line;
+use crate::page::Thing;
 use crate::panel::{Chat, Day, Kind, Screen, View};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
@@ -24,6 +24,8 @@ use crate::ui::theme::{
 
 const MARGIN: f32 = 40.0;
 const CARD: Vec2 = Vec2::new(680.0, 640.0);
+/// A conversation needs more room: code and tables are wide.
+const CHAT: Vec2 = Vec2::new(900.0, 800.0);
 const PAD: f32 = 20.0;
 const HEADER: f32 = 62.0;
 const FOOTER: f32 = 56.0;
@@ -38,6 +40,7 @@ const GAP: f32 = 8.0;
 /// Shows the panel while it is open (call every frame).
 pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>) {
     let Some((panel, board, error)) = open else {
+        super::pictures::forget();
         return;
     };
     if panel.hidden {
@@ -47,10 +50,18 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
         show_zone(ctx, selection, false);
         return;
     }
+    if let Some(viewer) = panel.chat.as_ref().and_then(|c| c.viewer.as_ref()) {
+        whole_screen(ctx, |ui, _| {
+            draw_viewer(ui, viewer, panel.note.as_deref());
+        });
+        return;
+    }
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let size = CARD + Vec2::splat(MARGIN * 2.0);
+    // Always as large as the largest card, which is drawn in the middle: a window that changes its
+    // size flickers.
+    let size = CHAT.min(monitor - Vec2::new(80.0, 130.0)) + Vec2::splat(MARGIN * 2.0);
     let position = ((monitor - size) / 2.0).to_pos2();
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-panel"),
@@ -67,6 +78,19 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
 /// `alone`, outside the panel, it also offers the window and the whole screen.
 pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone: bool) {
     let (zone, cursor) = (selection.zone, selection.cursor);
+    whole_screen(ctx, |ui, (origin, size)| {
+        let part = Rect::from_min_size(
+            Pos2::new(zone.x * size.x, zone.y * size.y) - origin,
+            Vec2::new(zone.width * size.x, zone.height * size.y),
+        );
+        let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
+        let all = ui.ctx().screen_rect();
+        draw_zone(ui.painter(), all, part, cursor, alone);
+    });
+}
+
+/// A window over the whole screen. It draws with where the window is, and the screen's size.
+fn whole_screen(ctx: &egui::Context, draw: impl Fn(&egui::Ui, (Vec2, Vec2))) {
     let (width, height) = crate::shot::screen();
     let size = Vec2::new(width as f32, height as f32);
     ctx.show_viewport_immediate(
@@ -84,12 +108,7 @@ pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone
                     // Where the window really is: macOS may leave it under the menu bar.
                     let window = ctx.input(|i| i.viewport().inner_rect);
                     let origin = window.map_or(Vec2::ZERO, |r| r.min.to_vec2());
-                    let part = Rect::from_min_size(
-                        Pos2::new(zone.x * size.x, zone.y * size.y) - origin,
-                        Vec2::new(zone.width * size.x, zone.height * size.y),
-                    );
-                    let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
-                    draw_zone(ui.painter(), ctx.screen_rect(), part, cursor, alone);
+                    draw(ui, (origin, size));
                 });
         },
     );
@@ -160,7 +179,9 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2, alone: bool
 }
 
 fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
-    let card = Rect::from_min_size(Pos2::new(MARGIN, MARGIN), CARD);
+    let room = ui.ctx().screen_rect().shrink(MARGIN);
+    let size = if screen.chat.is_some() { CHAT } else { CARD };
+    let card = Rect::from_center_size(room.center(), size.min(room.size()));
     let painter = ui.painter().clone();
     painter.add(
         egui::Shadow {
@@ -194,9 +215,12 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         Pos2::new(card.min.x + 12.0, header.max.y + 8.0),
         Pos2::new(card.max.x - 12.0, footer.min.y - 8.0),
     );
+    let menu = screen.menu.as_ref();
+    let browser = menu.is_some_and(|m| m.view().asks_browser());
     let note = match error {
         Some(error) => Some((elide(error, 92), RED)),
         None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
+        None if browser => Some((t!("panel_view.browser_hint").to_string(), AMBER)),
         None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
         None => screen
             .starting
@@ -230,7 +254,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
     legend(&painter, footer, &buttons(screen, board));
 }
 
-fn empty(painter: &Painter, list: Rect, title: &str, hint: &str) {
+pub(super) fn empty(painter: &Painter, list: Rect, title: &str, hint: &str) {
     for (text, font, color, dy) in [
         (title, theme::heavy(17.0), TEXT, -14.0),
         (hint, theme::semibold(13.0), MUTED, 14.0),
@@ -246,6 +270,20 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     let title =
         |text: &str| painter.text(left, Align2::LEFT_CENTER, text, theme::heavy(19.0), TEXT);
     if let Some(chat) = &screen.chat {
+        if let Some(file) = chat.reader.as_ref().and_then(|r| r.file.as_ref()) {
+            let name = title(&elide(&crate::agents::file_name(file), 44));
+            let folder = file.parent().unwrap_or(file).to_string_lossy();
+            let room = ((right.x - name.max.x - 24.0) / 7.2).max(0.0) as usize;
+            let font = theme::semibold(12.5);
+            painter.text(
+                right,
+                Align2::RIGHT_CENTER,
+                elide(&folder, room),
+                font,
+                FAINT,
+            );
+            return;
+        }
         let session = board.get(&chat.id);
         let (name, folder) = match (&chat.past, session) {
             (Some(past), _) => (past.title.clone(), crate::agents::file_name(&past.folder)),
@@ -514,20 +552,17 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
     let selected = screen.past_selected;
     let open = past.get(selected).map(|p| {
         let you = (!p.you.is_empty()).then(|| t!("panel_view.you_said", text = elide(&p.you, 200)));
-        let said = [you, Some(elide(&p.claude, 400))];
-        said.into_iter()
-            .flatten()
-            .filter(|t| !t.is_empty())
-            .zip([1, 3])
-            .map(|(text, lines)| small(text.replace('\n', " "), lines))
-            .collect::<Vec<_>>()
+        let you = you.map(|text| Block::Text(small(text.replace('\n', " "), 1), TEXT));
+        let text: String = p.claude.chars().take(1500).collect();
+        let claude = (!text.is_empty()).then(|| Block::Said(preview(painter, &text, width)));
+        [you, claude].into_iter().flatten().collect::<Vec<_>>()
     });
     let open = open.unwrap_or_default();
     let new_day = |i: usize| i == 0 || Day::of(past[i].at) != Day::of(past[i - 1].at);
     let heights: Vec<(f32, f32)> = (0..past.len())
         .map(|i| {
             let above = if new_day(i) { 28.0 } else { 0.0 };
-            let text: f32 = open.iter().map(|g| g.size().y + 6.0).sum();
+            let text: f32 = open.iter().map(|b| b.height() + 8.0).sum();
             (
                 above,
                 if i == selected {
@@ -572,12 +607,12 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
             );
             let mut at = Pos2::new(row.min.x + 14.0, row.min.y + 36.0);
             if i == selected {
-                for galley in &open {
-                    painter.galley_with_override_text_color(at, Arc::clone(galley), TEXT);
-                    at.y += galley.size().y + 6.0;
+                for block in &open {
+                    block.paint(painter, at, width, &screen.list);
+                    at.y += block.height() + 8.0;
                 }
             } else {
-                let last = elide(&p.claude, 200).replace('\n', " ");
+                let last = elide(&one_line(&p.claude), 200);
                 painter.galley(at - Vec2::new(0.0, 2.0), small(last, 1), MUTED);
             }
         },
@@ -821,6 +856,10 @@ fn draw_chat(
     let session = board.get(&chat.id).filter(|_| chat.past.is_none());
     let width = list.width() - 28.0;
     let state = session.map(Session::state);
+    if let Some(file) = &chat.reader {
+        draw_lines(ui, painter, list, file, false);
+        return;
+    }
     if let Some(menu) = &screen.menu {
         draw_menu(painter, list, &menu.view());
         return;
@@ -876,9 +915,9 @@ fn draw_chat(
         let ink = Color32::from_rgb(12, 14, 18);
         painter.text(center, Align2::CENTER_CENTER, "Y", theme::heavy(11.5), ink);
         start.x += 28.0;
-        if chat.past.is_none() {
+        let help = help(chat);
+        if !help.is_empty() {
             let right = Pos2::new(list.max.x - 14.0, center.y);
-            let help = t!("panel_view.copy_paste");
             painter.text(
                 right,
                 Align2::RIGHT_CENTER,
@@ -894,81 +933,25 @@ fn draw_chat(
     draw_lines(ui, painter, view, chat, state == Some(State::Working));
 }
 
-/// What was said, its end at the bottom.
-fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Chat, working: bool) {
-    let width = view.width() - 28.0;
-    let Some(lines) = &chat.lines else {
-        empty(painter, view, t!("panel_view.loading"), "");
-        return;
-    };
-    if lines.is_empty() {
-        empty(painter, view, t!("panel_view.no_messages"), "");
-        return;
-    }
-    let painter = painter.with_clip_rect(view);
-    // From the end up, only what is seen; the rest just counts for the scroll.
-    let laid: Vec<(Arc<Galley>, &Line)> = lines
-        .iter()
-        .map(|line| {
-            let (text, size, color, wrap) = match line {
-                Line::You(text) => (text, 14.5, TEXT, width * 0.72),
-                Line::Claude(text) => (text, 14.5, TEXT, width - 28.0),
-                Line::Work(text) => (text, 12.5, MUTED, width),
-            };
-            let galley = painter.layout(text.clone(), theme::regular(size), color, wrap);
-            (galley, line)
-        })
-        .collect();
-    let tall = |galley: &Galley, line: &Line| {
-        galley.size().y
-            + if matches!(line, Line::Work(_)) {
-                0.0
-            } else {
-                20.0
-            }
-    };
-    let foot = if working { 30.0 } else { 4.0 };
-    let total = laid.iter().map(|(g, l)| tall(g, l) + 10.0).sum::<f32>() + foot;
-    let reach = (total - view.height()).max(0.0);
-    chat.reach.store(reach.to_bits(), Ordering::Relaxed);
-    let scroll = glide(ui, "chat-scroll", chat.scroll.min(reach));
-    // A short conversation starts at the top.
-    let mut y = view.max.y.min(view.min.y + total) + scroll;
-    if working {
-        let center = Pos2::new(view.min.x + 24.0, y - 15.0);
-        state_mark(ui, &painter, center, State::Working);
-        painter.text(
-            center + Vec2::new(18.0, 0.0),
-            Align2::LEFT_CENTER,
-            t!("panel_view.working"),
-            theme::semibold(13.0),
-            MUTED,
-        );
-    }
-    y -= foot;
-    for (galley, line) in laid.iter().rev() {
-        let height = tall(galley, line);
-        y -= height;
-        if y < view.max.y && y + height > view.min.y {
-            let bubble = |x: f32, fill: Color32| {
-                let size = galley.size() + Vec2::new(28.0, 20.0);
-                let rect = Rect::from_min_size(Pos2::new(x, y), size);
-                painter.rect_filled(rect, CornerRadius::same(12), fill);
-                painter.galley(rect.min + Vec2::new(14.0, 10.0), Arc::clone(galley), TEXT);
-            };
-            match line {
-                Line::You(_) => {
-                    let x = view.max.x - 14.0 - galley.size().x - 28.0;
-                    bubble(x, ACCENT.gamma_multiply(0.32));
-                }
-                Line::Claude(_) => bubble(view.min.x + 14.0, WELL),
-                Line::Work(_) => {
-                    let at = Pos2::new(view.min.x + 16.0, y);
-                    painter.galley(at, Arc::clone(galley), MUTED);
-                }
-            }
+/// What the arrows and LT do in this conversation. With a link in focus, where it really leads:
+/// its text may say something else.
+fn help(chat: &Chat) -> String {
+    match chat.thing() {
+        Some(Thing::Link(to)) => format!("{} · {}", elide(to, 62), t!("panel_view.copy_this")),
+        Some(Thing::File(file)) => {
+            let file = file.to_string_lossy();
+            format!("{} · {}", elide(&file, 62), t!("panel_view.copy_this"))
         }
-        y -= 10.0;
+        Some(Thing::Picture(_)) => t!("panel_view.copy_this").into(),
+        Some(Thing::Code(_)) => String::new(),
+        None => {
+            let any = chat.page.as_ref().is_some_and(|p| !p.things.is_empty());
+            let parts = [
+                any.then(|| t!("panel_view.choose_things")),
+                chat.past.is_none().then(|| t!("panel_view.copy_paste")),
+            ];
+            parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        }
     }
 }
 
@@ -1393,7 +1376,7 @@ fn head(ui: &egui::Ui, painter: &Painter, row: Rect, screen: &Screen, session: &
     );
 }
 
-fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: State) {
+pub(super) fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: State) {
     let ink = Color32::from_rgb(12, 14, 18);
     match state {
         State::Waiting => {
@@ -1435,6 +1418,10 @@ fn wish(wish: &Wish) -> String {
 }
 
 /// One line about a session that is not selected.
+fn one_line(text: &str) -> String {
+    crate::page::plain(text).replace('\n', " ")
+}
+
 fn summary(session: &Session) -> String {
     match session.request().map(|r| &r.ask) {
         Some(Ask::Tool { wish: w, text, .. }) => {
@@ -1445,13 +1432,15 @@ fn summary(session: &Session) -> String {
         None if session.state() == State::Waiting => {
             t!("panel_view.waiting_in_terminal").to_string()
         }
-        None => session.message.clone(),
+        None => one_line(&session.message),
     }
 }
 
 /// A measured piece of the selected row.
 enum Block {
     Text(Arc<Galley>, Color32),
+    /// What Claude said, with its format.
+    Said(Sheet),
     /// A command or a path; with an amber edge when it is risky.
     Code(Arc<Galley>, bool),
     /// A question's options, each at its place.
@@ -1464,6 +1453,7 @@ impl Block {
     fn height(&self) -> f32 {
         match self {
             Block::Text(galley, _) => galley.size().y,
+            Block::Said(sheet) => sheet.height,
             Block::Code(galley, _) => galley.size().y + 20.0,
             Block::Picture(..) => SHOT.y,
             Block::Options(list) => list.iter().map(|(r, _)| r.max.y).fold(0.0, f32::max),
@@ -1475,6 +1465,7 @@ impl Block {
             Block::Text(galley, color) => {
                 painter.galley(at, Arc::clone(galley), *color);
             }
+            Block::Said(sheet) => paint(painter, sheet, at, None),
             Block::Code(galley, risky) => {
                 let rect = Rect::from_min_size(at, Vec2::new(width, self.height()));
                 painter.rect(
@@ -1588,7 +1579,7 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
         } else if session.message.is_empty() {
             Vec::new()
         } else {
-            vec![text(elide(&session.message, 300), 14.0, MUTED)]
+            vec![Block::Said(preview(painter, &session.message, width))]
         };
     };
     let (excerpt, cut) = request.ask.excerpt();
@@ -1644,6 +1635,16 @@ fn body(painter: &Painter, session: &Session, panel: &Panel, width: f32) -> Vec<
     blocks
 }
 
+/// What A does with it.
+fn act(thing: &Thing) -> &'static str {
+    match thing {
+        Thing::Link(_) => t!("panel_view.open_link"),
+        Thing::File(_) => t!("panel_view.read_file"),
+        Thing::Code(_) => t!("panel_view.copy"),
+        Thing::Picture(_) => t!("panel_view.enlarge"),
+    }
+}
+
 /// What each button does now.
 fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'static str)> {
     let mut items = Vec::new();
@@ -1680,6 +1681,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             ("A", GREEN, t!("panel_view.choose")),
             ("X", BLUE, t!("panel_view.menu_space")),
             ("RB", MUTED, t!("panel_view.menu_tab")),
+            ("LB", MUTED, t!("panel_view.menu_hide")),
             back,
         ];
     }
@@ -1691,6 +1693,28 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
     let terminal = ("AA", GREEN, t!("panel_view.terminal"));
     let new = ("MENU", MUTED, t!("panel_view.new"));
     if let Some(chat) = &screen.chat {
+        if let Some(file) = &chat.reader {
+            let act = file.thing().map(act);
+            let copy = match file.thing() {
+                Some(_) => t!("panel_view.copy"),
+                None => t!("panel_view.copy_all"),
+            };
+            items.extend(act.map(|act| ("A", GREEN, act)));
+            items.push(("L", MUTED, t!("panel_view.scroll")));
+            items.push(("Y", AMBER, copy));
+            items.push(("X", BLUE, t!("panel_view.show_file")));
+            items.push(back);
+            return items;
+        }
+        if let Some(thing) = chat.thing() {
+            let act = act(thing);
+            return vec![
+                ("A", GREEN, act),
+                ("←", MUTED, t!("panel_view.previous_thing")),
+                ("→", MUTED, t!("panel_view.next_thing")),
+                ("B", RED, t!("panel_view.let_go")),
+            ];
+        }
         if chat.past.is_some() {
             return vec![("Y", AMBER, t!("panel_view.continue")), back];
         }
