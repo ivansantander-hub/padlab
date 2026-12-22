@@ -49,7 +49,7 @@ switcher, jump-to-click and Claude Code voice.
 | Pad | Does |
 |---|---|
 | **A / B** | Enter / Esc |
-| **X** | macOS dictation (in Orca, a quick double X removes the selected Claude Code session) |
+| **X** | Dictation in any app with Claude's voice; macOS dictation without it (in Orca, a quick double X removes the selected Claude Code session) |
 | **Y** | Claude Code voice on/off, pausing your music meanwhile |
 | **Right stick · RT** | Mouse · click and drag |
 | **Left stick** | Scroll |

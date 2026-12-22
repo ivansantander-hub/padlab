@@ -26,5 +26,9 @@
   "copied": "Copied Claude's last answer.",
   "not_copied": "Could not copy it.",
   "shot_copied": "Screenshot copied: paste it anywhere",
-  "nothing_copied": "Nothing was copied."
+  "nothing_copied": "Nothing was copied.",
+  "dictation_cut": "It was cut off: I wrote what I heard",
+  "dictation_silent": "I heard nothing",
+  "dictation_with_macos": "Claude's dictation did not answer: go on with macOS's",
+  "preview_dictation": "Hi, I am writing to tell you that the new version is ready and that we will review it together tomorrow."
 }
