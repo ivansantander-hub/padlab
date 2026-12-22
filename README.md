@@ -93,12 +93,17 @@ mode, dictation, pausing media, the usage tab and the menu bar are macOS only. L
 
 </details>
 
+On a Mac PadLab looks like the system's own apps: panels of real Liquid Glass (macOS 26 or later;
+the older translucent material before), a sidebar with the system's material, San Francisco, SF
+Symbols and the accent color you chose. Reduce Transparency is respected. The colors are the dark
+ones for now, whatever the system's appearance is. On Windows and Linux it draws solid cards.
+
 Keyboard shortcuts in the app: `1`–`6` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
 report · `L` language.
 
 ## Languages
 
-Spanish (default) and English — **ES · EN** at the bottom right or `L` switches every text,
+Spanish (default) and English — **ES · EN** at the bottom of the sidebar or `L` switches every text,
 the menu bar included. Texts live in `locales/<lang>/<module>.json` and are read with
 `t!("module.key")`; the code is English only, and `cargo test` checks both languages stay in sync.
 Contributor and agent rules: [CLAUDE.md](CLAUDE.md).
@@ -111,5 +116,5 @@ macOS' own Xbox driver binds the pad but never sends it, so the pad shows up and
 
 ## License
 
-Code: MIT. Fonts: Inter and JetBrains Mono under the SIL Open Font License
+Code: MIT. Bundled fonts: Inter and JetBrains Mono under the SIL Open Font License
 (`assets/fonts/OFL-*.txt`). The icon is drawn by `scripts/make-icon.swift`.

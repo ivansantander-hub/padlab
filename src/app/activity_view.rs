@@ -7,7 +7,7 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Shape, St
 
 use super::{GUTTER, TesterApp, place};
 use crate::activity::{self, BASELINE_DAYS, Day, Device, MIN_DAY, Source, Store};
-use crate::ui::theme::{self, ACCENT, AMBER, BLUE, CYAN, FAINT, GREEN, MUTED, TEXT, WELL};
+use crate::ui::theme::{self, AMBER, CYAN, FAINT, GREEN, MUTED, TEXT, WELL, accent};
 use crate::ui::widgets;
 
 /// The period picker: today, the last 7 days, the last 30 days.
@@ -36,16 +36,18 @@ fn months() -> [&'static str; 12] {
         t!("activity_view.month_dec"),
     ]
 }
+/// `systemPurpleColor`: far from the accent, whatever the user chose.
+const PURPLE: Color32 = Color32::from_rgb(219, 52, 242);
 const PINK: Color32 = Color32::from_rgb(236, 112, 178);
 /// Days on the trend chart.
 const TREND_DAYS: i64 = 30;
 
 fn color(device: Device) -> Color32 {
     match device {
-        Device::Keyboard => BLUE,
+        Device::Keyboard => PURPLE,
         Device::Trackpad => CYAN,
         Device::Mouse => PINK,
-        Device::Pad => ACCENT,
+        Device::Pad => accent(),
         Device::Voice => AMBER,
     }
 }
@@ -162,10 +164,7 @@ impl TesterApp {
                 self.apps(ui, &period, right.width() - 38.0);
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new(t!("activity_view.pad_actions"))
-                        .font(theme::semibold(11.0))
-                        .color(MUTED)
-                        .extra_letter_spacing(1.2),
+                    RichText::new(t!("activity_view.pad_actions")).font(theme::semibold(13.0)),
                 );
                 ui.add_space(4.0);
                 actions(ui, &period);
@@ -300,11 +299,15 @@ impl TesterApp {
                 Pos2::new(bar.right() + 10.0, row.center().y),
                 Align2::LEFT_CENTER,
                 detail,
-                theme::mono(11.5),
+                theme::regular(12.0),
                 MUTED,
             );
             if pointer > 0.5 && share(Device::Pad) < 0.1 && total >= 600.0 {
-                let response = ui.interact(row, ui.id().with(("map-hint", bundle)), Sense::hover());
+                let response = ui.interact(
+                    row,
+                    ui.scope_id().with(("map-hint", bundle)),
+                    Sense::hover(),
+                );
                 ui.painter().text(
                     Pos2::new(row.right(), row.center().y),
                     Align2::RIGHT_CENTER,
@@ -375,7 +378,7 @@ fn switches_card(ui: &mut Ui, store: &Store, period: &Day, baseline: Option<&Day
 fn week_card(ui: &mut Ui, week: &Day, last_week: &Day) {
     let now = week.share(Device::Pad) * 100.0;
     if last_week.total() < MIN_DAY {
-        big(ui, &format!("{now:.0} %"), ACCENT);
+        big(ui, &format!("{now:.0} %"), accent());
         widgets::faint_text(ui, t!("activity_view.no_last_week"));
         return;
     }
@@ -450,7 +453,7 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
             Pos2::new(plot.left() - 8.0, y(v)),
             Align2::RIGHT_CENTER,
             percent(v),
-            theme::mono(10.5),
+            theme::regular(11.0),
             FAINT,
         );
     }
@@ -459,7 +462,7 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
             Pos2::new(x(i), plot.bottom() + 8.0),
             align,
             short_date(&dates[i]),
-            theme::mono(10.5),
+            theme::regular(11.0),
             FAINT,
         );
     }
@@ -493,7 +496,7 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
     }
     for (i, v) in daily.iter().enumerate() {
         if let Some(v) = v {
-            p.circle_filled(Pos2::new(x(i), y(*v)), 2.5, ACCENT.gamma_multiply(0.45));
+            p.circle_filled(Pos2::new(x(i), y(*v)), 2.5, accent().gamma_multiply(0.45));
         }
     }
     // The average as connected runs (a day without use breaks the line).
@@ -546,11 +549,11 @@ fn trend(ui: &mut Ui, store: &Store, today: &str, size: Vec2) {
 
 fn flush(p: &egui::Painter, run: &mut Vec<Pos2>) {
     if run.len() == 1 {
-        p.circle_filled(run[0], 3.0, ACCENT);
+        p.circle_filled(run[0], 3.0, accent());
     } else if run.len() > 1 {
         p.add(Shape::line(
             std::mem::take(run),
-            Stroke::new(2.5_f32, ACCENT),
+            Stroke::new(2.5_f32, accent()),
         ));
     }
     run.clear();
@@ -593,8 +596,8 @@ fn actions(ui: &mut Ui, period: &Day) {
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        for (id, n) in list.into_iter().take(10) {
-            widgets::pill(ui, ACCENT, &format!("{} {n}", activity::action_name(id)));
+        for (id, n) in list.into_iter().take(8) {
+            widgets::pill(ui, accent(), &format!("{} {n}", activity::action_name(id)));
         }
     });
 }

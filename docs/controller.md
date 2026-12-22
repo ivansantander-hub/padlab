@@ -210,6 +210,8 @@ a new one with `claude attach`.
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
+With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
+so the interface can be looked at (or captured) while the Mac is in use.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

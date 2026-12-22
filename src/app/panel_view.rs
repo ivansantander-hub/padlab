@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
+use super::glass;
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
 use crate::history::Away;
 use crate::page::Thing;
@@ -19,8 +20,9 @@ use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
 use crate::switcher::TerminalApp;
 use crate::talk::Phase;
+use crate::ui::symbols::symbol;
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
 const MARGIN: f32 = 40.0;
@@ -85,7 +87,7 @@ pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone
             Vec2::new(zone.width * size.x, zone.height * size.y),
         );
         let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
-        let all = ui.ctx().screen_rect();
+        let all = ui.ctx().content_rect();
         draw_zone(ui.painter(), all, part, cursor, alone);
     });
 }
@@ -97,15 +99,16 @@ fn whole_screen(ctx: &egui::Context, draw: impl Fn(&egui::Ui, (Vec2, Vec2))) {
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-zone"),
         overlay(t!("panel_view.window_title"), Pos2::ZERO, size),
-        |ctx, _| {
+        |ui, _| {
+            let ctx = &ui.ctx().clone();
             // macOS makes a new window fit between the menu bar and the Dock.
-            if ctx.screen_rect().size() != size {
+            if ctx.content_rect().size() != size {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::ZERO));
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     // Where the window really is: macOS may leave it under the menu bar.
                     let window = ctx.input(|i| i.viewport().inner_rect);
                     let origin = window.map_or(Vec2::ZERO, |r| r.min.to_vec2());
@@ -180,26 +183,11 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2, alone: bool
 }
 
 fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
-    let room = ui.ctx().screen_rect().shrink(MARGIN);
+    let room = ui.ctx().content_rect().shrink(MARGIN);
     let size = if screen.chat.is_some() { CHAT } else { CARD };
     let card = Rect::from_center_size(room.center(), size.min(room.size()));
     let painter = ui.painter().clone();
-    painter.add(
-        egui::Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        }
-        .as_shape(card, CornerRadius::same(22)),
-    );
-    painter.rect(
-        card,
-        CornerRadius::same(22),
-        PANEL,
-        Stroke::new(1.0_f32, BORDER),
-        StrokeKind::Inside,
-    );
+    glass::card(ui, card, 26.0, 1.0);
     let header = Rect::from_min_size(card.min, Vec2::new(card.width(), HEADER));
     let footer = Rect::from_min_max(Pos2::new(card.min.x, card.max.y - FOOTER), card.max);
     for y in [header.max.y, footer.min.y] {
@@ -468,6 +456,10 @@ fn account_tag(
 
 /// A briefcase for the main account and a house for the others.
 fn account_mark(painter: &Painter, center: Pos2, account: usize) {
+    let name = if account == 0 { "briefcase" } else { "house" };
+    if symbol(painter, name, center, 12.0, MUTED) {
+        return;
+    }
     let line = Stroke::new(1.4_f32, MUTED);
     let at = |x: f32, y: f32| center + Vec2::new(x, y);
     if account == 0 {
@@ -802,7 +794,7 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
                     painter.rect(
                         chip,
                         CornerRadius::same(9),
-                        if on { ACCENT } else { WELL },
+                        if on { accent() } else { WELL },
                         Stroke::new(1.0_f32, BORDER),
                         StrokeKind::Inside,
                     );
@@ -1317,7 +1309,7 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
 const SHOT: Vec2 = Vec2::new(128.0, 80.0);
 
 fn texture(ctx: &egui::Context, shot: &Shot) -> egui::TextureHandle {
-    let id = egui::Id::new("panel-shot");
+    let id = egui::Id::unique("panel-shot");
     type Kept = (std::path::PathBuf, egui::TextureHandle);
     if let Some((file, handle)) = ctx.data(|d| d.get_temp::<Kept>(id))
         && file == shot.file
@@ -1534,7 +1526,7 @@ impl Block {
                 let frame = Rect::from_min_size(at, SHOT);
                 painter.rect_filled(frame, CornerRadius::same(8), WELL);
                 // Whole, in the middle of its frame.
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 let size = size * (SHOT.x / size.x).min(SHOT.y / size.y);
                 let place = Rect::from_center_size(frame.center(), size);
                 let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
@@ -1555,7 +1547,7 @@ impl Block {
                     painter.rect(
                         rect,
                         CornerRadius::same(9),
-                        if on { ACCENT } else { WELL },
+                        if on { accent() } else { WELL },
                         Stroke::new(if marked { 2.0_f32 } else { 1.0_f32 }, edge),
                         StrokeKind::Inside,
                     );

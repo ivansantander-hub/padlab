@@ -204,6 +204,12 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// `--still`, for looking at the interface while the Mac is in use: this PadLab leaves the pad,
+    /// the keyboard and Claude to the one that is already running, and never comes to the front.
+    pub fn still() -> bool {
+        std::env::args().any(|a| a == "--still")
+    }
+
     pub fn start() -> Self {
         let config = Arc::new(Mutex::new(Config::load()));
         let status = Arc::new(Mutex::new(Status::default()));
@@ -213,14 +219,16 @@ impl Controller {
             Arc::clone(&status),
             Arc::clone(&profiles),
         );
-        thread::Builder::new()
-            .name("controller".into())
-            .spawn(move || run(&c, &s, &p))
-            .ok();
-        crate::activity::start();
+        if !Self::still() {
+            thread::Builder::new()
+                .name("controller".into())
+                .spawn(move || run(&c, &s, &p))
+                .ok();
+            crate::activity::start();
+            watch_claude(&status);
+        }
         // Reading the installed apps (and their icons) takes a moment: do it before LB needs them.
         thread::spawn(|| drop(crate::switcher::installed()));
-        watch_claude(&status);
         Self {
             config,
             status,
@@ -359,7 +367,7 @@ impl Controller {
                         }
                         if letters {
                             p.open_index();
-                            p.move_index(3);
+                            p.move_index(12);
                         }
                     } else {
                         p.step(-1);

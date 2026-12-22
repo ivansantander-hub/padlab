@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn reads_pictures_no_larger_than_asked() {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
-        let size = read(Path::new(file), 100).map_or([0, 0], |i| i.size);
+        let size = read(Path::new(file), 100).map_or([0, 0], |i| i.resolution());
         assert_eq!(size[0].max(size[1]), 100);
         assert!(read(Path::new(file!()), 100).is_none());
     }

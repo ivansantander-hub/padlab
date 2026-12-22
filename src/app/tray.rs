@@ -268,35 +268,3 @@ pub fn set_dock_icon(visible: bool) {
         }
     }
 }
-
-/// Makes the main window opaque again. It is created transparent only so the shared GL surface has
-/// an alpha channel for the overlays, but that left its title bar see-through.
-pub fn opaque_window(cc: &eframe::CreationContext<'_>, color: egui::Color32) {
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = cc.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return;
-    };
-    let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
-    let [r, g, b, _] = color.to_normalized_gamma_f32();
-    // SAFETY: the view is eframe's live NSView, used on the main thread during app creation.
-    unsafe {
-        let window: *mut AnyObject = msg_send![view, window];
-        if window.is_null() {
-            return;
-        }
-        let background: *mut AnyObject = msg_send![
-            class!(NSColor),
-            colorWithSRGBRed: f64::from(r),
-            green: f64::from(g),
-            blue: f64::from(b),
-            alpha: 1.0_f64
-        ];
-        let _: () = msg_send![window, setBackgroundColor: background];
-        let _: () = msg_send![window, setOpaque: true];
-    }
-}

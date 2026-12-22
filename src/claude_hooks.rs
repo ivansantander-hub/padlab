@@ -191,7 +191,11 @@ impl Message {
         let field = |name: &str| payload[name].as_str().unwrap_or_default().to_string();
         let tool = field("tool_name");
         let whole = matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
-        let text = [field("last_assistant_message"), field("prompt")].concat();
+        // Claude Code also sends as a prompt its own notices of background tasks.
+        let prompt = field("prompt");
+        let notice = prompt.trim_start().starts_with("<task-notification>");
+        let prompt = if notice { Default::default() } else { prompt };
+        let text = [field("last_assistant_message"), prompt].concat();
         Message {
             origin: Origin {
                 session: field("session_id"),
@@ -723,6 +727,14 @@ pub fn uninstall() -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_of_a_background_task_is_not_your_words() {
+        let read =
+            |prompt: &str| Message::from_payload(Event::Resumed, &json!({ "prompt": prompt })).text;
+        assert_eq!(read("Go ahead"), "Go ahead");
+        assert_eq!(read("<task-notification>\n<task-id>x</task-id>"), "");
+    }
 
     #[test]
     fn finds_the_terminal_that_shows_a_background_session() {

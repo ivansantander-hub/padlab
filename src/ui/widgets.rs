@@ -4,18 +4,18 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2,
+    Ui, Vec2,
 };
 
-use super::theme::{self, ACCENT, BORDER, FAINT, MUTED, PANEL, PANEL_HI, TEXT, WELL};
+use super::theme::{self, BORDER, FAINT, GROUP, MUTED, PANEL_HI, TEXT, WELL, accent};
 
 /// A titled panel of a fixed size.
 pub fn card(ui: &mut Ui, size: Vec2, title: &str, add: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
         Frame::new()
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(CornerRadius::same(16))
+            .fill(GROUP)
+            .stroke(Stroke::new(1.0_f32, GROUP))
+            .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
                 let inner = size - Vec2::splat(38.0);
@@ -23,10 +23,9 @@ pub fn card(ui: &mut Ui, size: Vec2, title: &str, add: impl FnOnce(&mut Ui)) {
                 ui.set_max_width(inner.x);
                 if !title.is_empty() {
                     ui.label(
-                        egui::RichText::new(title.to_uppercase())
-                            .font(theme::semibold(11.0))
-                            .color(MUTED)
-                            .extra_letter_spacing(1.2),
+                        egui::RichText::new(title)
+                            .font(theme::semibold(13.0))
+                            .color(TEXT),
                     );
                     ui.add_space(4.0);
                 }
@@ -44,8 +43,6 @@ pub fn pill(ui: &mut Ui, dot: Color32, text: &str) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, 15.0, PANEL_HI);
     ui.painter()
-        .rect_stroke(rect, 15.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
-    ui.painter()
         .circle_filled(Pos2::new(rect.left() + 15.0, rect.center().y), 4.5, dot);
     ui.painter().galley(
         Pos2::new(rect.left() + 26.0, rect.center().y - galley.size().y / 2.0),
@@ -56,26 +53,25 @@ pub fn pill(ui: &mut Ui, dot: Color32, text: &str) {
 
 /// Segmented control; returns the newly chosen index when clicked.
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize, width: f32) -> Option<usize> {
-    let height = 36.0;
+    let height = 32.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    ui.painter().rect_filled(rect, 11.0, WELL);
-    ui.painter()
-        .rect_stroke(rect, 11.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
-    let slot = (width - 8.0) / options.len() as f32;
+    ui.painter().rect_filled(rect, height / 2.0, PANEL_HI);
+    let slot = (width - 4.0) / options.len() as f32;
     let mut chosen = None;
     for (i, label) in options.iter().enumerate() {
         let r = Rect::from_min_size(
-            Pos2::new(rect.left() + 4.0 + slot * i as f32, rect.top() + 4.0),
-            Vec2::new(slot, height - 8.0),
+            Pos2::new(rect.left() + 2.0 + slot * i as f32, rect.top() + 2.0),
+            Vec2::new(slot, height - 4.0),
         );
-        let response = ui.interact(r, ui.id().with(("segment", label, i)), Sense::click());
+        let response = ui.interact(r, ui.scope_id().with(("segment", label, i)), Sense::click());
         let active = i == selected;
         if active {
-            ui.painter().rect_filled(r, 8.0, ACCENT);
+            ui.painter().rect_filled(r, r.height() / 2.0, PANEL_HI);
+            ui.painter().rect_filled(r, r.height() / 2.0, PANEL_HI);
         } else if response.hovered() {
-            ui.painter().rect_filled(r, 8.0, PANEL_HI);
+            ui.painter().rect_filled(r, r.height() / 2.0, GROUP);
         }
-        let color = if active { Color32::WHITE } else { MUTED };
+        let color = if active { Color32::WHITE } else { TEXT };
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -101,7 +97,7 @@ pub fn primary_button(ui: &mut Ui, text: &str, size: Vec2, color: Color32) -> Re
     } else {
         color
     };
-    ui.painter().rect_filled(rect, 10.0, fill);
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -115,14 +111,8 @@ pub fn primary_button(ui: &mut Ui, text: &str, size: Vec2, color: Color32) -> Re
 /// Quiet outlined button.
 pub fn ghost_button(ui: &mut Ui, text: &str, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if response.hovered() {
-        PANEL_HI
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 10.0, fill);
-    ui.painter()
-        .rect_stroke(rect, 10.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+    let fill = if response.hovered() { BORDER } else { PANEL_HI };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -131,6 +121,34 @@ pub fn ghost_button(ui: &mut Ui, text: &str, size: Vec2) -> Response {
         TEXT,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A slider like the system's: a thin track, filled up to a white capsule, and its value beside it,
+/// which can also be typed.
+pub fn slider(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    text: impl Fn(f64) -> String,
+) {
+    const KNOB: Vec2 = Vec2::new(22.0, 16.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(210.0, 24.0), Sense::click_and_drag());
+    let travel = (rect.left() + KNOB.x / 2.0)..=(rect.right() - KNOB.x / 2.0);
+    if let Some(pointer) = response.interact_pointer_pos() {
+        *value = egui::remap_clamp(pointer.x, travel.clone(), range.clone());
+    }
+    let x = egui::remap_clamp(*value, range.clone(), travel);
+    let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 6.0));
+    ui.painter().rect_filled(track, 3.0, PANEL_HI);
+    let filled = Rect::from_min_max(track.min, Pos2::new(x, track.max.y));
+    ui.painter().rect_filled(filled, 3.0, accent());
+    let knob = Rect::from_center_size(Pos2::new(x, rect.center().y), KNOB);
+    ui.painter().rect_filled(knob, KNOB.y / 2.0, Color32::WHITE);
+    ui.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .custom_formatter(|v, _| text(v)),
+    );
 }
 
 /// iOS-style switch.
@@ -146,7 +164,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         Pos2::new(rect.left(), rect.center().y - 12.0),
         Vec2::new(44.0, 24.0),
     );
-    let fill = lerp_color(PANEL_HI, ACCENT, t);
+    let fill = lerp_color(PANEL_HI, accent(), t);
     ui.painter().rect_filled(track, 12.0, fill);
     let knob = Pos2::new(track.left() + 12.0 + t * 20.0, track.center().y);
     ui.painter().circle_filled(knob, 9.0, Color32::WHITE);
@@ -163,7 +181,12 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix =
         |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t.clamp(0.0, 1.0)) as u8;
-    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+    Color32::from_rgba_premultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
 }
 
 /// Points along an arc (angles in radians, 0 = 12 o'clock, clockwise).
@@ -271,7 +294,7 @@ pub fn stat_row(ui: &mut Ui, label: &str, value: &str, value_color: Color32) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(value)
-                    .font(theme::mono(13.5))
+                    .font(theme::regular(13.5))
                     .color(value_color),
             );
         });
