@@ -242,6 +242,12 @@ mod tests {
                         .is_ok_and(|m| m.values().all(serde_json::Value::is_string)),
                     "locales/*/{module}.json must be a flat object of strings"
                 );
+                // One text for each name: a repeated one would replace the other.
+                let mut names = BTreeSet::new();
+                for name in json.lines().filter_map(|l| l.split_once("\": \"")) {
+                    let name = name.0;
+                    assert!(names.insert(name), "{module}: {name} is repeated");
+                }
             }
             let es: BTreeSet<_> = parse(es).into_iter().collect();
             let en: BTreeSet<_> = parse(en).into_iter().collect();

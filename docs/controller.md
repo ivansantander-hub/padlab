@@ -101,7 +101,7 @@ does not change while the panel is open.
 | Hold A | Approve what it asks, or choose the option in focus, without opening it |
 | X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
-| ← → | Options of a question; otherwise, show one account only |
+| ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
 | LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
@@ -113,6 +113,20 @@ does not change while the panel is open.
 background session that is working, stops it. Something risky (deletes, force pushes, `sudo`,
 deploys…) or too long to show in full needs A held here too; in a multiple-choice question X marks
 an option.
+
+**Links, code and pictures.** The conversation is drawn as it was meant: titles, lists, tables, code
+and pictures, both the ones you sent and the last ones Claude looked at. ← → choose what can be used
+in it, starting with what is in view, and A does what fits: opens a link in the browser, shows a
+file in its folder (it never runs it), copies a block of code whole, or enlarges a picture. LT + Y
+copies what is in focus; with nothing in focus, Claude's whole last answer. While a link is in
+focus its real address is shown, whatever its text says. B lets go. Pictures on the web are not
+downloaded: they open in the browser. In a picture, RT and LT zoom, the left stick moves over it,
+A switches between whole and double, ← → go to the others and Y copies it. While Claude works, the
+last line says the step it is in, and what you are reading further up stays in place. Pictures are
+kept as screenshots are: in a folder only you can read, for a day.
+
+**The mouse.** The right stick moves it also while the panel or the switcher is open, but not while
+it chooses a part of the screen. RT does not click there: it has its own use in both.
 
 **Commands.** ☰ in a conversation lists Claude Code's «/» commands, your skills and plugins
 included: first the ones you use most (the switcher's frecency, over what you typed in every
@@ -174,7 +188,8 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone`) shows the panel with samples.
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone|`
+`rich|link|code|picture|viewer`, or the path of a saved conversation) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

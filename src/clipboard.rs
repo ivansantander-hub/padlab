@@ -76,10 +76,19 @@ fn paths(files: &[String]) -> String {
     files.iter().map(escaped).collect::<Vec<_>>().join(" ")
 }
 
-/// Copies a PNG, to paste it in any app. Whether it was copied.
+/// Copies a picture, to paste it in any app. Whether it was copied.
 #[cfg(target_os = "macos")]
 pub fn copy_image(file: &Path) -> bool {
-    std::fs::read(file).is_ok_and(|png| mac::write(&png))
+    let Ok(data) = std::fs::read(file) else {
+        return false;
+    };
+    if data.starts_with(b"\x89PNG") {
+        return mac::write(&data);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::load_from_memory(&data)
+        .is_ok_and(|p| p.write_to(&mut png, image::ImageFormat::Png).is_ok())
+        && mac::write(png.get_ref())
 }
 
 /// The copied picture, saved as a PNG next to the screenshots.

@@ -3,7 +3,6 @@
 //! draws; `panel` and `sessions` decide.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use eframe::egui::{
@@ -11,8 +10,9 @@ use eframe::egui::{
     Vec2,
 };
 
+use super::chat_view::{draw_lines, draw_viewer};
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
-use crate::history::Line;
+use crate::page::Thing;
 use crate::panel::{Chat, Day, Kind, Screen, View};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
@@ -24,6 +24,8 @@ use crate::ui::theme::{
 
 const MARGIN: f32 = 40.0;
 const CARD: Vec2 = Vec2::new(680.0, 640.0);
+/// A conversation needs more room: code and tables are wide.
+const CHAT: Vec2 = Vec2::new(900.0, 800.0);
 const PAD: f32 = 20.0;
 const HEADER: f32 = 62.0;
 const FOOTER: f32 = 56.0;
@@ -38,6 +40,7 @@ const GAP: f32 = 8.0;
 /// Shows the panel while it is open (call every frame).
 pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>) {
     let Some((panel, board, error)) = open else {
+        super::pictures::forget();
         return;
     };
     if panel.hidden {
@@ -47,10 +50,18 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
         show_zone(ctx, selection, false);
         return;
     }
+    if let Some(viewer) = panel.chat.as_ref().and_then(|c| c.viewer.as_ref()) {
+        whole_screen(ctx, |ui, _| {
+            draw_viewer(ui, viewer, panel.note.as_deref());
+        });
+        return;
+    }
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let size = CARD + Vec2::splat(MARGIN * 2.0);
+    // Always as large as the largest card, which is drawn in the middle: a window that changes its
+    // size flickers.
+    let size = CHAT.min(monitor - Vec2::new(80.0, 130.0)) + Vec2::splat(MARGIN * 2.0);
     let position = ((monitor - size) / 2.0).to_pos2();
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-panel"),
@@ -67,6 +78,19 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
 /// `alone`, outside the panel, it also offers the window and the whole screen.
 pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone: bool) {
     let (zone, cursor) = (selection.zone, selection.cursor);
+    whole_screen(ctx, |ui, (origin, size)| {
+        let part = Rect::from_min_size(
+            Pos2::new(zone.x * size.x, zone.y * size.y) - origin,
+            Vec2::new(zone.width * size.x, zone.height * size.y),
+        );
+        let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
+        let all = ui.ctx().screen_rect();
+        draw_zone(ui.painter(), all, part, cursor, alone);
+    });
+}
+
+/// A window over the whole screen. It draws with where the window is, and the screen's size.
+fn whole_screen(ctx: &egui::Context, draw: impl Fn(&egui::Ui, (Vec2, Vec2))) {
     let (width, height) = crate::shot::screen();
     let size = Vec2::new(width as f32, height as f32);
     ctx.show_viewport_immediate(
@@ -84,12 +108,7 @@ pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone
                     // Where the window really is: macOS may leave it under the menu bar.
                     let window = ctx.input(|i| i.viewport().inner_rect);
                     let origin = window.map_or(Vec2::ZERO, |r| r.min.to_vec2());
-                    let part = Rect::from_min_size(
-                        Pos2::new(zone.x * size.x, zone.y * size.y) - origin,
-                        Vec2::new(zone.width * size.x, zone.height * size.y),
-                    );
-                    let cursor = Pos2::new(cursor.0 * size.x, cursor.1 * size.y) - origin;
-                    draw_zone(ui.painter(), ctx.screen_rect(), part, cursor, alone);
+                    draw(ui, (origin, size));
                 });
         },
     );
@@ -160,7 +179,9 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2, alone: bool
 }
 
 fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
-    let card = Rect::from_min_size(Pos2::new(MARGIN, MARGIN), CARD);
+    let room = ui.ctx().screen_rect().shrink(MARGIN);
+    let size = if screen.chat.is_some() { CHAT } else { CARD };
+    let card = Rect::from_center_size(room.center(), size.min(room.size()));
     let painter = ui.painter().clone();
     painter.add(
         egui::Shadow {
@@ -230,7 +251,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
     legend(&painter, footer, &buttons(screen, board));
 }
 
-fn empty(painter: &Painter, list: Rect, title: &str, hint: &str) {
+pub(super) fn empty(painter: &Painter, list: Rect, title: &str, hint: &str) {
     for (text, font, color, dy) in [
         (title, theme::heavy(17.0), TEXT, -14.0),
         (hint, theme::semibold(13.0), MUTED, 14.0),
@@ -876,9 +897,9 @@ fn draw_chat(
         let ink = Color32::from_rgb(12, 14, 18);
         painter.text(center, Align2::CENTER_CENTER, "Y", theme::heavy(11.5), ink);
         start.x += 28.0;
-        if chat.past.is_none() {
+        let help = help(chat);
+        if !help.is_empty() {
             let right = Pos2::new(list.max.x - 14.0, center.y);
-            let help = t!("panel_view.copy_paste");
             painter.text(
                 right,
                 Align2::RIGHT_CENTER,
@@ -894,81 +915,25 @@ fn draw_chat(
     draw_lines(ui, painter, view, chat, state == Some(State::Working));
 }
 
-/// What was said, its end at the bottom.
-fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Chat, working: bool) {
-    let width = view.width() - 28.0;
-    let Some(lines) = &chat.lines else {
-        empty(painter, view, t!("panel_view.loading"), "");
-        return;
-    };
-    if lines.is_empty() {
-        empty(painter, view, t!("panel_view.no_messages"), "");
-        return;
-    }
-    let painter = painter.with_clip_rect(view);
-    // From the end up, only what is seen; the rest just counts for the scroll.
-    let laid: Vec<(Arc<Galley>, &Line)> = lines
-        .iter()
-        .map(|line| {
-            let (text, size, color, wrap) = match line {
-                Line::You(text) => (text, 14.5, TEXT, width * 0.72),
-                Line::Claude(text) => (text, 14.5, TEXT, width - 28.0),
-                Line::Work(text) => (text, 12.5, MUTED, width),
-            };
-            let galley = painter.layout(text.clone(), theme::regular(size), color, wrap);
-            (galley, line)
-        })
-        .collect();
-    let tall = |galley: &Galley, line: &Line| {
-        galley.size().y
-            + if matches!(line, Line::Work(_)) {
-                0.0
-            } else {
-                20.0
-            }
-    };
-    let foot = if working { 30.0 } else { 4.0 };
-    let total = laid.iter().map(|(g, l)| tall(g, l) + 10.0).sum::<f32>() + foot;
-    let reach = (total - view.height()).max(0.0);
-    chat.reach.store(reach.to_bits(), Ordering::Relaxed);
-    let scroll = glide(ui, "chat-scroll", chat.scroll.min(reach));
-    // A short conversation starts at the top.
-    let mut y = view.max.y.min(view.min.y + total) + scroll;
-    if working {
-        let center = Pos2::new(view.min.x + 24.0, y - 15.0);
-        state_mark(ui, &painter, center, State::Working);
-        painter.text(
-            center + Vec2::new(18.0, 0.0),
-            Align2::LEFT_CENTER,
-            t!("panel_view.working"),
-            theme::semibold(13.0),
-            MUTED,
-        );
-    }
-    y -= foot;
-    for (galley, line) in laid.iter().rev() {
-        let height = tall(galley, line);
-        y -= height;
-        if y < view.max.y && y + height > view.min.y {
-            let bubble = |x: f32, fill: Color32| {
-                let size = galley.size() + Vec2::new(28.0, 20.0);
-                let rect = Rect::from_min_size(Pos2::new(x, y), size);
-                painter.rect_filled(rect, CornerRadius::same(12), fill);
-                painter.galley(rect.min + Vec2::new(14.0, 10.0), Arc::clone(galley), TEXT);
-            };
-            match line {
-                Line::You(_) => {
-                    let x = view.max.x - 14.0 - galley.size().x - 28.0;
-                    bubble(x, ACCENT.gamma_multiply(0.32));
-                }
-                Line::Claude(_) => bubble(view.min.x + 14.0, WELL),
-                Line::Work(_) => {
-                    let at = Pos2::new(view.min.x + 16.0, y);
-                    painter.galley(at, Arc::clone(galley), MUTED);
-                }
-            }
+/// What the arrows and LT do in this conversation. With a link in focus, where it really leads:
+/// its text may say something else.
+fn help(chat: &Chat) -> String {
+    match chat.thing() {
+        Some(Thing::Link(to)) => format!("{} · {}", elide(to, 62), t!("panel_view.copy_this")),
+        Some(Thing::File(file)) => {
+            let file = file.to_string_lossy();
+            format!("{} · {}", elide(&file, 62), t!("panel_view.copy_this"))
         }
-        y -= 10.0;
+        Some(Thing::Picture(_)) => t!("panel_view.copy_this").into(),
+        Some(Thing::Code(_)) => String::new(),
+        None => {
+            let any = chat.page.as_ref().is_some_and(|p| !p.things.is_empty());
+            let parts = [
+                any.then(|| t!("panel_view.choose_things")),
+                chat.past.is_none().then(|| t!("panel_view.copy_paste")),
+            ];
+            parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        }
     }
 }
 
@@ -1393,7 +1358,7 @@ fn head(ui: &egui::Ui, painter: &Painter, row: Rect, screen: &Screen, session: &
     );
 }
 
-fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: State) {
+pub(super) fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: State) {
     let ink = Color32::from_rgb(12, 14, 18);
     match state {
         State::Waiting => {
@@ -1691,6 +1656,20 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
     let terminal = ("AA", GREEN, t!("panel_view.terminal"));
     let new = ("MENU", MUTED, t!("panel_view.new"));
     if let Some(chat) = &screen.chat {
+        if let Some(thing) = chat.thing() {
+            let act = match thing {
+                Thing::Link(_) => t!("panel_view.open_link"),
+                Thing::File(_) => t!("panel_view.show_file"),
+                Thing::Code(_) => t!("panel_view.copy"),
+                Thing::Picture(_) => t!("panel_view.enlarge"),
+            };
+            return vec![
+                ("A", GREEN, act),
+                ("←", MUTED, t!("panel_view.previous_thing")),
+                ("→", MUTED, t!("panel_view.next_thing")),
+                ("B", RED, t!("panel_view.let_go")),
+            ];
+        }
         if chat.past.is_some() {
             return vec![("Y", AMBER, t!("panel_view.continue")), back];
         }
