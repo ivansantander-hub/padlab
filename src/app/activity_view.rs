@@ -105,7 +105,7 @@ impl TesterApp {
         let baseline = store.baseline();
 
         let top_h = 156.0;
-        let cards_h = 122.0;
+        let cards_h = 140.0; // a note may take two lines
         let top = Rect::from_min_size(area.min, Vec2::new(area.width(), top_h));
         place(ui, top, |ui| {
             widgets::card(ui, top.size(), "", |ui| {

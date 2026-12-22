@@ -359,11 +359,7 @@ const fn fourcc(code: &[u8; 4]) -> u32 {
 }
 
 fn read_u32(object: u32, selector: u32) -> Option<u32> {
-    let address = PropertyAddress {
-        selector,
-        scope: fourcc(b"glob"),
-        element: 0,
-    };
+    let address = global(selector);
     let mut value = 0_u32;
     let mut size = 4_u32;
     // SAFETY: a u32 property read into a u32 of the stated size.
@@ -380,22 +376,80 @@ fn read_u32(object: u32, selector: u32) -> Option<u32> {
     (status == 0).then_some(value)
 }
 
-/// Whether some app is recording from the default microphone right now (dictation, Claude's
-/// voice mode, a call…). Only that it is in use is read, never the sound.
-pub fn mic_in_use() -> bool {
+/// Whether macOS Dictation is recording right now. Other apps with the microphone open (a call,
+/// Claude's voice) are not it. Only who records is read, never the sound.
+pub fn dictating() -> bool {
     const SYSTEM: u32 = 1;
-    read_u32(SYSTEM, fourcc(b"dIn "))
-        .filter(|device| *device != 0)
-        .and_then(|device| read_u32(device, fourcc(b"gone")))
-        .is_some_and(|running| running != 0)
+    // Which processes use the audio, since macOS 14.
+    let processes = read_u32s(SYSTEM, fourcc(b"prs#"));
+    processes.into_iter().any(|process| {
+        read_u32(process, fourcc(b"piri")).is_some_and(|recording| recording != 0)
+            && bundle_id(process).as_deref() == Some("com.apple.CoreSpeech")
+    })
+}
+
+fn global(selector: u32) -> PropertyAddress {
+    PropertyAddress {
+        selector,
+        scope: fourcc(b"glob"),
+        element: 0,
+    }
+}
+
+fn read_u32s(object: u32, selector: u32) -> Vec<u32> {
+    // Far more than the processes that use audio at once.
+    let mut values = vec![0_u32; 1024];
+    let address = global(selector);
+    let mut size = u32::try_from(size_of_val(&values[..])).unwrap_or(0);
+    // SAFETY: at most `size` bytes are written into `values`, and `size` becomes how many were.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            &raw const address,
+            0,
+            std::ptr::null(),
+            &raw mut size,
+            values.as_mut_ptr().cast(),
+        )
+    };
+    let read = if status == 0 { size as usize / 4 } else { 0 };
+    values.truncate(read);
+    values
+}
+
+fn bundle_id(process: u32) -> Option<String> {
+    use objc2::rc::Retained;
+    use objc2_foundation::NSString;
+
+    let address = global(fourcc(b"pbid"));
+    let mut value: *mut NSString = std::ptr::null_mut();
+    let mut size = u32::try_from(size_of_val(&value)).ok()?;
+    // SAFETY: a CFString property, toll-free bridged with NSString, that the caller releases.
+    unsafe {
+        let status = AudioObjectGetPropertyData(
+            process,
+            &raw const address,
+            0,
+            std::ptr::null(),
+            &raw mut size,
+            (&raw mut value).cast(),
+        );
+        if status != 0 {
+            return None;
+        }
+        Retained::from_raw(value).map(|id| id.to_string())
+    }
 }
 
 #[cfg(test)]
 mod mic {
-    /// Run by hand while recording: `cargo test mic_reads -- --ignored --nocapture`.
+    /// Run by hand while recording: `cargo test dictation_reads -- --ignored --nocapture`.
     #[test]
     #[ignore = "reads the real microphone state"]
-    fn mic_reads() {
-        println!("mic in use: {}", super::mic_in_use());
+    fn dictation_reads() {
+        for _ in 0..60 {
+            println!("dictating: {}", super::dictating());
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
     }
 }

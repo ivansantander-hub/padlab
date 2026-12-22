@@ -243,6 +243,13 @@ impl Pulses {
     }
 }
 
+/// How long voice counts without touching anything, in seconds: past that, it is a microphone
+/// left open rather than somebody talking.
+const VOICE_ALONE: f64 = 300.0;
+
+/// The app in front while the screen is locked.
+const LOCKED: &str = "com.apple.loginwindow";
+
 /// Turns ticks of input into active time and hand switches.
 #[derive(Clone, Debug, Default)]
 pub struct Tracker {
@@ -250,6 +257,8 @@ pub struct Tracker {
     last: Option<(f64, Device)>,
     /// Where the hand was last: keyboard (`true`) or pointer.
     hand: Option<bool>,
+    /// The last thing touched, or since when voice goes on without it.
+    touched: Option<f64>,
 }
 
 impl Tracker {
@@ -264,7 +273,12 @@ impl Tracker {
         day: &mut Day,
     ) {
         let mut events = pulses.events();
-        if voice {
+        if let Some((at, _)) = events.last() {
+            self.touched = Some(*at);
+        } else if !voice {
+            self.touched = None;
+        }
+        if voice && start - *self.touched.get_or_insert(start) < VOICE_ALONE {
             events.push((start, Device::Voice));
             events.push((end, Device::Voice));
             events.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -339,48 +353,39 @@ pub fn days_before(date: &str, days: i64) -> String {
         .unwrap_or_default()
 }
 
-/// A dictation started from the pad (X, macOS Dictation). macOS does not say when it ends, so
-/// it counts as voice while the microphone is in use: it ends when the mic stops after being
-/// heard, when X is pressed again, or if the mic never starts within [`DICTATION_START`].
+/// A dictation started from the pad (X, macOS Dictation). macOS does not say when it ends, and it
+/// stops recording while you are silent, so X only says that one may be going on: the time that
+/// counts is the one macOS spends recording.
 #[derive(Debug, Default)]
 pub struct Dictation {
-    started: Option<f64>,
-    heard: bool,
+    /// When X was pressed or it last recorded.
+    last: Option<f64>,
 }
 
-/// How long a dictation may take to open the microphone, in seconds.
-const DICTATION_START: f64 = 8.0;
+/// How long a dictation may go without recording before it is over, in seconds.
+const DICTATION_PAUSE: f64 = 20.0;
 
 impl Dictation {
-    /// X was pressed: starts a dictation, or ends the one going on (X toggles it).
-    pub fn toggle(&mut self, now: f64) {
-        *self = if self.started.is_some() {
-            Self::default()
-        } else {
-            Self {
-                started: Some(now),
-                heard: false,
-            }
-        };
+    /// X was pressed: a dictation starts, or ends and stops recording by itself.
+    pub const fn pressed(&mut self, now: f64) {
+        self.last = Some(now);
     }
 
     pub const fn active(&self) -> bool {
-        self.started.is_some()
+        self.last.is_some()
     }
 
-    /// Whether this tick is voice, given whether the microphone is in use.
-    pub fn step(&mut self, now: f64, mic: bool) -> bool {
-        let Some(started) = self.started else {
+    /// Whether this tick is voice, given whether macOS is recording.
+    pub fn step(&mut self, now: f64, recording: bool) -> bool {
+        let Some(last) = self.last else {
             return false;
         };
-        if mic {
-            self.heard = true;
-            return true;
+        if recording {
+            self.last = Some(now);
+        } else if now - last > DICTATION_PAUSE {
+            self.last = None;
         }
-        if self.heard || now - started > DICTATION_START {
-            *self = Self::default();
-        }
-        false
+        recording
     }
 }
 
@@ -388,10 +393,7 @@ impl Dictation {
 
 static PULSES: LazyLock<Mutex<Pulses>> = LazyLock::new(Mutex::default);
 static VOICE: AtomicBool = AtomicBool::new(false);
-static DICTATION: Mutex<Dictation> = Mutex::new(Dictation {
-    started: None,
-    heard: false,
-});
+static DICTATION: Mutex<Dictation> = Mutex::new(Dictation { last: None });
 /// When the pad was last used (Unix seconds, as bits).
 static LAST_PAD: AtomicU64 = AtomicU64::new(0);
 
@@ -483,7 +485,7 @@ pub fn voice(on: bool) {
 /// X toggled macOS Dictation.
 pub fn dictation() {
     if let Ok(mut d) = DICTATION.lock() {
-        d.toggle(unix_now());
+        d.pressed(unix_now());
     }
 }
 
@@ -599,15 +601,15 @@ fn run() {
             .map(|mut p| std::mem::take(&mut *p))
             .unwrap_or_default();
         let dictating = DICTATION.lock().is_ok_and(|mut d| {
-            let mic = d.active() && capture::mic_in_use();
+            let mic = d.active() && capture::dictating();
             d.step(now, mic)
         });
         let voice = VOICE.load(Ordering::Relaxed) || dictating;
         let bundle = FRONT.lock().map(|f| f.clone()).unwrap_or_default();
         if let Ok(mut shared) = SHARED.lock() {
-            if bundle == OWN_BUNDLE {
+            if bundle == OWN_BUNDLE || bundle.is_empty() || bundle == LOCKED {
                 // Time spent in PadLab itself (testing the pad, reading these stats) is not
-                // daily use; keep following the devices but count nothing.
+                // daily use, and neither is a locked screen; keep following the devices but count nothing.
                 tracker.tick(&pulses, voice, (previous, now), "", &mut Day::default());
             } else {
                 let day = shared.store.day(date(now));
@@ -654,7 +656,7 @@ mod capture {
         false
     }
     pub fn request() {}
-    pub fn mic_in_use() -> bool {
+    pub fn dictating() -> bool {
         false
     }
 }
@@ -751,24 +753,20 @@ mod tests {
     }
 
     #[test]
-    fn dictation_counts_while_the_mic_is_in_use() {
+    fn dictation_counts_while_macos_records() {
         let mut d = Dictation::default();
-        assert!(!d.step(0.0, true), "no dictation, no voice");
-        d.toggle(0.0);
-        assert!(!d.step(1.0, false), "waiting for the mic");
+        assert!(!d.step(0.0, true), "not started from the pad");
+        d.pressed(0.0);
+        assert!(!d.step(1.0, false), "waiting for the microphone");
         assert!(d.step(2.0, true));
-        assert!(d.step(3.0, true));
-        assert!(!d.step(4.0, false), "the mic stopped: dictation is over");
-        assert!(!d.active());
-        // X again ends it even if the mic is still busy (a call).
-        d.toggle(10.0);
-        assert!(d.step(11.0, true));
-        d.toggle(12.0);
-        assert!(!d.step(13.0, true));
-        // The mic never opened.
-        d.toggle(20.0);
-        assert!(!d.step(20.0 + DICTATION_START + 1.0, false));
-        assert!(!d.active());
+        assert!(!d.step(8.0, false), "silent");
+        assert!(d.step(15.0, true), "and talking again");
+        assert!(!d.step(16.0 + DICTATION_PAUSE, false));
+        assert!(!d.active(), "it is over");
+        // The press that ends one leaves nothing counting.
+        d.pressed(50.0);
+        assert!(!d.step(51.0, false));
+        assert!(!d.step(51.0 + DICTATION_PAUSE, false) && !d.active());
     }
 
     #[test]
@@ -780,6 +778,23 @@ mod tests {
             t.tick(&Pulses::default(), true, (at, at + 1.0), "", &mut day);
         }
         assert!((day.seconds[Device::Voice.index()] - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_microphone_left_open_is_not_voice() {
+        let mut t = Tracker::default();
+        let mut day = Day::default();
+        let mut talk = |t: &mut Tracker, from: u32, to: u32| {
+            for at in (from..to).map(f64::from) {
+                t.tick(&Pulses::default(), true, (at, at + 1.0), "", &mut day);
+            }
+            day.seconds[Device::Voice.index()]
+        };
+        assert!((talk(&mut t, 0, 4000) - VOICE_ALONE).abs() < 1e-9);
+        // Touching anything starts again.
+        let press = pulses(&[(4000.5, Device::Pad)]);
+        t.tick(&press, true, (4000.0, 4001.0), "", &mut Day::default());
+        assert!((talk(&mut t, 4001, 4101) - VOICE_ALONE - 100.0).abs() < 1.0);
     }
 
     #[test]
