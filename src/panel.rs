@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::agents::{Account, Start};
 use crate::commands::Catalog;
 use crate::folders::{Choices, Folder};
-use crate::history::{Line, Past};
+use crate::history::{Away, Line, Past};
 use crate::input::Control;
 use crate::letters::Letters;
 use crate::menu::Menu;
@@ -65,6 +65,10 @@ pub struct Keys<'a> {
 pub enum Task {
     /// Read the past conversations, and with them the folders.
     History,
+    /// Show what this session asks, when it did not come as a request.
+    Question(String),
+    /// Archive this conversation, or bring it back.
+    PutAside(PathBuf, bool),
     /// Read the open conversation.
     Read,
     /// List the folders in this one, with one in focus.
@@ -444,6 +448,8 @@ pub struct Screen {
     /// `None` until they are read.
     pub past: Option<Vec<Past>>,
     pub past_selected: usize,
+    /// Also the ones you archived or removed from Claude Code's list.
+    pub with_away: bool,
     pub choices: Choices,
     pub folders: Vec<Folder>,
     /// The folder in focus; the one after the last is «Add a folder».
@@ -472,6 +478,11 @@ pub struct Screen {
     pub menu: Option<Menu>,
     /// That menu waits for the browser, and the panel already left it room.
     browser: bool,
+    /// Looking for what the session asks, and not before when to look again.
+    pub looking: bool,
+    pub look_at: Option<Instant>,
+    /// Since when the question is on screen.
+    asked: Option<Instant>,
     /// Out of the way while the picture is taken.
     pub hidden: bool,
     /// Something is on its way to the session.
@@ -510,6 +521,18 @@ impl Screen {
 
     /// The past conversations to show: of the chosen account, without the ones that are open.
     pub fn shown_past(&self, board: &Board) -> Vec<&Past> {
+        let mut list = self.all_past(board);
+        list.retain(|p| self.with_away || p.away.is_none());
+        list
+    }
+
+    /// How many of them you archived or removed.
+    pub fn away(&self, board: &Board) -> usize {
+        let list = self.all_past(board);
+        list.iter().filter(|p| p.away.is_some()).count()
+    }
+
+    fn all_past(&self, board: &Board) -> Vec<&Past> {
         let config = self.config();
         let list = self.past.iter().flatten();
         list.filter(|p| config.is_none_or(|c| *c == p.config) && board.get(&p.id).is_none())
@@ -556,6 +579,11 @@ impl Screen {
         }
         let past = self.shown_past(board).len();
         self.past_selected = self.past_selected.min(past.saturating_sub(1));
+    }
+
+    /// Asks to read the past conversations again.
+    pub fn read_past(&mut self) {
+        self.tasks.push(Task::History);
     }
 
     /// The past conversations were read.
@@ -609,6 +637,7 @@ impl Screen {
         self.shot = None;
         self.zone = None;
         self.menu = None;
+        (self.looking, self.look_at, self.asked) = (false, None, None);
         self.sending = false;
         if let Some(chat) = &mut self.chat {
             chat.viewer = None;
@@ -661,7 +690,8 @@ impl Screen {
         }
         if on(Control::Lb) {
             // Closing the panel would cancel what the menu is doing.
-            let open = self.menu.as_ref().is_some_and(|m| !m.view().closed);
+            let open = |m: &Menu| !m.question && !m.view().closed;
+            let open = self.menu.as_ref().is_some_and(open);
             return Some(if open { Leave::Aside } else { Leave::Close });
         }
         if self.hidden {
@@ -679,17 +709,20 @@ impl Screen {
             self.reader_input(keys, side(keys), now);
             return None;
         }
-        if let Some(menu) = &self.menu {
+        if let Some(menu) = self.menu.clone() {
             let view = menu.view();
             let asked = std::mem::replace(&mut self.browser, view.asks_browser());
             if view.closed {
                 self.menu = None;
+                (self.look_at, self.asked) = (Some(now + LOOK), None);
+            } else if menu.question && self.question_input(keys, now) {
+                // Not a key for it.
             } else if self.browser && !asked {
                 return Some(Leave::Aside);
             } else if keys.layer && on(Control::A) {
                 self.tasks.push(Task::Paste);
             } else {
-                menu_input(menu, keys);
+                menu_input(&menu, keys);
             }
             return None;
         }
@@ -717,6 +750,15 @@ impl Screen {
             }
             if keys.rt && self.view != View::History {
                 self.go(View::History);
+                return None;
+            }
+            if keys.rt && self.away(board) > 0 {
+                let at = self.shown_past(board).get(self.past_selected).map(|p| p.at);
+                self.with_away = !self.with_away;
+                // Stay on the same one, or on the one that takes its place.
+                let list = self.shown_past(board);
+                let same = list.iter().position(|p| at.is_none_or(|at| p.at <= at));
+                self.past_selected = same.unwrap_or(list.len().saturating_sub(1));
                 return None;
             }
             if on(Control::Menu) {
@@ -792,6 +834,33 @@ impl Screen {
         None
     }
 
+    /// Some questions do not come as a request: they are read from the session itself.
+    fn look(&mut self, board: &Board, id: &str, now: Instant) {
+        let Some(session) = board.get(id).filter(|s| s.asks_elsewhere()) else {
+            self.look_at = None;
+            return;
+        };
+        // The request may be about to arrive.
+        let recent = crate::sessions::unix_ms().saturating_sub(session.since) < 1500;
+        if recent || self.looking || self.look_at.is_some_and(|at| now < at) {
+            return;
+        }
+        self.looking = true;
+        self.tasks.push(Task::Question(id.to_string()));
+    }
+
+    /// Whether a question keeps this from being a key for it.
+    fn question_input(&mut self, keys: Keys, now: Instant) -> bool {
+        let since = *self.asked.get_or_insert(now);
+        if keys.pressed.contains(&Control::B) {
+            // It stays unanswered: Esc would be a no.
+            self.leave_chat();
+            return true;
+        }
+        // A press meant for what was there before.
+        now.duration_since(since) < SETTLE
+    }
+
     fn chat_input(
         &mut self,
         board: &mut Board,
@@ -851,6 +920,7 @@ impl Screen {
             return None;
         }
         let id = chat.id.clone();
+        self.look(board, &id, now);
         self.list.move_option(board, side);
         let waits = board.get(&id).is_some_and(|s| s.state() == State::Waiting);
         if keys.layer && (on(Control::A) || on(Control::X)) {
@@ -1235,6 +1305,15 @@ impl Screen {
             return;
         }
         let Some(past) = past else { return };
+        if on(Control::X) {
+            let hide = past.away.is_none();
+            let mut list = self.past.iter_mut().flatten();
+            if let Some(p) = list.find(|p| p.file == past.file) {
+                p.away = hide.then_some(Away::Archived);
+            }
+            self.tasks.push(Task::PutAside(past.file, hide));
+            return;
+        }
         if on(Control::A) || on(Control::Y) {
             self.chat = Some(Chat {
                 id: past.id.clone(),
@@ -1501,6 +1580,11 @@ fn menu_input(menu: &Menu, keys: Keys) {
     }
 }
 
+/// How long to wait before looking again for what a session asks.
+pub const LOOK: Duration = Duration::from_secs(3);
+/// A question that just showed up ignores the buttons this long.
+const SETTLE: Duration = Duration::from_millis(700);
+
 /// The part of the history a conversation is in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Day {
@@ -1593,6 +1677,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             you: t!("panel.sample_past_you").into(),
             claude: claude.into(),
             at: ago(hours),
+            away: (account == 1).then_some(Away::Removed),
         },
     );
     let step = match kind {
@@ -1630,6 +1715,10 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     };
     match kind {
         "history" => screen.view = View::History,
+        "hidden" => {
+            screen.view = View::History;
+            screen.with_away = true;
+        }
         "new" | "trust" | "dictate" => screen.view = View::New,
         "browse" => {
             screen.view = View::Browse;
@@ -1641,8 +1730,8 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" | "file"
-        | "agents" => {
+        | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer"
+        | "file" | "agents" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1708,6 +1797,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         "models" => screen.open_sheet(Kind::Models),
         "terminal" => screen.open_sheet(Kind::Terminal),
         "shots" => screen.open_sheet(Kind::Shots),
+        "asked" => screen.menu = Some(crate::menu::sample_question()),
         "menu" => screen.menu = Some(Menu::sample(crate::menu::SAMPLE).0),
         "zone" => screen.zone = Some(Selection::new(Zone::default(), now)),
         "shot" => {
@@ -2194,6 +2284,36 @@ mod tests {
     }
 
     #[test]
+    fn what_did_not_come_as_a_request_is_answered_here() {
+        let mut pad = conversation();
+        let session = &mut pad.board.sessions[0];
+        session.requests.clear();
+        session.state = State::Waiting;
+        session.since = 0;
+        session.job = Some(Job {
+            id: "job".into(),
+            config: ".claude".into(),
+            cwd: String::new(),
+        });
+        pad.keys(Keys::default());
+        pad.keys(Keys::default());
+        let look = Task::Question("a".into());
+        assert_eq!(pad.screen.take_tasks(), [look], "once");
+        let (mut menu, pressed) = Menu::sample("Do you want to proceed?\n❯ 1. Yes\n  2. No");
+        menu.question = true;
+        pad.screen.menu = Some(menu);
+        pad.screen.looking = false;
+        pad.tap(Control::A);
+        assert!(pressed.try_iter().next().is_none(), "too soon");
+        pad.now += SETTLE;
+        pad.tap(Control::A);
+        assert_eq!(pressed.try_iter().next().as_deref(), Some(&b"\r"[..]));
+        pad.tap(Control::B);
+        assert!(pressed.try_iter().next().is_none(), "B is not a no");
+        assert!(pad.screen.chat.is_none() && pad.screen.menu.is_none());
+    }
+
+    #[test]
     fn makes_room_for_the_browser_once() {
         let mut pad = conversation();
         let login = "Browser didn't open? Use the URL below\nhttps://claude.ai/oauth";
@@ -2256,6 +2376,7 @@ mod tests {
             you: "hi".into(),
             claude: "hello".into(),
             at: crate::sessions::unix_ms().saturating_sub(hours * 3_600_000),
+            away: None,
         }
     }
 
@@ -2290,6 +2411,59 @@ mod tests {
         assert!(pad.screen.chat.is_none());
         pad.tap(Control::B);
         assert_eq!(pad.screen.view, View::Open);
+    }
+
+    #[test]
+    fn x_puts_a_conversation_aside_and_rt_shows_them() {
+        let mut pad = Pad::new(two());
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        let mut list = vec![
+            past("x", ".claude", 1),
+            past("y", ".claude", 2),
+            past("z", ".claude", 3),
+        ];
+        list[1].away = Some(Away::Archived);
+        pad.screen.set_past(list, |_| true);
+        let shown = |pad: &Pad| pad.screen.shown_past(&pad.board).len();
+        assert_eq!((shown(&pad), pad.screen.away(&pad.board)), (2, 1));
+        pad.keys(Keys {
+            moved: 1,
+            ..Keys::default()
+        });
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        assert_eq!((shown(&pad), pad.screen.past_selected), (3, 2), "still z");
+        pad.keys(Keys {
+            moved: -1,
+            ..Keys::default()
+        });
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        assert_eq!((shown(&pad), pad.screen.past_selected), (2, 1));
+        pad.screen.take_tasks();
+        pad.tap(Control::X);
+        assert_eq!((shown(&pad), pad.screen.away(&pad.board)), (1, 2));
+        let hidden = Task::PutAside("/z.jsonl".into(), true);
+        assert_eq!(pad.screen.take_tasks(), [hidden]);
+        pad.keys(Keys {
+            rt: true,
+            ..Keys::default()
+        });
+        pad.keys(Keys {
+            moved: 1,
+            ..Keys::default()
+        });
+        pad.tap(Control::X);
+        assert_eq!(pad.screen.away(&pad.board), 1);
+        let back = Task::PutAside("/y.jsonl".into(), false);
+        assert_eq!(pad.screen.take_tasks(), [back]);
     }
 
     #[test]

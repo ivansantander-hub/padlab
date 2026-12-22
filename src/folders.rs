@@ -144,6 +144,7 @@ mod tests {
             you: String::new(),
             claude: String::new(),
             at: 0,
+            away: None,
         }
     }
 

@@ -42,6 +42,69 @@ pub struct Past {
     pub claude: String,
     /// Unix milliseconds of its last message.
     pub at: u64,
+    /// Why it is hidden unless you ask for it.
+    pub away: Option<Away>,
+}
+
+/// You put a conversation aside in Claude Code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Away {
+    /// With `/resume` (Ctrl+E): `<session>/archived.json`.
+    Archived,
+    /// It ran in the background and is no longer in the list of `claude agents`.
+    Removed,
+}
+
+/// The background sessions Claude Code still lists. `None` if that is not known.
+struct Listed(Option<Vec<String>>);
+
+impl Listed {
+    fn of(config: &Path) -> Self {
+        let jobs = std::fs::read_dir(config.join("jobs")).ok();
+        Listed(jobs.map(|jobs| {
+            let mut ids = Vec::new();
+            for job in jobs.flatten() {
+                // The folder has the start of the id.
+                ids.push(job.file_name().to_string_lossy().into_owned());
+                let state = std::fs::read(job.path().join("state.json")).unwrap_or_default();
+                let state: Value = serde_json::from_slice(&state).unwrap_or_default();
+                let of = |field: &str| state[field].as_str().map(str::to_string);
+                ids.extend(["sessionId", "resumeSessionId"].into_iter().filter_map(of));
+            }
+            ids.retain(|id| id.len() >= 8);
+            ids
+        }))
+    }
+
+    fn has(&self, id: &str) -> bool {
+        let Listed(Some(ids)) = self else { return true };
+        ids.iter().any(|i| id.starts_with(&**i))
+    }
+}
+
+/// Archives a conversation, or brings it back, with the mark `/resume` leaves.
+pub fn put_aside(file: &Path, archived: bool) -> std::io::Result<()> {
+    let folder = file.with_extension("");
+    std::fs::create_dir_all(&folder)?;
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mark = serde_json::json!({"archived": archived, "at": at, "by": "cli"});
+    std::fs::write(folder.join("archived.json"), mark.to_string())
+}
+
+/// Whether it was put aside, and has not been used since.
+fn away(file: &Path, id: &str, at: u64, background: bool, listed: &Listed) -> Option<Away> {
+    let mark = std::fs::read(file.with_extension("").join("archived.json")).ok();
+    let mark: Option<Value> = mark.and_then(|m| serde_json::from_slice(&m).ok());
+    if let Some(mark) = mark
+        && let Some(archived) = mark["archived"].as_bool()
+        && mark["at"]
+            .as_str()
+            .and_then(unix_ms)
+            .is_none_or(|m| m >= at)
+    {
+        return archived.then_some(Away::Archived);
+    }
+    (background && !listed.has(id)).then_some(Away::Removed)
 }
 
 /// How many conversations are listed.
@@ -61,9 +124,14 @@ pub fn list(configs: &[PathBuf]) -> Vec<Past> {
         .collect();
     files.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
     files.truncate(LIST);
+    let listed: Vec<Listed> = configs.iter().map(|c| Listed::of(c)).collect();
+    let listed = |config: &PathBuf| {
+        let at = configs.iter().position(|c| c == config)?;
+        listed.get(at)
+    };
     let mut list: Vec<Past> = files
         .into_iter()
-        .filter_map(|(_, file, config)| glance(&file, config))
+        .filter_map(|(_, file, config)| glance(&file, config, listed(config)?))
         .collect();
     list.sort_by_key(|p| std::cmp::Reverse(p.at));
     list
@@ -107,7 +175,7 @@ fn tail(file: &Path, bytes: u64) -> Option<(Vec<Value>, bool)> {
     Some((entries, start == 0))
 }
 
-fn glance(file: &Path, config: &Path) -> Option<Past> {
+fn glance(file: &Path, config: &Path, listed: &Listed) -> Option<Past> {
     let id = file.file_stem()?.to_string_lossy().into_owned();
     for bytes in GLANCE {
         let (entries, whole) = tail(file, bytes)?;
@@ -138,9 +206,15 @@ fn glance(file: &Path, config: &Path) -> Option<Past> {
         if you.is_empty() && claude.is_empty() {
             return None;
         }
+        let at = field("timestamp").and_then(unix_ms)?;
+        // Going on with it in a terminal takes it out of the background.
+        let message = |e: &&Value| e["type"] == "user" || e["type"] == "assistant";
+        let last = entries.iter().rev().find(message);
+        let background = last.is_some_and(|e| e["sessionKind"] == "bg");
         return Some(Past {
+            away: away(file, &id, at, background, listed),
             title: title.unwrap_or_else(|| you.lines().next().unwrap_or_default().to_string()),
-            at: field("timestamp").and_then(unix_ms)?,
+            at,
             id,
             config: config.to_path_buf(),
             file: file.to_path_buf(),
@@ -681,5 +755,56 @@ mod tests {
         assert_eq!(kept, b"hi");
         assert_eq!(doing(&entries), Some("List files".into()));
         assert_eq!(doing(&entries[..1]), None);
+    }
+
+    #[test]
+    fn knows_what_you_put_aside() {
+        let root = std::env::temp_dir().join(format!("padlab-aside-{}", std::process::id()));
+        let folder = root.join("projects/one");
+        let job = root.join("jobs/bbbbbbbb");
+        std::fs::create_dir_all(&job).unwrap_or_default();
+        let state = json!({"sessionId": "cccccccc-1", "resumeSessionId": "dddddddd-1"});
+        std::fs::write(job.join("state.json"), state.to_string()).unwrap_or_default();
+        let write = |id: &str, kind: Option<&str>, mark: Option<(bool, &str)>| {
+            std::fs::create_dir_all(folder.join(id)).unwrap_or_default();
+            let said = json!({"type": "user", "cwd": "/work", "sessionKind": kind,
+                "timestamp": "2026-12-22T10:00:00.000Z", "message": {"content": "hi"}});
+            let file = folder.join(format!("{id}.jsonl"));
+            std::fs::write(file, said.to_string()).unwrap_or_default();
+            if let Some((archived, at)) = mark {
+                let mark = json!({"archived": archived, "at": at, "by": "cli"});
+                let file = folder.join(id).join("archived.json");
+                std::fs::write(file, mark.to_string()).unwrap_or_default();
+            }
+        };
+        let bg = Some("bg");
+        let (before, after) = ("2026-12-22T09:00:00.000Z", "2026-12-22T11:00:00.000Z");
+        write("aaaaaaaa-1", bg, None);
+        write("bbbbbbbb-1", bg, None);
+        write("cccccccc-1", bg, None);
+        write("dddddddd-1", bg, None);
+        write("eeeeeeee-1", None, None);
+        write("ffffffff-1", None, Some((true, after)));
+        write("ffffffff-2", None, Some((true, before)));
+        write("ffffffff-3", bg, Some((false, after)));
+        let by_us = [("aaaaaaaa-2", true), ("aaaaaaaa-3", false)].map(|(id, archived)| {
+            write(id, bg, None);
+            put_aside(&folder.join(format!("{id}.jsonl")), archived).is_ok()
+        });
+        let mut list = list(std::slice::from_ref(&root));
+        let unknown = Listed::of(&root.join("none")).has("aaaaaaaa-1");
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        let away: Vec<_> = list.iter().map(|p| p.away).collect();
+        let (archived, removed) = (Some(Away::Archived), Some(Away::Removed));
+        let none = None;
+        assert_eq!(
+            away,
+            [
+                removed, archived, none, none, none, none, none, archived, none, none
+            ]
+        );
+        assert_eq!(by_us, [true, true]);
+        assert!(unknown, "without the list nothing is hidden");
     }
 }

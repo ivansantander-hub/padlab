@@ -182,9 +182,14 @@ fn main() -> ExitCode {
             for past in history::list(&configs) {
                 let account = accounts.iter().find(|a| a.config == past.config);
                 println!(
-                    "{}  {:<10} {} · {}",
+                    "{}  {:<10} {:<10} {} · {}",
                     past.id,
                     account.map_or("-", |a| a.name.as_str()),
+                    match past.away {
+                        Some(history::Away::Archived) => t!("panel_view.archived"),
+                        Some(history::Away::Removed) => t!("panel_view.removed"),
+                        None => "",
+                    },
                     past.title,
                     agents::file_name(&past.folder),
                 );

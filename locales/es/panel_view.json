@@ -176,6 +176,17 @@
   "copy_its_answer": "Copiar respuesta",
   "more_agents.one": "y {count} más",
   "more_agents.other": "y {count} más",
+  "all_hidden": "Todas están ocultas",
+  "archived": "archivada",
+  "removed": "quitada",
+  "hidden.one": "{count} oculta",
+  "hidden.other": "{count} ocultas",
+  "hidden_ones": "Ocultas",
+  "put_aside": "Ocultar",
+  "bring_back": "Recuperar",
+  "waiting_here": "Necesita una respuesta tuya: ábrela para dársela aquí.",
+  "looking": "Buscando lo que pregunta…",
+  "later": "Después",
   "copy_paste": "LT + Y copiar · LT + A pegar",
   "background_task": "tarea en segundo plano"
 }
