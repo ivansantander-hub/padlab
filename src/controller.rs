@@ -171,6 +171,8 @@ pub struct Status {
     /// Every Claude Code session open, and the panel that answers them while it is open.
     pub board: crate::sessions::Board,
     pub panel: Option<crate::panel::Screen>,
+    /// The panel put aside with a menu open, since when, and whether it waits for the browser.
+    pub aside: Option<(crate::panel::Screen, Instant, bool)>,
     /// The board holds samples (`--panel`): do not mix in the real sessions.
     pub sample_board: bool,
     /// A session just started waiting for you: what the on-screen notice says.
@@ -802,8 +804,50 @@ fn sync_sessions(status: &Mutex<Status>) {
     });
 }
 
+/// How long a menu stays open with the panel aside: enough to sign in somewhere.
+const ASIDE: Duration = Duration::from_secs(15 * 60);
+
+/// Puts the panel out of the way with its menu open, and says how to come back.
+fn put_aside(s: &mut Status, now: Instant) {
+    let Some(panel) = s.panel.take() else { return };
+    let browser = panel.menu.as_ref().is_some_and(|m| m.view().asks_browser());
+    let text = if browser {
+        t!("controller.aside_browser")
+    } else {
+        t!("controller.aside")
+    };
+    s.notice = Some(("LB", text.into(), now));
+    s.aside = Some((panel, now, browser));
+}
+
+/// Follows the menu that was put aside: says when the browser is done, and closes it if nobody
+/// comes back.
+fn follow_aside(s: &mut Status, now: Instant) {
+    let Some((panel, since, browser)) = &mut s.aside else {
+        return;
+    };
+    let view = panel.menu.as_ref().map(crate::menu::Menu::view);
+    let asks = view.as_ref().is_some_and(crate::menu::View::asks_browser);
+    if std::mem::replace(browser, asks) && !asks {
+        s.notice = Some(("LB", t!("controller.aside_done").into(), now));
+    }
+    if now.duration_since(*since) > ASIDE {
+        s.aside = None;
+    }
+}
+
 fn open_panel(status: &Mutex<Status>) {
     sync_sessions(status);
+    let back = status.lock().is_ok_and(|mut s| {
+        let Some((panel, ..)) = s.aside.take() else {
+            return false;
+        };
+        (s.notice, s.error, s.panel) = (None, None, Some(panel));
+        true
+    });
+    if back {
+        return;
+    }
     let choices = crate::folders::Choices::load();
     let accounts = crate::agents::accounts(&choices.names);
     let places = if crate::switcher::has_orca() {
@@ -985,6 +1029,11 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             }
         },
         Task::Paste => {
+            let menu = with_panel(&status, |p| p.menu.clone()).flatten();
+            if let Some(menu) = menu {
+                menu.paste(&crate::clipboard::text());
+                return;
+            }
             let text = !crate::clipboard::text().trim().is_empty()
                 || !crate::clipboard::files().is_empty();
             let shot = if text { None } else { crate::shot::copied() };
@@ -1195,8 +1244,10 @@ fn panel_input(
         crate::activity::action("claude_voice", 0.0);
     }
     let tasks = panel.take_tasks();
-    if leave.is_some() {
-        s.panel = None;
+    match leave {
+        Some(crate::sessions::Leave::Aside) => put_aside(s, Instant::now()),
+        Some(_) => s.panel = None,
+        None => {}
     }
     if s.board.waiting() < waiting {
         crate::activity::action("claude_answer", crate::activity::SWITCHER_SAVING);
@@ -1651,6 +1702,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
         if now >= next_front_check {
             next_front_check = now + Duration::from_millis(300);
+            report(status, |s| follow_aside(s, now));
             let in_front = game_in_front();
             if in_front != game {
                 game = in_front;
@@ -1963,7 +2015,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     panel_open = false;
                     stick_dir = None;
                     match leave {
-                        crate::sessions::Leave::Close => {}
+                        crate::sessions::Leave::Close | crate::sessions::Leave::Aside => {}
                         crate::sessions::Leave::Go(id) => go_to_session(status, &id, false),
                         crate::sessions::Leave::Speak(id) => go_to_session(status, &id, true),
                     }
@@ -2438,6 +2490,45 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_put_aside_goes_on_until_you_come_back() {
+        let now = Instant::now();
+        let mut s = Status {
+            sample_board: true,
+            ..Status::default()
+        };
+        s.board = crate::sessions::samples("menu");
+        let mut panel = crate::panel::sample("menu", &mut s.board, now);
+        let login = "Browser didn't open? Use the URL below\nhttps://claude.ai/oauth";
+        let (menu, keys) = crate::menu::Menu::sample(login);
+        panel.menu = Some(menu);
+        s.panel = Some(panel);
+        put_aside(&mut s, now);
+        assert!(s.panel.is_none() && s.notice.is_some());
+        follow_aside(&mut s, now + Duration::from_secs(60));
+        let open = |keys: &std::sync::mpsc::Receiver<_>| {
+            keys.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty)
+        };
+        assert!(open(&keys), "nothing closed it");
+        // The browser is done.
+        if let Some((panel, ..)) = &mut s.aside {
+            panel.menu = Some(crate::menu::Menu::sample("Login successful").0);
+        }
+        s.notice = None;
+        follow_aside(&mut s, now + Duration::from_secs(61));
+        assert!(s.notice.is_some());
+        let status = Mutex::new(s);
+        open_panel(&status);
+        let back = with_panel(&status, |p| p.menu.is_some());
+        assert_eq!(back, Some(true));
+        // And nobody comes back.
+        report(&status, |s| {
+            put_aside(s, now);
+            follow_aside(s, now + ASIDE + Duration::from_secs(1));
+            assert!(s.aside.is_none());
+        });
+    }
 
     /// Answers a real Claude Code session with the pad's buttons. It needs a session whose hooks
     /// run this build with the same HOME, so `scripts/test-claude-panel.py` starts both.

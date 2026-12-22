@@ -453,6 +453,8 @@ pub struct Screen {
     pub zone: Option<Selection>,
     /// One of Claude's own menus, over the conversation.
     pub menu: Option<Menu>,
+    /// That menu waits for the browser, and the panel already left it room.
+    browser: bool,
     /// Out of the way while the picture is taken.
     pub hidden: bool,
     /// Something is on its way to the session.
@@ -641,7 +643,9 @@ impl Screen {
             self.note = None;
         }
         if on(Control::Lb) {
-            return Some(Leave::Close);
+            // Closing the panel would cancel what the menu is doing.
+            let open = self.menu.as_ref().is_some_and(|m| !m.view().closed);
+            return Some(if open { Leave::Aside } else { Leave::Close });
         }
         if self.hidden {
             return None;
@@ -659,8 +663,14 @@ impl Screen {
             return None;
         }
         if let Some(menu) = &self.menu {
-            if menu.view().closed {
+            let view = menu.view();
+            let asked = std::mem::replace(&mut self.browser, view.asks_browser());
+            if view.closed {
                 self.menu = None;
+            } else if self.browser && !asked {
+                return Some(Leave::Aside);
+            } else if keys.layer && on(Control::A) {
+                self.tasks.push(Task::Paste);
             } else {
                 menu_input(menu, keys);
             }
@@ -2140,11 +2150,29 @@ mod tests {
         for control in [Control::Right, Control::A, Control::X, Control::B] {
             assert_eq!(pad.tap(control), None);
         }
-        let got: Vec<&[u8]> = pressed.try_iter().collect();
+        let got: Vec<_> = pressed.try_iter().collect();
         let keys: [&[u8]; 6] = [b"\x1b[B", b"\x1b[B", b"\x1b[C", b"\r", b" ", b"\x1b"];
         assert_eq!(got, keys);
         assert!(pad.screen.chat.is_some(), "B closes the menu, not the chat");
-        assert_eq!(pad.tap(Control::Lb), Some(Leave::Close));
+        assert_eq!(pad.tap(Control::Lb), Some(Leave::Aside), "it is not lost");
+        let layer = Keys {
+            pressed: &[Control::A],
+            layer: true,
+            ..Keys::default()
+        };
+        pad.keys(layer);
+        assert_eq!(pad.screen.take_tasks(), [Task::Paste]);
+        assert!(pressed.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn makes_room_for_the_browser_once() {
+        let mut pad = conversation();
+        let login = "Browser didn't open? Use the URL below\nhttps://claude.ai/oauth";
+        pad.screen.menu = Some(Menu::sample(login).0);
+        assert_eq!(pad.keys(Keys::default()), Some(Leave::Aside));
+        assert_eq!(pad.keys(Keys::default()), None, "back, it stays");
+        assert!(pad.screen.menu.is_some());
     }
 
     #[test]

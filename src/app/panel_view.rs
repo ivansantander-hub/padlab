@@ -215,9 +215,12 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         Pos2::new(card.min.x + 12.0, header.max.y + 8.0),
         Pos2::new(card.max.x - 12.0, footer.min.y - 8.0),
     );
+    let menu = screen.menu.as_ref();
+    let browser = menu.is_some_and(|m| m.view().asks_browser());
     let note = match error {
         Some(error) => Some((elide(error, 92), RED)),
         None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
+        None if browser => Some((t!("panel_view.browser_hint").to_string(), AMBER)),
         None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
         None => screen
             .starting
@@ -1678,6 +1681,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             ("A", GREEN, t!("panel_view.choose")),
             ("X", BLUE, t!("panel_view.menu_space")),
             ("RB", MUTED, t!("panel_view.menu_tab")),
+            ("LB", MUTED, t!("panel_view.menu_hide")),
             back,
         ];
     }

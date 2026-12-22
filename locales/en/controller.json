@@ -1,6 +1,9 @@
 {
   "preview_hud_enter": "Enter · send or accept",
   "preview_hud_tab": "Tab · autocomplete",
+  "aside": "twice: back to Claude's menu",
+  "aside_browser": "twice: back to Claude once you authorize here",
+  "aside_done": "twice: Claude can go on",
   "claude_voice_listening": "Claude voice: listening",
   "claude_voice_stopped": "Claude voice: stopped",
   "mouse_position_failed": "couldn't read the mouse position",

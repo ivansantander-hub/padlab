@@ -666,6 +666,8 @@ fn deny(message: &str, interrupt: bool) -> Value {
 /// What leaves the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leave {
+    /// Out of the way, as it is, to come back to it.
+    Aside,
     Close,
     /// Go to this session's terminal.
     Go(String),
