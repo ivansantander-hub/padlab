@@ -3,7 +3,7 @@
 //! and reads from its screen what Claude understood.
 
 // Pseudo-terminals are Unix only; elsewhere this only builds.
-#![cfg_attr(not(unix), allow(dead_code))]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
