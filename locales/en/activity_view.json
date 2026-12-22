@@ -1,7 +1,6 @@
 {
   "above_baseline": "{percent} % more than your baseline ({base}/h)",
   "actions_empty": "None yet in this period.",
-  "actions_klm": "{count} controller actions · estimated with the KLM model",
   "active": "{duration} active",
   "app_detail": "{duration} · {percent} ctrl",
   "apps_empty": "The apps you use most will show up here.",
@@ -43,7 +42,6 @@
   "source_approximate": "Approximate: “Input Monitoring” is missing",
   "source_devices": "Reading the physical keyboard and trackpad",
   "source_starting": "Starting…",
-  "time_saved": "Time saved",
   "trend_empty": "The trend shows up after the first day",
   "trend_title": "% with the controller · 7-day average",
   "week_compare": "This week {now} % · last week {before} %"
