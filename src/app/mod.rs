@@ -21,6 +21,8 @@ mod controller_view;
 mod guided;
 mod panel_view;
 mod report;
+#[cfg(target_os = "macos")]
+mod spaces;
 mod switcher_view;
 #[cfg(target_os = "macos")]
 mod tray;
@@ -1672,6 +1674,8 @@ impl eframe::App for TesterApp {
             let profile = profiles.get(at).or_else(|| profiles.first());
             switcher_view::show_layer(ctx, layer_since.filter(|_| on), profile);
         }
+        #[cfg(target_os = "macos")]
+        spaces::show_panels_everywhere();
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
