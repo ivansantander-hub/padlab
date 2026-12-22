@@ -197,7 +197,7 @@ fn head(ui: &egui::Ui, painter: &Painter, list: Rect, y: f32, session: &Session)
     let name = painter.text(
         Pos2::new(list.min.x + INDENT, center),
         Align2::LEFT_CENTER,
-        elide(&session.folder, 28),
+        elide(&session.title(), 44),
         theme::semibold(15.5),
         TEXT,
     );
@@ -222,12 +222,18 @@ fn head(ui: &egui::Ui, painter: &Painter, list: Rect, y: f32, session: &Session)
         theme::semibold(12.5),
         MUTED,
     );
+    // Without a title yet, what was last said tells it apart.
+    let beside = if session.name.is_empty() {
+        summary(session)
+    } else {
+        session.folder.clone()
+    };
     let room = ((right.min.x - name.max.x - 24.0) / 7.2).max(0.0) as usize;
-    if room > 8 && !session.name.is_empty() {
+    if room > 8 {
         painter.text(
             Pos2::new(name.max.x + 10.0, center),
             Align2::LEFT_CENTER,
-            elide(&session.name, room),
+            elide(&beside, room),
             theme::semibold(12.5),
             FAINT,
         );

@@ -733,6 +733,15 @@ fn watch_claude(status: &Arc<Mutex<Status>>) {
         .ok();
 }
 
+/// A session's title short enough for the on-screen notice.
+fn elided(title: &str) -> String {
+    if title.chars().count() <= 30 {
+        return title.to_string();
+    }
+    let start: String = title.chars().take(29).collect();
+    format!("{}…", start.trim_end())
+}
+
 /// What the pad did while the Claude panel is open. Returns how to leave it, if so.
 fn panel_input(
     status: &Mutex<Status>,
@@ -883,7 +892,10 @@ fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u6
         if event == Event::NeedsInput
             && let Some(session) = s.board.get(&origin.session)
         {
-            let text = t!("controller.claude_waits", session = session.folder);
+            let text = t!(
+                "controller.claude_waits",
+                session = elided(&session.title())
+            );
             s.notice = Some(("LB LB", text, Instant::now()));
         }
         s.waiting.push(Waiting {

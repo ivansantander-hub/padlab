@@ -245,7 +245,7 @@ pub struct Session {
     pub pid: i32,
     /// Its folder's name.
     pub folder: String,
-    /// The title Claude gave it, when it says more than the folder.
+    /// What it is about: the title Claude or you gave it; empty until it has one.
     pub name: String,
     /// Set when it runs in the background: how to open it in a terminal.
     pub job: Option<Job>,
@@ -261,6 +261,15 @@ pub struct Session {
 }
 
 impl Session {
+    /// What tells it apart from the others: its title, or its folder while it has none.
+    pub fn title(&self) -> String {
+        if self.name.is_empty() {
+            return self.folder.clone();
+        }
+        // Claude marks a forked session with a sign the font does not have.
+        self.name.replace('⑂', t!("panel_view.fork"))
+    }
+
     pub fn state(&self) -> State {
         if self.requests.is_empty() {
             self.state
@@ -293,6 +302,9 @@ pub struct Listed {
     pub cwd: String,
     pub name: String,
     pub job: Option<Job>,
+    /// Nobody has talked to it: one Claude Code keeps ready, or a terminal that only shows
+    /// background sessions.
+    pub unused: bool,
     pub state: State,
     pub updated: u64,
 }
@@ -331,11 +343,26 @@ impl Listed {
         if is_headless(v["entrypoint"].as_str().unwrap_or_default()) {
             return None;
         }
+        let cwd = v["cwd"].as_str().unwrap_or_default();
+        let named = v["name"].as_str().unwrap_or_default();
+        let untitled = named.starts_with(&folder_of(cwd)) || v["jobId"].as_str() == Some(named);
+        let idle = v["status"].as_str() == Some("idle");
         Some(Listed {
+            unused: idle
+                && (v["spare"].as_bool() == Some(true)
+                    || v["parkedJobId"].is_string()
+                    || (untitled && v["promptedAt"].is_null())),
             pid: i32::try_from(v["pid"].as_i64()?).ok()?,
             id: v["sessionId"].as_str()?.to_string(),
-            cwd: v["cwd"].as_str().unwrap_or_default().to_string(),
-            name: v["name"].as_str().unwrap_or_default().to_string(),
+            cwd: cwd.to_string(),
+            name: if untitled {
+                String::new()
+            } else if v["nameSource"].as_str() == Some("auto") {
+                // Claude writes some of its titles as a slug.
+                named.replace('-', " ")
+            } else {
+                named.to_string()
+            },
             job: v["jobId"]
                 .as_str()
                 // It ends up in a shell command.
@@ -447,6 +474,11 @@ impl Board {
         if message.origin.session.is_empty() || message.headless {
             return None;
         }
+        // The list of background sessions (`claude agents`) also says that one needs you, with an
+        // id of its own: a notice alone never adds a session.
+        if message.event == Event::NeedsInput && self.get(&message.origin.session).is_none() {
+            return None;
+        }
         let id = self.next_request + 1;
         let session = self.entry(message, now);
         match message.event {
@@ -504,7 +536,14 @@ impl Board {
             listed.iter().any(|l| l.id == s.id)
                 || (alive(s.pid) && !listed.iter().any(|l| l.pid == s.pid))
         });
+        self.sessions.retain(|s| {
+            let unused = listed.iter().any(|l| l.id == s.id && l.unused);
+            !unused || !s.requests.is_empty() || !s.message.is_empty()
+        });
         for l in listed {
+            if l.unused && self.get(&l.id).is_none() {
+                continue;
+            }
             let session = match self.sessions.iter().position(|s| s.id == l.id) {
                 Some(i) => &mut self.sessions[i],
                 None => {
@@ -521,13 +560,7 @@ impl Board {
             session.pid = l.pid;
             session.folder = folder_of(&l.cwd);
             session.job = l.job.clone();
-            let untitled = l.name.starts_with(&session.folder)
-                || l.job.as_ref().is_some_and(|j| j.id == l.name);
-            session.name = if untitled {
-                String::new()
-            } else {
-                one_line(&l.name)
-            };
+            session.name = one_line(&l.name);
             // The registry may trail a hook or an answer by a moment.
             let settled = l.updated + 400 < now;
             if l.state != State::Waiting && settled {
@@ -921,6 +954,17 @@ pub fn samples(kind: &str) -> Board {
             add(name, event, "", Value::Null, "", 300 + 700 * i as u64);
         }
     }
+    for (id, name) in [
+        ("padlab", t!("panel_view.sample_name_release")),
+        ("web-shop", t!("panel_view.sample_name_cart")),
+        ("server", t!("panel_view.sample_name_build")),
+        ("portfolio", t!("panel_view.sample_name_page")),
+        ("payments-api", t!("panel_view.sample_name_refunds")),
+    ] {
+        if let Some(s) = board.sessions.iter_mut().find(|s| s.id == id) {
+            s.name = name.into();
+        }
+    }
     if let Some(s) = board.sessions.iter_mut().find(|s| s.id == "payments-api") {
         s.agents = vec!["a".into(), "b".into(), "c".into()];
     }
@@ -966,6 +1010,7 @@ mod tests {
             cwd: format!("/work/{id}"),
             name: String::new(),
             job: None,
+            unused: false,
             state,
             updated,
         }
@@ -1212,6 +1257,32 @@ mod tests {
             Some(r"CLAUDE_CONFIG_DIR='/home/o'\''x/.claude-work' claude attach ab12")
         );
         assert_eq!(command("a; rm -rf x", "/home/me/.claude"), None);
+    }
+
+    #[test]
+    fn only_conversations_are_listed() {
+        let read = |extra: Value| {
+            let mut v = json!({"pid": 1, "sessionId": "s", "cwd": "/x/shop", "status": "idle",
+                "name": "add-a-cart", "nameSource": "auto", "promptedAt": 5});
+            for (key, value) in extra.as_object().into_iter().flatten() {
+                v[key] = value.clone();
+            }
+            let listed = Listed::read(&v.to_string(), Path::new("/home/me/.claude"));
+            let mut board = Board::default();
+            board.sync(listed.as_slice(), |_| true, 1000);
+            board.sessions.first().map(|s| s.name.clone())
+        };
+        assert_eq!(read(json!({})).as_deref(), Some("add a cart"));
+        assert_eq!(read(json!({"name": "shop-8f"})).as_deref(), Some(""));
+        assert_eq!(read(json!({"name": "shop-8f", "promptedAt": null})), None);
+        assert_eq!(read(json!({"spare": true})), None);
+        assert_eq!(read(json!({"parkedJobId": "ab12"})), None);
+        // The one it shows is still busy.
+        assert!(read(json!({"parkedJobId": "ab12", "status": "busy"})).is_some());
+        // The list of background sessions repeats their notices.
+        let mut board = Board::default();
+        board.on_message(&message("agents-view", Event::NeedsInput), 1);
+        assert!(board.sessions.is_empty());
     }
 
     #[test]

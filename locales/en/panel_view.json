@@ -43,5 +43,11 @@
   "sample_option_both": "Both",
   "sample_clean_detail": "Clears the cache and builds again",
   "sample_done": "I updated the page and the screenshots. Shall I publish it?",
-  "sample_working": "Add the refund tests"
+  "sample_working": "Add the refund tests",
+  "fork": "(fork)",
+  "sample_name_release": "Ship version 0.8",
+  "sample_name_cart": "Shopping cart",
+  "sample_name_build": "Fix the build",
+  "sample_name_page": "Project page",
+  "sample_name_refunds": "Refund tests"
 }

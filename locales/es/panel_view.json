@@ -43,5 +43,11 @@
   "sample_option_both": "En ambos",
   "sample_clean_detail": "Limpia la caché y compila de nuevo",
   "sample_done": "Actualicé la ficha y las capturas. ¿Quieres que lo publique?",
-  "sample_working": "Agrega las pruebas del reembolso"
+  "sample_working": "Agrega las pruebas del reembolso",
+  "fork": "(copia)",
+  "sample_name_release": "Publicar la versión 0.8",
+  "sample_name_cart": "Carrito de compras",
+  "sample_name_build": "Arreglar la compilación",
+  "sample_name_page": "Página del proyecto",
+  "sample_name_refunds": "Pruebas de reembolsos"
 }

@@ -138,22 +138,24 @@ fn main() -> ExitCode {
         // The Claude Code sessions the panel lists, and the app each one runs in.
         Some("sessions") => {
             let apps = switcher::apps();
-            for listed in sessions::registry() {
-                let origin = claude_hooks::origin_of(listed.pid);
+            let mut board = sessions::Board::default();
+            board.sync(
+                &sessions::registry(),
+                claude_hooks::alive,
+                sessions::unix_ms(),
+            );
+            for session in &board.sessions {
+                let origin = claude_hooks::origin_of(session.pid);
                 let app = apps
                     .iter()
                     .find(|a| origin.in_app(a.pid, &a.bundle, &a.path));
                 println!(
-                    "{:<8} {:<10} {:<18} {}{}",
-                    listed.pid,
-                    format!("{:?}", listed.state),
+                    "{:<8} {:<8} {:<10} {} · {}",
+                    session.pid,
+                    format!("{:?}", session.state()),
                     app.map_or("-", |a| a.name.as_str()),
-                    listed.cwd,
-                    if origin.terminal.is_some() {
-                        "  [Orca terminal]"
-                    } else {
-                        ""
-                    },
+                    session.title(),
+                    session.folder,
                 );
             }
             ExitCode::SUCCESS

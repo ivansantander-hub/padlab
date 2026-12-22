@@ -67,7 +67,8 @@ browser's tabs are read macOS asks for Automation permission for that browser.
 ## Claude panel
 
 Tap LB twice in any app to see every Claude Code session open on this Mac — any terminal, any
-number, background sessions (`claude --bg`) included — and answer them without leaving what you
+number, background sessions (`claude --bg`) included, each by its title with its folder beside
+it — and answer them without leaving what you
 are doing. Sessions waiting for you come first (the oldest on top), then the ones that finished,
 the ones working and the idle ones; a session's subagents are counted in its own row. The order
 does not change while the panel is open.
