@@ -16,7 +16,7 @@ mode from the pad.
 | Button | Action |
 |---|---|
 | A / B | Enter / Esc |
-| X | macOS Dictation. In Orca, a quick double X sends Ctrl+X instead, which removes the selected session in Claude Code's session list. |
+| X | Dictation in any app, with Claude's voice. In Orca, a quick double X sends Ctrl+X instead, which removes the selected session in Claude Code's session list. |
 | Y | Claude Code voice on/off (see below) |
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
@@ -37,7 +37,17 @@ media apps (browsers, Music, Spotify, QuickTime, VLC…) that Core Audio reports
 calls — with the play/pause key, and resumes it when you stop unless you pressed play yourself
 meanwhile (switch «Pause music while you talk with Y»; `padlab media [on]` checks it).
 
-**X · macOS Dictation.** Set the Dictation shortcut to ⌃⌥D (System Settings → Keyboard →
+**X · Dictation in any app.** Claude's own dictation, outside the terminal: PadLab opens `claude`
+in a terminal nobody sees (in its own empty folder, with nothing sent to it), holds Space there and
+shows the words at the bottom of the screen as they are heard. X again writes the text where the
+cursor is, with ⌘V, and puts back what you had copied; B cancels. The rest of the pad keeps working
+meanwhile. It needs Claude Code signed in with a claude.ai account, and the network: the audio is
+transcribed on Anthropic's servers, like Y. It listens in the first language of the computer; to
+use another one, set `dictation_language` (as `"en"`) in `controller.json`. After nine and a half
+minutes it writes what it has. If it is cut off, it writes what it heard.
+
+When Claude does not answer, macOS Dictation starts instead, or always with the switch «Dictate with
+Claude's voice» off. For that, set the Dictation shortcut to ⌃⌥D (System Settings → Keyboard →
 Dictation → Shortcut → Customize): macOS ignores a synthetic Fn double tap, but a custom shortcut
 works in every app.
 

@@ -26,5 +26,9 @@
   "copied": "Copié la última respuesta de Claude.",
   "not_copied": "No pude copiarla.",
   "shot_copied": "Captura copiada: pégala donde quieras",
-  "nothing_copied": "No hay nada copiado."
+  "nothing_copied": "No hay nada copiado.",
+  "dictation_cut": "Se cortó: escribí lo que alcancé a oír",
+  "dictation_silent": "No oí nada",
+  "dictation_with_macos": "El dictado de Claude no respondió: sigue con el de macOS",
+  "preview_dictation": "Hola, te escribo para contarte que ya quedó lista la nueva versión y que mañana la revisamos juntos."
 }

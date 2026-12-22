@@ -16,7 +16,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.padlab</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>es</string></array>
-<key>NSMicrophoneUsageDescription</key><string>To answer your Claude Code sessions by voice from the Claude panel.</string>
+<key>NSMicrophoneUsageDescription</key><string>To dictate in any app and answer your Claude Code sessions by voice.</string>
 <key>CFBundleExecutable</key><string>padlab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>icon</string>

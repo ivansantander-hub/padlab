@@ -9,7 +9,7 @@
   "kind_window_cycle": "Switch window (Cmd+`)",
   "kind_jump": "Jump mode",
   "kind_voice_toggle": "Claude voice (hold Space)",
-  "kind_dictation": "macOS Dictation",
+  "kind_dictation": "Dictation",
   "kind_voice_control": "macOS Voice Control",
   "empty_sequence": "Empty sequence",
   "types_text": "Types «{text}»",

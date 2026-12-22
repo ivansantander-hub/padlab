@@ -40,5 +40,9 @@
   "legend_go_to_app": "Go to app",
   "legend_enter": "Enter",
   "legend_jump": "RT jump",
-  "stay_here": "Stay here"
+  "stay_here": "Stay here",
+  "dictation_listening": "Listening",
+  "dictation_opening": "Getting ready…",
+  "dictation_writing": "Writing it down…",
+  "dictation_insert": "Write it here"
 }
