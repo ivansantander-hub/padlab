@@ -1010,6 +1010,28 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
         Task::Visit(thing) => {
             leave_for(&status, &thing);
         }
+        Task::Agent(file) => {
+            let page = crate::history::read(&file);
+            let agents = crate::subagents::list(&file);
+            let name = agents.into_iter().find(|a| a.file == file).map(|a| a.name);
+            with_panel(&status, |p| {
+                if let Some(chat) = &mut p.chat {
+                    let name = name.unwrap_or_default();
+                    let agent = crate::panel::Chat::of_agent(file, name, page);
+                    chat.reader = Some(Box::new(agent));
+                }
+            });
+        }
+        Task::CopyAnswer(file) => {
+            let page = crate::history::read(&file);
+            let copied = page.answer().is_some_and(crate::clipboard::copy);
+            let note = if copied {
+                t!("controller.copied")
+            } else {
+                t!("controller.not_copied")
+            };
+            with_panel(&status, |p| p.note = Some(note.into()));
+        }
         Task::Look(file) => match crate::page::text_of(&file) {
             Ok(Some((text, whole))) => {
                 let page = crate::page::Page::of_file(&file, &text);
@@ -1090,7 +1112,7 @@ fn visit(thing: &crate::page::Thing) -> Result<(), String> {
     use std::process::Command;
     let to: std::ffi::OsString = match thing {
         Thing::Link(to) | Thing::Code(to) => to.into(),
-        Thing::File(file) | Thing::Picture(file) => file.into(),
+        Thing::File(file) | Thing::Picture(file) | Thing::Agent(file) => file.into(),
     };
     let link = matches!(thing, Thing::Link(_));
     let mut command = if cfg!(target_os = "macos") {
@@ -1164,10 +1186,11 @@ fn read_chat(status: &Mutex<Status>) {
         return;
     };
     let file = file.or_else(|| crate::history::find(&config, &id));
-    let size = file
-        .as_ref()
-        .and_then(|f| f.metadata().ok())
-        .map(|m| m.len());
+    let size = file.as_ref().and_then(|f| f.metadata().ok()).map(|m| {
+        // Its subagents go on while it says nothing.
+        let agents = file.as_deref().map_or(0, crate::subagents::trace);
+        m.len() + agents
+    });
     if known && size.is_none_or(|n| n == read) {
         return;
     }
@@ -1180,6 +1203,26 @@ fn read_chat(status: &Mutex<Status>) {
             chat.file = file;
             chat.read = size.unwrap_or_default();
             chat.set_page(page);
+        }
+    });
+}
+
+/// Reads the subagent on screen again if it said more.
+fn read_agent(status: &Mutex<Status>) {
+    let size = |f: &Path| f.metadata().map_or(0, |m| m.len());
+    let open = with_panel(status, |p| {
+        let agent = p.chat.as_mut()?.reader.as_mut()?;
+        agent.agent.as_ref()?;
+        let file = agent.file.clone()?;
+        let now = size(&file);
+        (std::mem::replace(&mut agent.read, now) != now).then_some(file)
+    });
+    let Some(file) = open.flatten() else { return };
+    let page = crate::history::read(&file);
+    with_panel(status, |p| {
+        let agent = p.chat.as_mut().and_then(|c| c.reader.as_mut());
+        if let Some(agent) = agent.filter(|a| a.file.as_ref() == Some(&file)) {
+            agent.set_page(page);
         }
     });
 }
@@ -1214,6 +1257,7 @@ fn watch_claude(status: &Arc<Mutex<Status>>) {
                 if watching {
                     sync_sessions(&sync_status);
                     read_chat(&sync_status);
+                    read_agent(&sync_status);
                 }
             }
         })

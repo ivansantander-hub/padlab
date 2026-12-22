@@ -13,6 +13,9 @@
   "nothing_to_choose": "No links, code or pictures here",
   "sample_rich_you": "This is how it looks today. Can you improve it?",
   "sample_rich_claude": "## Done, **version 0.8**\nI changed how the chat looks in `panel.rs` and added the viewer:\n\n- Links open in the browser: [egui's guide](https://docs.rs/egui)\n- Code is copied **whole**\n  1. with its language\n  2. and with its spaces\n\n```rust\nfn step(&mut self, side: i32) -> bool {\n    let next = self.focus.checked_add_signed(side);\n    next.is_some()\n}\n```\n\n| Test | Result | Time |\n|---|---|---|\n| Units | **131** pass | 2 s |\n| Real conversation | passes | 48 s |\n\n> Only the push is left: https://github.com/example/shop/pull/12",
+  "sample_agent_search": "Find where the total is computed",
+  "sample_agent_tests": "Test the cart",
+  "sample_agent_docs": "Update the documentation",
   "sample_chat_you": "Prepare version 0.8",
   "sample_chat_claude": "Version 0.8 is ready: I changed the number, the notes and the screenshots. All 85 tests pass.\nOnly the push is left.",
   "only_background": "This session runs in its terminal: press A twice to open it there."

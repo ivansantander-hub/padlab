@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::history::Line;
+use crate::subagents::{Agent, State};
 
 /// Something in a conversation to open, enlarge or copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub enum Thing {
     File(PathBuf),
     Code(String),
     Picture(PathBuf),
+    /// A subagent, by its conversation.
+    Agent(PathBuf),
 }
 
 /// A piece of text in one style.
@@ -54,6 +57,10 @@ pub enum Block {
     Pictures(Vec<usize>),
     /// Lines of a file, as they are.
     Lines(String),
+    /// A subagent: not to be opened while its conversation is not found.
+    Agent(Agent, Option<usize>),
+    /// How many more subagents run than are shown.
+    More(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,17 +81,51 @@ pub struct Message {
 pub struct Page {
     /// What was said, as it was written.
     pub lines: Vec<Line>,
-    /// The same, one for each line, to draw it.
+    /// The same, one for each line, to draw it; and then, the subagents that are running.
     pub messages: Vec<Message>,
     pub things: Vec<Thing>,
     /// What Claude is doing now, if it is working.
     pub now: Option<String>,
 }
 
+/// How many running subagents are listed at the end of the conversation.
+const RUNNING: usize = 6;
+
 impl Page {
     pub fn new(lines: Vec<Line>, now: Option<String>) -> Self {
+        Page::with_agents(lines, now, &[], false)
+    }
+
+    /// `last` shows the subagents that are running after the last message, not where they started.
+    pub fn with_agents(
+        mut lines: Vec<Line>,
+        now: Option<String>,
+        agents: &[Agent],
+        last: bool,
+    ) -> Self {
+        let runs = |call: &str| {
+            let agent = agents.iter().find(|a| a.call == call);
+            agent.is_some_and(|a| a.state == State::Running)
+        };
+        lines.retain(|l| !matches!(l, Line::Agent { call, .. } if last && runs(call)));
         let mut things = Vec::new();
-        let messages = lines.iter().map(|l| message(l, &mut things)).collect();
+        let mut messages: Vec<Message> = lines
+            .iter()
+            .map(|l| message(l, &mut things, agents))
+            .collect();
+        let running = agents.iter().filter(|a| a.state == State::Running);
+        let running: Vec<&Agent> = running.filter(|_| last).collect();
+        if !running.is_empty() {
+            let shown = running.iter().take(RUNNING);
+            let mut blocks: Vec<Block> = shown.map(|a| card(a, &mut things)).collect();
+            if running.len() > RUNNING {
+                blocks.push(Block::More(running.len() - RUNNING));
+            }
+            messages.push(Message {
+                who: Who::Work,
+                blocks,
+            });
+        }
         Page {
             lines,
             messages,
@@ -125,7 +166,12 @@ impl Page {
     }
 }
 
-fn message(line: &Line, things: &mut Vec<Thing>) -> Message {
+fn card(agent: &Agent, things: &mut Vec<Thing>) -> Block {
+    things.push(Thing::Agent(agent.file.clone()));
+    Block::Agent(agent.clone(), Some(things.len() - 1))
+}
+
+fn message(line: &Line, things: &mut Vec<Thing>, agents: &[Agent]) -> Message {
     let words = |text: &str, things: &mut Vec<Thing>| {
         let span = Span {
             text: text.to_string(),
@@ -137,6 +183,17 @@ fn message(line: &Line, things: &mut Vec<Thing>) -> Message {
         Line::You(text) => (Who::You, words(text, things)),
         Line::Claude(text) => (Who::Claude, markdown(text, things)),
         Line::Work(text) => (Who::Work, words(text, things)),
+        Line::Agent { call, name } => {
+            let block = match agents.iter().find(|a| a.call == *call) {
+                Some(agent) => card(agent, things),
+                // It is just starting, or it was deleted.
+                None => Block::Text(vec![Span {
+                    text: name.clone(),
+                    ..Span::default()
+                }]),
+            };
+            (Who::Work, vec![block])
+        }
         Line::Pictures { yours, files } => {
             let first = things.len();
             things.extend(files.iter().cloned().map(Thing::Picture));
@@ -189,7 +246,7 @@ pub fn plain(text: &str) -> String {
             let row = |r: &Vec<Text>| r.iter().map(words).collect::<Vec<_>>().join(" · ");
             Some(rows.iter().map(row).collect::<Vec<_>>().join("\n"))
         }
-        Block::Rule | Block::Pictures(_) => None,
+        Block::Rule | Block::Pictures(_) | Block::Agent(..) | Block::More(_) => None,
     };
     let blocks = markdown(text, &mut Vec::new());
     let lines: Vec<String> = blocks.iter().filter_map(line).collect();
