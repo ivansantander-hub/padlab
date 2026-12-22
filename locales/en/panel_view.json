@@ -168,6 +168,14 @@
   "scroll": "Scroll",
   "menu_hide": "Hide",
   "browser_hint": "LB hides the panel to authorize in the browser · LT + A pastes the code",
+  "agent_done": "Finished",
+  "agent_stopped": "Stopped",
+  "see_agent": "See subagent",
+  "subagent": "subagent",
+  "copy_answer": "LT + Y copy its answer",
+  "copy_its_answer": "Copy answer",
+  "more_agents.one": "and {count} more",
+  "more_agents.other": "and {count} more",
   "copy_paste": "LT + Y copy · LT + A paste",
   "background_task": "background task"
 }

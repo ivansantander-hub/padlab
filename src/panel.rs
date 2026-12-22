@@ -86,6 +86,9 @@ pub enum Task {
     Visit(Thing),
     /// Read a file here, if it is text.
     Look(PathBuf),
+    /// Read a subagent's conversation here, and copy what it answered.
+    Agent(PathBuf),
+    CopyAnswer(PathBuf),
     Paste,
 }
 
@@ -227,6 +230,8 @@ pub struct Chat {
     pub viewer: Option<Viewer>,
     /// A file of the conversation, over it: one more text to read.
     pub reader: Option<Box<Chat>>,
+    /// The name of a subagent, if this is its conversation.
+    pub agent: Option<String>,
     /// A line, and where it ended before more was said: it stays there while you read above.
     anchor: Option<(usize, f32)>,
 }
@@ -237,6 +242,16 @@ pub fn page_id(page: &Arc<Page>) -> usize {
 }
 
 impl Chat {
+    /// A subagent's conversation, from its end.
+    pub fn of_agent(file: PathBuf, name: String, page: Page) -> Self {
+        Chat {
+            file: Some(file),
+            agent: Some(name),
+            page: Some(Arc::new(page)),
+            ..Chat::default()
+        }
+    }
+
     /// A text file, from its start.
     pub fn of_file(file: PathBuf, page: Page) -> Self {
         Chat {
@@ -326,6 +341,7 @@ impl Chat {
             Thing::Code(_) => Some(copy(&thing)),
             Thing::Link(_) => Some(Task::Visit(thing)),
             Thing::File(file) => Some(Task::Look(file)),
+            Thing::Agent(file) => Some(Task::Agent(file)),
         }
     }
 
@@ -379,6 +395,7 @@ fn copy(thing: &Thing) -> Task {
         Thing::Link(text) | Thing::Code(text) => Task::Copy(text.clone()),
         Thing::File(file) => Task::Copy(file.to_string_lossy().into_owned()),
         Thing::Picture(file) => Task::CopyPicture(file.clone()),
+        Thing::Agent(file) => Task::CopyAnswer(file.clone()),
     }
 }
 
@@ -954,7 +971,7 @@ impl Screen {
             let whole = file.page.as_ref().and_then(|p| p.answer());
             let whole = whole.map(|t| Task::Copy(t.to_string()));
             self.tasks.extend(file.thing().map(copy).or(whole));
-        } else if on(Control::X) {
+        } else if on(Control::X) && file.agent.is_none() {
             let show = file.file.clone().map(Thing::File);
             self.tasks.extend(show.map(Task::Visit));
         } else if (on(Control::A) || (keys.rt && file.pointed))
@@ -1594,7 +1611,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     ];
     let rich = matches!(
         kind,
-        "rich" | "link" | "code" | "picture" | "viewer" | "file"
+        "rich" | "link" | "code" | "picture" | "viewer" | "file" | "agents"
     );
     let mut now_doing = None;
     let lines = if rich {
@@ -1624,7 +1641,8 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" | "file" => {
+        | "menu" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer" | "file"
+        | "agents" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1653,7 +1671,17 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         let page = if real {
             crate::history::read(Path::new(kind))
         } else {
-            Page::new(lines, now_doing)
+            let agents = if kind == "agents" {
+                crate::subagents::samples()
+            } else {
+                Vec::new()
+            };
+            let mut lines = lines;
+            lines.extend(agents.iter().take(2).map(|a| Line::Agent {
+                call: a.call.clone(),
+                name: a.name.clone(),
+            }));
+            Page::with_agents(lines, now_doing, &agents, true)
         };
         let find = |found: fn(&Thing) -> bool| page.things.iter().position(found);
         chat.focus = match kind {
@@ -2469,6 +2497,38 @@ mod tests {
         );
         pad.tap(Control::B);
         assert!(chat(&pad).reader.is_none() && pad.screen.chat.is_some());
+    }
+
+    #[test]
+    fn a_subagent_opens_over_the_conversation() {
+        let mut pad = conversation();
+        let agents = crate::subagents::samples();
+        let line = Line::Agent {
+            call: agents[0].call.clone(),
+            name: String::new(),
+        };
+        let page = Page::with_agents(vec![line], None, &agents, true);
+        let running = page.messages.last().map_or(0, |m| m.blocks.len());
+        assert_eq!(
+            (page.things.len(), running),
+            (3, 2),
+            "one done, two running"
+        );
+        let file = agents[0].file.clone();
+        if let Some(chat) = &mut pad.screen.chat {
+            chat.set_page(page);
+            chat.focus = Some(0);
+        }
+        pad.tap(Control::A);
+        assert_eq!(pad.screen.take_tasks(), [Task::Agent(file.clone())]);
+        if let Some(chat) = &mut pad.screen.chat {
+            let said = Page::new(vec![Line::Claude("Found.".into())], None);
+            chat.reader = Some(Box::new(Chat::of_agent(file, "Find it".into(), said)));
+        }
+        pad.tap(Control::X);
+        pad.tap(Control::Y);
+        let copied = Task::Copy("Found.".into());
+        assert_eq!(pad.screen.take_tasks(), [copied]);
     }
 
     #[test]

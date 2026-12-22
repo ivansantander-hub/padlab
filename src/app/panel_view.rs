@@ -271,8 +271,15 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         |text: &str| painter.text(left, Align2::LEFT_CENTER, text, theme::heavy(19.0), TEXT);
     if let Some(chat) = &screen.chat {
         if let Some(file) = chat.reader.as_ref().and_then(|r| r.file.as_ref()) {
-            let name = title(&elide(&crate::agents::file_name(file), 44));
-            let folder = file.parent().unwrap_or(file).to_string_lossy();
+            let agent = chat.reader.as_ref().and_then(|r| r.agent.as_ref());
+            let name = agent
+                .cloned()
+                .unwrap_or_else(|| crate::agents::file_name(file));
+            let name = title(&elide(&name, 44));
+            let folder = match agent {
+                Some(_) => t!("panel_view.subagent").into(),
+                None => file.parent().unwrap_or(file).to_string_lossy(),
+            };
             let room = ((right.x - name.max.x - 24.0) / 7.2).max(0.0) as usize;
             let font = theme::semibold(12.5);
             painter.text(
@@ -857,7 +864,8 @@ fn draw_chat(
     let width = list.width() - 28.0;
     let state = session.map(Session::state);
     if let Some(file) = &chat.reader {
-        draw_lines(ui, painter, list, file, false);
+        let steps = file.page.as_ref().is_some_and(|p| p.now.is_some());
+        draw_lines(ui, painter, list, file, file.agent.is_some() && steps);
         return;
     }
     if let Some(menu) = &screen.menu {
@@ -944,6 +952,7 @@ fn help(chat: &Chat) -> String {
         }
         Some(Thing::Picture(_)) => t!("panel_view.copy_this").into(),
         Some(Thing::Code(_)) => String::new(),
+        Some(Thing::Agent(_)) => t!("panel_view.copy_answer").into(),
         None => {
             let any = chat.page.as_ref().is_some_and(|p| !p.things.is_empty());
             let parts = [
@@ -1328,7 +1337,7 @@ fn rows(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, board: &B
         closing,
         |i, row| {
             let session = sessions[i];
-            head(ui, painter, row, screen, session);
+            head(painter, row, screen, session);
             if i == panel.selected {
                 let at = row.min + Vec2::new(INDENT, SLIM);
                 stack(painter, &open, at, width, panel);
@@ -1346,9 +1355,9 @@ fn rows(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, board: &B
 }
 
 /// A session's first line: state, title, folder, account and since when.
-fn head(ui: &egui::Ui, painter: &Painter, row: Rect, screen: &Screen, session: &Session) {
+fn head(painter: &Painter, row: Rect, screen: &Screen, session: &Session) {
     let mark = row.min + Vec2::new(24.0, 21.0);
-    state_mark(ui, painter, mark, session.state());
+    state_mark(painter, mark, session.state());
     let mut facts = Vec::new();
     if session.agents() > 0 {
         facts.push(crate::i18n::plural("panel_view.agents", session.agents()));
@@ -1376,7 +1385,7 @@ fn head(ui: &egui::Ui, painter: &Painter, row: Rect, screen: &Screen, session: &
     );
 }
 
-pub(super) fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: State) {
+pub(super) fn state_mark(painter: &Painter, center: Pos2, state: State) {
     let ink = Color32::from_rgb(12, 14, 18);
     match state {
         State::Waiting => {
@@ -1391,7 +1400,7 @@ pub(super) fn state_mark(ui: &egui::Ui, painter: &Painter, center: Pos2, state: 
             painter.add(Shape::line(tick, Stroke::new(2.0_f32, ink)));
         }
         State::Working => {
-            let start = ui.input(|i| i.time) as f32 * 4.0;
+            let start = painter.ctx().input(|i| i.time) as f32 * 4.0;
             let arc: Vec<Pos2> = (0..=16)
                 .map(|i| {
                     let a = start + i as f32 / 16.0 * 1.9;
@@ -1642,6 +1651,7 @@ fn act(thing: &Thing) -> &'static str {
         Thing::File(_) => t!("panel_view.read_file"),
         Thing::Code(_) => t!("panel_view.copy"),
         Thing::Picture(_) => t!("panel_view.enlarge"),
+        Thing::Agent(_) => t!("panel_view.see_agent"),
     }
 }
 
@@ -1697,12 +1707,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             let act = file.thing().map(act);
             let copy = match file.thing() {
                 Some(_) => t!("panel_view.copy"),
+                None if file.agent.is_some() => t!("panel_view.copy_its_answer"),
                 None => t!("panel_view.copy_all"),
             };
             items.extend(act.map(|act| ("A", GREEN, act)));
             items.push(("L", MUTED, t!("panel_view.scroll")));
             items.push(("Y", AMBER, copy));
-            items.push(("X", BLUE, t!("panel_view.show_file")));
+            if file.agent.is_none() {
+                items.push(("X", BLUE, t!("panel_view.show_file")));
+            }
             items.push(back);
             return items;
         }
@@ -1855,7 +1868,7 @@ fn others_wait(board: &Board, session: Option<&Session>) -> bool {
     board.waiting() > usize::from(this)
 }
 
-fn ago(ms: u64) -> String {
+pub(super) fn ago(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..60 => t!("panel_view.seconds", n = s),

@@ -13,6 +13,9 @@
   "nothing_to_choose": "Aquí no hay links, código ni imágenes",
   "sample_rich_you": "Así se ve hoy. ¿Lo puedes mejorar?",
   "sample_rich_claude": "## Listo, la **versión 0.8**\nCambié el formato del chat en `panel.rs` y agregué el visor:\n\n- Los links se abren en el navegador: [guía de egui](https://docs.rs/egui)\n- El código se copia **completo**\n  1. con su lenguaje\n  2. y sin perder los espacios\n\n```rust\nfn step(&mut self, side: i32) -> bool {\n    let next = self.focus.checked_add_signed(side);\n    next.is_some()\n}\n```\n\n| Prueba | Resultado | Tiempo |\n|---|---|---|\n| Unidades | **131** pasan | 2 s |\n| Conversación real | pasa | 48 s |\n\n> Falta subirla: https://github.com/example/shop/pull/12",
+  "sample_agent_search": "Buscar dónde se calcula el total",
+  "sample_agent_tests": "Probar el carrito",
+  "sample_agent_docs": "Actualizar la documentación",
   "sample_chat_you": "Prepara la versión 0.8",
   "sample_chat_claude": "La versión 0.8 está lista: cambié el número, las notas y las capturas. Las 85 pruebas pasan.\nFalta subirla.",
   "only_background": "Esta sesión corre en su terminal: ábrela allí con A dos veces."
