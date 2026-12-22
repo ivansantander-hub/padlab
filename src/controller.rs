@@ -695,6 +695,7 @@ fn dictation(enigo: &mut Enigo) -> Result<(), String> {
 }
 
 /// How long an app may take to read what is pasted before the clipboard is put back.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PASTING: Duration = Duration::from_millis(1200);
 
 /// Writes a text where the cursor is, in any app, and leaves the clipboard as it was.
