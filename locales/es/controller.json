@@ -20,7 +20,6 @@
   "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas",
   "folder_closed": "No pude abrir la carpeta: {error}",
   "not_stopped": "No pude detenerlo. Prueba en su terminal.",
-  "menu_in_terminal": "Ese comando abrió su propio menú: A dos veces para verlo.",
   "draft_in_terminal": "Tiene un borrador sin enviar. Envíalo o bórralo en su terminal.",
   "not_typed": "No pude escribirle. Prueba en su terminal.",
   "opening_orca": "Abriendo Orca…",

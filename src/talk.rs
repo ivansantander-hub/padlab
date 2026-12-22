@@ -401,19 +401,20 @@ fn accept_trust(
 }
 
 /// How sending something without the voice ended.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub enum Typed {
     Sent,
-    /// It opened a menu of its own, which waits in the session's terminal.
-    Menu,
+    /// It opened a menu of its own, to go on from here.
+    Menu(crate::menu::Menu),
     /// Nothing was sent: the prompt had a draft of yours.
     Draft,
     /// Nothing was sent: the prompt did not show up.
     Busy,
 }
 
-/// Writes something in a session's prompt and sends it.
-pub fn type_in(place: &Place, text: &str) -> std::io::Result<Typed> {
+/// Writes something in a session's prompt and sends it. `shown` is the size of the window that
+/// also shows the session, to leave it as it was.
+pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io::Result<Typed> {
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -458,16 +459,30 @@ pub fn type_in(place: &Place, text: &str) -> std::io::Result<Typed> {
         if asks && text.starts_with("/model ") {
             terminal.file.write_all(b"\r")?;
         }
-        let sent = settles(&|p| p.text.is_empty(), Duration::from_secs(3));
-        Ok(if sent.is_some() {
-            Typed::Sent
-        } else {
-            Typed::Menu
-        })
+        let end = Instant::now() + Duration::from_secs(3);
+        let menu = || {
+            let screen = screen.lock();
+            screen.is_ok_and(|s| {
+                Prompt::read(s.screen()).is_none() && crate::menu::is_open(s.screen())
+            })
+        };
+        while Instant::now() < end && !menu() {
+            if settles(&|p| p.text.is_empty(), Duration::from_millis(800)).is_some() {
+                if let Some(size) = shown.filter(|s| *s != place.size) {
+                    terminal.resize(size);
+                    std::thread::sleep(SETTLED);
+                }
+                return Ok(Typed::Sent);
+            }
+        }
+        let shown = shown.filter(|s| *s != place.size);
+        Ok(Typed::Menu(crate::menu::Menu::follow(
+            terminal, screen, shown,
+        )))
     }
     #[cfg(not(unix))]
     {
-        let _ = (place, text);
+        let _ = (place, text, shown);
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }
@@ -545,7 +560,7 @@ fn erase(
 
 /// Claude's prompt box, read from its screen.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Prompt {
+pub struct Prompt {
     /// The box is there, ready for text.
     open: bool,
     text: String,
@@ -557,7 +572,7 @@ struct Prompt {
 
 #[cfg(unix)]
 impl Prompt {
-    fn read(screen: &vt100::Screen) -> Option<Prompt> {
+    pub fn read(screen: &vt100::Screen) -> Option<Prompt> {
         let (_, cols) = screen.size();
         let line = |row: u16, dim: bool| -> String {
             (0..cols)
@@ -625,7 +640,7 @@ pub fn size_of(_: i32) -> Option<(u16, u16)> {
 }
 
 #[cfg(unix)]
-mod terminal {
+pub mod terminal {
     use std::fs::File;
     use std::io::{Error, Result};
     use std::os::fd::{FromRawFd, OwnedFd};
@@ -691,6 +706,25 @@ mod terminal {
     }
 
     impl Terminal {
+        /// Tells who runs in it that its window changed.
+        pub fn resize(&self, (rows, cols): (u16, u16)) {
+            use std::os::fd::AsRawFd;
+            let size = libc::winsize {
+                ws_row: rows,
+                ws_col: cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: the descriptor is ours and the size is valid for the call.
+            unsafe {
+                libc::ioctl(
+                    self.file.as_raw_fd(),
+                    libc::TIOCSWINSZ as _,
+                    &raw const size,
+                )
+            };
+        }
+
         pub fn ended(&mut self) -> bool {
             !matches!(self.child.try_wait(), Ok(None))
         }
@@ -790,11 +824,28 @@ mod tests {
 
     #[test]
     fn types_and_says_how_it_ended() {
-        let type_it = |first, after| type_in(&typing(first, after), "/compact now").ok();
-        assert_eq!(type_it("", "p ''"), Some(Typed::Sent));
-        let menu = r"printf '\033[2J\033[HChoose\r\n❯ 1. One\r\n'";
-        assert_eq!(type_it("", menu), Some(Typed::Menu));
-        assert_eq!(type_it("a draft", "p ''"), Some(Typed::Draft));
+        let type_it = |first, after| type_in(&typing(first, after), "/compact now", None).ok();
+        assert!(matches!(type_it("", "p ''"), Some(Typed::Sent)));
+        // It says which key it got, and then the prompt is back.
+        let menu = r"printf '\033[2J\033[H▔▔▔▔▔\r\nChoose\r\n'
+            printf 'got %s\r\n' $(dd bs=3 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')
+            dd bs=1 count=1 2>/dev/null >/dev/null; p ''";
+        let Some(Typed::Menu(menu)) = type_it("", menu) else {
+            panic!("no menu");
+        };
+        let until = |ready: &dyn Fn(&crate::menu::View) -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !ready(&menu.view()) {
+                assert!(Instant::now() < end, "{:?}", menu.view());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(&|v| v.rows.len() == 1);
+        menu.press(b"\x1b[B");
+        until(&|v| v.rows.len() == 2 && v.rows[1][1].text == "1b5b42");
+        menu.press(b"\x1b");
+        until(&|v| v.closed);
+        assert!(matches!(type_it("a draft", "p ''"), Some(Typed::Draft)));
     }
 
     #[test]

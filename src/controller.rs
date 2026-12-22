@@ -268,7 +268,7 @@ impl Controller {
     /// Opens the Claude panel with sample sessions (`--panel`, to look at it): `--panel=risky`,
     /// `question`, `done`, `many`, `empty`, `chat`, `talk`, `history`, `past`, `new`, `dictate`,
     /// `trust`, `browse`, `terminal`, `commands`, `letters`, `models`, `shots`, `shot` or `zone`
-    /// choose what it shows.
+    /// choose what it shows; `menu`, one of Claude's own.
     pub fn preview_panel(&self, flag: &str) {
         let kind = flag.split_once('=').map_or("", |(_, k)| k);
         report(&self.status, |s| {
@@ -803,16 +803,30 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
         Task::Type(id, text) => {
             use crate::talk::Typed;
             let job = session(&status, &id).and_then(|s| s.job);
-            let typed = job.map(|j| crate::talk::type_in(&j.place(), &text));
+            let typed = job.map(|j| {
+                // Its menu is read here, so it is drawn for here.
+                let place = crate::talk::Place {
+                    size: crate::menu::SIZE,
+                    ..j.place()
+                };
+                crate::talk::type_in(&place, &text, j.shown_size())
+            });
+            let mut menu = None;
             let note = match typed {
                 Some(Ok(Typed::Sent)) => None,
-                Some(Ok(Typed::Menu)) => Some(t!("controller.menu_in_terminal")),
+                Some(Ok(Typed::Menu(opened))) => {
+                    menu = Some(opened);
+                    None
+                }
                 Some(Ok(Typed::Draft)) => Some(t!("controller.draft_in_terminal")),
                 _ => Some(t!("controller.not_typed")),
             };
             with_panel(&status, |p| {
                 p.sending = false;
                 p.note = note.map(Into::into);
+                // Closed at once if you are already elsewhere.
+                let here = p.chat.as_ref().is_some_and(|c| c.id == id);
+                p.menu = menu.filter(|_| here);
             });
             sync_sessions(&status);
         }
@@ -2180,6 +2194,21 @@ mod tests {
             has(s, &|l| *l == Line::You("/context".into()))
                 && has(s, &|l| matches!(l, Line::Work(t) if t.contains("Context")))
         });
+        // A menu of its own, which goes back to the prompt.
+        let menu = |s: &Status, word: &str| {
+            let rows = screen(s).menu.map(|m| m.view().rows).unwrap_or_default();
+            let text = |r: &Vec<crate::menu::Piece>| {
+                r.iter().map(|p| format!("{} ", p.text)).collect::<String>()
+            };
+            rows.iter().any(|r| text(r).contains(word))
+        };
+        run_task(&status, Task::Type(id.clone(), "/usage".into()));
+        wait("shows a menu", &|s| menu(s, "Current session"));
+        with_panel(&status, |p| p.menu.as_ref().map(|m| m.press(b"\x1b[D")));
+        wait("moves in it", &|s| menu(s, "Auto-compact"));
+        // Leaving it closes it in the session.
+        with_panel(&status, |p| p.menu = None);
+        thread::sleep(Duration::from_secs(2));
         // Voice for a command, canceled: nothing stays written.
         let talk = Talk::start(Place {
             before: "/compact ".into(),

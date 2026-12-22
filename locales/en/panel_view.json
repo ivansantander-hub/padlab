@@ -129,7 +129,7 @@
   "shot_zone_note": "Right stick and RT held, as with the mouse",
   "shot_last": "The last saved screenshot",
   "shot_last_note": "The one you took with ⌘⇧3 or ⌘⇧4",
-  "own_menu": "Opens a menu of its own in the terminal",
+  "own_menu": "Opens a menu of its own",
   "all_commands": "All, from A to Z",
   "used_commands": "The ones you use most",
   "picture": "Screenshot",
@@ -143,5 +143,8 @@
   "zone_draw": "Hold: draw the area",
   "erase_word": "Erase word",
   "paste": "Paste",
-  "copy": "Copy answer"
+  "copy": "Copy answer",
+  "menu_move": "Move",
+  "menu_space": "Space",
+  "menu_tab": "Tab"
 }

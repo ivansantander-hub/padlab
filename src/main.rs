@@ -26,6 +26,7 @@ mod jump;
 mod keymap;
 mod letters;
 mod media;
+mod menu;
 mod panel;
 mod rumble;
 mod sessions;

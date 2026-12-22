@@ -814,6 +814,10 @@ fn draw_chat(
     let session = board.get(&chat.id).filter(|_| chat.past.is_none());
     let width = list.width() - 28.0;
     let state = session.map(Session::state);
+    if let Some(menu) = &screen.menu {
+        draw_menu(painter, list, &menu.view());
+        return;
+    }
     if screen.sheet.is_some() {
         let height = sheet_height(screen).min(list.height() * 0.72);
         let under = Rect::from_min_max(Pos2::new(list.min.x, list.max.y - height), list.max);
@@ -1069,6 +1073,125 @@ fn sheet_height(screen: &Screen) -> f32 {
     let at = screen.sheet.map_or(0, |s| s.at);
     let all: f32 = sheet_heights(&rows, at).iter().map(|(a, h)| a + h).sum();
     SHEET_TITLE + all.max(110.0) + 6.0
+}
+
+/// One of Claude's own menus, letter by letter as in its terminal.
+fn draw_menu(painter: &Painter, area: Rect, view: &crate::menu::View) {
+    let (rows, columns) = crate::menu::SIZE;
+    let area = area.shrink2(Vec2::new(8.0, 4.0));
+    let cell = Vec2::new(
+        area.width() / f32::from(columns),
+        area.height() / view.rows.len().max(usize::from(rows)) as f32,
+    );
+    // The letters of the app's monospaced font are 0.6 of their size wide.
+    let size = (cell.x / 0.6).min(cell.y / 1.2);
+    for (i, row) in view.rows.iter().enumerate() {
+        for piece in row {
+            let at = area.min + Vec2::new(f32::from(piece.column) * cell.x, i as f32 * cell.y);
+            let width = piece.text.chars().count() as f32 * cell.x;
+            if let Some(back) = terminal_color(piece.back) {
+                let rect = Rect::from_min_size(at, Vec2::new(width, cell.y));
+                painter.rect_filled(rect, CornerRadius::ZERO, back);
+            }
+            let plain = if piece.dim { MUTED } else { TEXT };
+            let mut color = terminal_color(piece.color).unwrap_or(plain);
+            if piece.dim && color != plain {
+                color = color.gamma_multiply(0.7);
+            }
+            // Each in its cell, so columns and bars line up.
+            for (n, letter) in piece.text.chars().enumerate() {
+                let place = Rect::from_min_size(at + Vec2::new(n as f32 * cell.x, 0.0), cell);
+                draw_letter(painter, place, letter, size, color, piece.bold);
+            }
+        }
+    }
+}
+
+fn draw_letter(painter: &Painter, cell: Rect, letter: char, size: f32, color: Color32, bold: bool) {
+    let code = letter as u32;
+    let part = |left: f32, top: f32, right: f32, bottom: f32| {
+        let at = |x: f32, y: f32| cell.min + Vec2::new(x, y) * cell.size();
+        let rect = Rect::from_min_max(at(left, top), at(right, bottom));
+        // Bars are thinner than the row, as terminals with some space between lines.
+        painter.rect_filled(rect, CornerRadius::ZERO, color);
+    };
+    match code {
+        0x20 => {}
+        // ▀ ▁…█ ▉…▏ ▐ ▔: whole and partial blocks.
+        0x2580 => part(0.0, 0.0, 1.0, 0.5),
+        0x2581..=0x2588 => part(0.0, 1.0 - (code - 0x2580) as f32 / 8.0, 1.0, 1.0),
+        0x2589..=0x258F => part(0.0, 0.0, (0x2590 - code) as f32 / 8.0, 1.0),
+        0x2590 => part(0.5, 0.0, 1.0, 1.0),
+        0x2594 => part(0.0, 0.0, 1.0, 0.125),
+        // Braille: dots 1-3 and 7 at the left, 4-6 and 8 at the right.
+        0x2800..=0x28FF => {
+            for (bit, (x, y)) in [
+                (0, 0),
+                (0, 1),
+                (0, 2),
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (0, 3),
+                (1, 3),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if (code >> bit) & 1 == 1 {
+                    let at = Vec2::new(0.28 + x as f32 * 0.44, 0.14 + y as f32 * 0.24);
+                    painter.circle_filled(cell.min + at * cell.size(), cell.width() * 0.13, color);
+                }
+            }
+        }
+        _ => {
+            // The magnifying glass is not in the font.
+            let letter = if letter == '⌕' { '/' } else { letter };
+            let font = theme::mono(size);
+            let at = cell.center();
+            painter.text(at, Align2::CENTER_CENTER, letter, font.clone(), color);
+            if bold {
+                // The font has one weight: twice, a hair apart.
+                let at = at + Vec2::new(0.4, 0.0);
+                painter.text(at, Align2::CENTER_CENTER, letter, font, color);
+            }
+        }
+    }
+}
+
+/// A terminal's color; `None` for the one it uses by default.
+fn terminal_color(color: vt100::Color) -> Option<Color32> {
+    /// The sixteen with a name, in the app's tones.
+    const NAMED: [Color32; 16] = [
+        Color32::from_rgb(20, 24, 33),
+        Color32::from_rgb(255, 95, 86),
+        Color32::from_rgb(63, 207, 110),
+        Color32::from_rgb(255, 190, 60),
+        Color32::from_rgb(77, 148, 255),
+        Color32::from_rgb(178, 132, 255),
+        Color32::from_rgb(62, 207, 240),
+        Color32::from_rgb(205, 212, 224),
+        Color32::from_rgb(110, 120, 140),
+        Color32::from_rgb(255, 130, 122),
+        Color32::from_rgb(110, 228, 148),
+        Color32::from_rgb(255, 212, 110),
+        Color32::from_rgb(125, 178, 255),
+        Color32::from_rgb(202, 168, 255),
+        Color32::from_rgb(120, 226, 250),
+        Color32::from_rgb(240, 243, 250),
+    ];
+    Some(match color {
+        vt100::Color::Default => return None,
+        vt100::Color::Rgb(r, g, b) => Color32::from_rgb(r, g, b),
+        vt100::Color::Idx(i @ 0..=15) => NAMED[usize::from(i)],
+        // A cube of six steps per color, and then grays.
+        vt100::Color::Idx(i @ 16..=231) => {
+            let step = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
+            let i = i - 16;
+            Color32::from_rgb(step(i / 36), step(i / 6 % 6), step(i % 6))
+        }
+        vt100::Color::Idx(i) => Color32::from_gray(8 + 10 * (i - 232)),
+    })
 }
 
 fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
@@ -1530,6 +1653,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         return items;
     }
     let back = ("B", RED, t!("panel_view.back"));
+    if screen.menu.is_some() {
+        return vec![
+            ("L", MUTED, t!("panel_view.menu_move")),
+            ("A", GREEN, t!("panel_view.choose")),
+            ("X", BLUE, t!("panel_view.menu_space")),
+            ("RB", MUTED, t!("panel_view.menu_tab")),
+            back,
+        ];
+    }
     if screen.sheet.is_some() {
         items = sheet_buttons(screen);
         items.push(back);

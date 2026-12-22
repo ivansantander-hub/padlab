@@ -13,6 +13,7 @@ use crate::folders::{Choices, Folder};
 use crate::history::{Line, Past};
 use crate::input::Control;
 use crate::letters::Letters;
+use crate::menu::Menu;
 use crate::sessions::{Board, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
 use crate::switcher::TerminalApp;
@@ -208,6 +209,8 @@ pub struct Screen {
     /// The picture that goes with what you say next.
     pub shot: Option<Shot>,
     pub zone: Option<Selection>,
+    /// One of Claude's own menus, over the conversation.
+    pub menu: Option<Menu>,
     /// Out of the way while the picture is taken.
     pub hidden: bool,
     /// Something is on its way to the session.
@@ -343,6 +346,7 @@ impl Screen {
         self.commands = None;
         self.shot = None;
         self.zone = None;
+        self.menu = None;
         self.sending = false;
     }
 
@@ -397,6 +401,14 @@ impl Screen {
         }
         if self.zone.is_some() {
             self.zone_input(keys, now);
+            return None;
+        }
+        if let Some(menu) = &self.menu {
+            if menu.view().closed {
+                self.menu = None;
+            } else {
+                menu_input(menu, keys);
+            }
             return None;
         }
         if self.voice.is_some() {
@@ -1050,6 +1062,28 @@ impl Screen {
     }
 }
 
+/// The pad's buttons as the keys of one of Claude's menus.
+fn menu_input(menu: &Menu, keys: Keys) {
+    let arrow: &'static [u8] = if keys.moved < 0 { b"\x1b[A" } else { b"\x1b[B" };
+    for _ in 0..keys.moved.abs() {
+        menu.press(arrow);
+    }
+    if keys.lt || keys.rt {
+        menu.press(if keys.lt { b"\x1b[5~" } else { b"\x1b[6~" });
+    }
+    for control in keys.pressed {
+        menu.press(match control {
+            Control::Left => b"\x1b[D",
+            Control::Right => b"\x1b[C",
+            Control::A => b"\r",
+            Control::B => b"\x1b",
+            Control::X => b" ",
+            Control::Rb => b"\t",
+            _ => continue,
+        });
+    }
+}
+
 /// The part of the history a conversation is in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Day {
@@ -1171,7 +1205,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "zone" => {
+        | "menu" | "zone" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1200,6 +1234,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         "models" => screen.open_sheet(Kind::Models),
         "terminal" => screen.open_sheet(Kind::Terminal),
         "shots" => screen.open_sheet(Kind::Shots),
+        "menu" => screen.menu = Some(Menu::sample(crate::menu::SAMPLE).0),
         "zone" => screen.zone = Some(Selection::new(Zone::default(), now)),
         "shot" => {
             let (width, height) = (160, 100);
@@ -1658,6 +1693,22 @@ mod tests {
         let sent = Task::Type("a".into(), "/shots/1.png".into());
         assert_eq!(pad.screen.take_tasks(), [sent]);
         assert!(pad.screen.chat.is_some() && pad.screen.shot.is_none());
+    }
+
+    #[test]
+    fn a_menu_takes_the_buttons_as_keys() {
+        let mut pad = conversation();
+        let (menu, pressed) = Menu::sample(crate::menu::SAMPLE);
+        pad.screen.menu = Some(menu);
+        pad.down(2);
+        for control in [Control::Right, Control::A, Control::X, Control::B] {
+            assert_eq!(pad.tap(control), None);
+        }
+        let got: Vec<&[u8]> = pressed.try_iter().collect();
+        let keys: [&[u8]; 6] = [b"\x1b[B", b"\x1b[B", b"\x1b[C", b"\r", b" ", b"\x1b"];
+        assert_eq!(got, keys);
+        assert!(pad.screen.chat.is_some(), "B closes the menu, not the chat");
+        assert_eq!(pad.tap(Control::Lb), Some(Leave::Close));
     }
 
     #[test]

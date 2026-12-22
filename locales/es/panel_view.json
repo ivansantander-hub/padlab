@@ -129,7 +129,7 @@
   "shot_zone_note": "Stick derecho y RT sostenido, como con el mouse",
   "shot_last": "La última captura guardada",
   "shot_last_note": "La que tomaste con ⌘⇧3 o ⌘⇧4",
-  "own_menu": "Abre su propio menú en la terminal",
+  "own_menu": "Abre su propio menú",
   "all_commands": "Todos, de la A a la Z",
   "used_commands": "Los que más usas",
   "picture": "Pantallazo",
@@ -143,5 +143,8 @@
   "zone_draw": "Mantén: dibujar la zona",
   "erase_word": "Borrar palabra",
   "paste": "Pegar",
-  "copy": "Copiar respuesta"
+  "copy": "Copiar respuesta",
+  "menu_move": "Mover",
+  "menu_space": "Espacio",
+  "menu_tab": "Tab"
 }

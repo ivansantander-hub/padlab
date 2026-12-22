@@ -101,8 +101,10 @@ an option.
 included: first the ones you use most (the switcher's frecency, over what you typed in every
 account), then all from A to Z, with the same column of letters. A runs one and its answer shows in
 the conversation; Y adds words to it by voice. `/model` shows its options; the one you choose is
-also the default for new sessions, as in Claude Code. The ones with a menu of their own (`/mcp`…)
-open it in the session's terminal, and the panel says so.
+also the default for new sessions, as in Claude Code. The ones with a menu of their own
+(`/usage`, `/mcp`, `/config`…) show it here, as it is in the terminal: the stick or the d-pad are the
+arrows, A is Enter, X Space, RB Tab, LT and RT a page, and B Esc, which closes it. Leaving the panel
+closes it too.
 
 **Screenshots.** RT in a conversation takes the window behind, the whole screen, a part of it, or the
 last screenshot you saved. To choose a part, use it as a mouse: the right stick moves the cursor and
@@ -155,7 +157,7 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|zone`) shows the panel with samples.
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|zone`) shows the panel with samples.
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.

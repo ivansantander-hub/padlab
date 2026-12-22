@@ -334,15 +334,17 @@ impl Job {
 
     /// Where to type in it without a window.
     pub fn place(&self) -> Place {
-        let shown = crate::claude_hooks::showing(&self.arguments());
         Place {
             command: self.command(),
-            size: shown
-                .and_then(crate::talk::size_of)
-                .unwrap_or(crate::talk::SIZE),
+            size: self.shown_size().unwrap_or(crate::talk::SIZE),
             write_only: false,
             before: String::new(),
         }
+    }
+
+    /// The size of the terminal that shows it, if any.
+    pub fn shown_size(&self) -> Option<(u16, u16)> {
+        crate::claude_hooks::showing(&self.arguments()).and_then(crate::talk::size_of)
     }
 
     /// The shell command that opens it, with its own account's configuration.
