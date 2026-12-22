@@ -3,6 +3,7 @@
 //! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -411,6 +412,18 @@ fn game_in_front() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// Moves the mouse with the right stick; what does not reach a whole point is kept in `carry`.
+fn aim(e: &mut Enigo, carry: &mut (f32, f32), stick: (f32, f32), speed: f32, dragging: bool) {
+    carry.0 += curve(stick.0, 0.14) * speed;
+    carry.1 -= curve(stick.1, 0.14) * speed;
+    let (x, y) = (carry.0.trunc(), carry.1.trunc());
+    if x != 0.0 || y != 0.0 {
+        let _ = move_cursor(e, x as i32, y as i32, dragging);
+        carry.0 -= x;
+        carry.1 -= y;
     }
 }
 
@@ -942,6 +955,23 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             };
             with_panel(&status, |p| p.note = Some(note.into()));
         }
+        Task::CopyPicture(file) => {
+            let note = if crate::clipboard::copy_image(&file) {
+                t!("controller.picture_copied")
+            } else {
+                t!("controller.not_copied")
+            };
+            with_panel(&status, |p| p.note = Some(note.into()));
+        }
+        Task::Visit(thing) => {
+            let (opened, note) = visit(&thing);
+            let note = if opened {
+                note
+            } else {
+                t!("controller.not_opened")
+            };
+            with_panel(&status, |p| p.note = Some(note.into()));
+        }
         Task::Paste => {
             let text = !crate::clipboard::text().trim().is_empty()
                 || !crate::clipboard::files().is_empty();
@@ -982,6 +1012,40 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
     });
 }
 
+/// Opens a link in the browser. A file is only shown in its folder: opening it could run it.
+fn visit(thing: &crate::page::Thing) -> (bool, &'static str) {
+    use crate::page::Thing;
+    use std::process::Command;
+    let (to, note) = match thing {
+        Thing::Link(link) => (link.clone().into(), t!("controller.link_opened")),
+        Thing::File(file) | Thing::Picture(file) => {
+            (file.clone().into_os_string(), t!("controller.file_shown"))
+        }
+        Thing::Code(_) => return (false, ""),
+    };
+    let link = matches!(thing, Thing::Link(_));
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = Command::new("/usr/bin/open");
+        if !link {
+            open.arg("-R");
+        }
+        open.arg(to);
+        open
+    } else if cfg!(windows) {
+        let mut open = Command::new("explorer");
+        open.arg(to);
+        open
+    } else {
+        let mut open = Command::new("xdg-open");
+        let folder = Path::new(&to).parent().map(|p| p.as_os_str().to_owned());
+        open.arg(folder.filter(|_| !link).unwrap_or(to));
+        open
+    };
+    // Windows' explorer says it failed even when it did not.
+    let opened = command.status().is_ok_and(|s| s.success() || cfg!(windows));
+    (opened, note)
+}
+
 /// Takes a screenshot outside the panel and copies it, to paste it in any app.
 fn capture(status: &Arc<Mutex<Status>>, source: crate::shot::Source) {
     let status = Arc::clone(status);
@@ -1015,7 +1079,7 @@ fn with_panel<T>(
 fn read_chat(status: &Mutex<Status>) {
     let chat = with_panel(status, |p| {
         let chat = p.chat.as_ref()?;
-        let known = chat.lines.is_some();
+        let known = chat.page.is_some();
         Some((
             chat.id.clone(),
             chat.config.clone(),
@@ -1035,7 +1099,7 @@ fn read_chat(status: &Mutex<Status>) {
     if known && size.is_none_or(|n| n == read) {
         return;
     }
-    let lines = file
+    let page = file
         .as_deref()
         .map(crate::history::read)
         .unwrap_or_default();
@@ -1043,7 +1107,7 @@ fn read_chat(status: &Mutex<Status>) {
         if let Some(chat) = p.chat.as_mut().filter(|c| c.id == id) {
             chat.file = file;
             chat.read = size.unwrap_or_default();
-            chat.lines = Some(lines);
+            chat.set_page(page);
         }
     });
 }
@@ -1452,7 +1516,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut right = (0.0_f32, 0.0_f32);
     let mut left_y = 0.0_f32;
     let mut left_x = 0.0_f32;
-    let (mut carry_x, mut carry_y, mut carry_scroll) = (0.0_f32, 0.0_f32, (0.0_f32, 0.0_f32));
+    let (mut carry, mut carry_scroll) = ((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32));
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
@@ -1793,6 +1857,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             open_picker(status);
         }
         if picker_open || panel_open {
+            // Neither uses the right stick, but to choose a part of the screen.
+            let zone = with_panel(status, |p| p.zone.is_some()).unwrap_or_default();
+            if !zone {
+                aim(e, &mut carry, right, cfg.mouse_speed * dt, false);
+            }
             // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
             let stick = (left_x, left_y);
             let magnitude = stick.0.abs().max(stick.1.abs());
@@ -2319,14 +2388,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             rt_held = rt_now;
         }
         // Right stick moves the mouse, left stick scrolls.
-        carry_x += curve(right.0, 0.14) * cfg.mouse_speed * dt;
-        carry_y -= curve(right.1, 0.14) * cfg.mouse_speed * dt;
-        let (mx, my) = (carry_x.trunc() as i32, carry_y.trunc() as i32);
-        if mx != 0 || my != 0 {
-            let _ = move_cursor(e, mx, my, rt_down);
-            carry_x -= mx as f32;
-            carry_y -= my as f32;
-        }
+        aim(e, &mut carry, right, cfg.mouse_speed * dt, rt_down);
         let (across, down) = scrolls(left_x, left_y);
         carry_scroll.0 += across * cfg.scroll_speed * dt;
         carry_scroll.1 += down * cfg.scroll_speed * dt;
@@ -2564,7 +2626,7 @@ mod tests {
         };
         let said = |s: &Status, word: &str| {
             let chat = screen(s).chat.unwrap_or_default();
-            let lines = chat.lines.unwrap_or_default();
+            let lines = chat.page.map(|p| p.lines.clone()).unwrap_or_default();
             lines.iter().any(|l| *l == Line::Claude(word.into()))
         };
         let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
@@ -2589,7 +2651,7 @@ mod tests {
         });
         let has = |s: &Status, found: &dyn Fn(&Line) -> bool| {
             let chat = screen(s).chat.unwrap_or_default();
-            chat.lines.unwrap_or_default().iter().any(found)
+            chat.page.is_some_and(|p| p.lines.iter().any(found))
         };
         run_task(&status, Task::Type(id.clone(), "/context".into()));
         wait("runs a command and shows what it says", &|s| {
@@ -2627,15 +2689,13 @@ mod tests {
         let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
         run_task(&status, Task::Type(id.clone(), picture.into()));
         wait("gets a picture", &|s| {
-            has(
-                s,
-                &|l| matches!(l, Line::You(t) if t.contains(t!("history.picture"))),
-            )
+            has(s, &|l| matches!(l, Line::Pictures { yours: true, .. }))
         });
         // Only once it answered: a moment before, it still looks at rest.
         wait("rests again", &|s| {
-            let lines = screen(s).chat.unwrap_or_default().lines.unwrap_or_default();
-            let picture = |l: &Line| matches!(l, Line::You(t) if t.contains(t!("history.picture")));
+            let page = screen(s).chat.unwrap_or_default().page;
+            let lines = page.map(|p| p.lines.clone()).unwrap_or_default();
+            let picture = |l: &Line| matches!(l, Line::Pictures { yours: true, .. });
             let after = lines.iter().rposition(picture).unwrap_or(lines.len());
             lines[after..].iter().any(|l| matches!(l, Line::Claude(_)))
                 && state(s, &id) != Some(State::Working)

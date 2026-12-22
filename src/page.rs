@@ -1,0 +1,537 @@
+//! A conversation ready to draw: its Markdown in blocks, and the things in it you can use (links,
+//! files, code and pictures).
+
+use std::path::{Path, PathBuf};
+
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+
+use crate::history::Line;
+
+/// Something in a conversation to open, enlarge or copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Thing {
+    /// A web address.
+    Link(String),
+    /// A file of this computer.
+    File(PathBuf),
+    Code(String),
+    Picture(PathBuf),
+}
+
+/// A piece of text in one style.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    /// Which of the page's things it leads to.
+    pub thing: Option<usize>,
+}
+
+pub type Text = Vec<Span>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    Text(Text),
+    Heading(u8, Text),
+    /// An item of a list, with its bullet or number (none in its next paragraphs).
+    Item {
+        depth: usize,
+        mark: String,
+        text: Text,
+    },
+    Quote(Text),
+    Code {
+        language: String,
+        text: String,
+        thing: usize,
+    },
+    /// Its rows; the first one is the header.
+    Table(Vec<Vec<Text>>),
+    Rule,
+    Pictures(Vec<usize>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    You,
+    Claude,
+    /// What Claude did in between.
+    Work,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub who: Who,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    /// What was said, as it was written.
+    pub lines: Vec<Line>,
+    /// The same, one for each line, to draw it.
+    pub messages: Vec<Message>,
+    pub things: Vec<Thing>,
+    /// What Claude is doing now, if it is working.
+    pub now: Option<String>,
+}
+
+impl Page {
+    pub fn new(lines: Vec<Line>, now: Option<String>) -> Self {
+        let mut things = Vec::new();
+        let messages = lines.iter().map(|l| message(l, &mut things)).collect();
+        Page {
+            lines,
+            messages,
+            things,
+            now,
+        }
+    }
+
+    /// The last thing Claude said.
+    pub fn answer(&self) -> Option<&str> {
+        self.lines.iter().rev().find_map(|line| match line {
+            Line::Claude(text) => Some(&**text),
+            _ => None,
+        })
+    }
+}
+
+fn message(line: &Line, things: &mut Vec<Thing>) -> Message {
+    let words = |text: &str, things: &mut Vec<Thing>| {
+        let span = Span {
+            text: text.to_string(),
+            ..Span::default()
+        };
+        vec![Block::Text(with_links(vec![span], things))]
+    };
+    let (who, blocks) = match line {
+        Line::You(text) => (Who::You, words(text, things)),
+        Line::Claude(text) => (Who::Claude, markdown(text, things)),
+        Line::Work(text) => (Who::Work, words(text, things)),
+        Line::Pictures { yours, files } => {
+            let first = things.len();
+            things.extend(files.iter().cloned().map(Thing::Picture));
+            let who = if *yours { Who::You } else { Who::Claude };
+            (who, vec![Block::Pictures((first..things.len()).collect())])
+        }
+    };
+    Message { who, blocks }
+}
+
+fn markdown(text: &str, things: &mut Vec<Thing>) -> Vec<Block> {
+    let mut reader = Reader::new(things);
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(text, options) {
+        reader.take(event);
+    }
+    reader.end_text();
+    reader.blocks
+}
+
+struct Reader<'a> {
+    things: &'a mut Vec<Thing>,
+    blocks: Vec<Block>,
+    text: Text,
+    style: Span,
+    heading: Option<u8>,
+    quotes: usize,
+    /// The open lists, each with its next number if it has them.
+    lists: Vec<Option<u64>>,
+    mark: String,
+    /// The language and text of the code being read.
+    code: Option<(String, String)>,
+    table: Option<Vec<Vec<Text>>>,
+    /// The picture being read: what is said about it is not drawn.
+    picture: bool,
+}
+
+impl<'a> Reader<'a> {
+    fn new(things: &'a mut Vec<Thing>) -> Self {
+        Reader {
+            things,
+            blocks: Vec::new(),
+            text: Vec::new(),
+            style: Span::default(),
+            heading: None,
+            quotes: 0,
+            lists: Vec::new(),
+            mark: String::new(),
+            code: None,
+            table: None,
+            picture: false,
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => self.write(&text),
+            Event::Code(text) => {
+                let thing = self.style.thing.or_else(|| {
+                    let found = target(&text)?;
+                    self.things.push(found);
+                    Some(self.things.len() - 1)
+                });
+                self.text.push(Span {
+                    text: text.into_string(),
+                    code: true,
+                    thing,
+                    ..self.style.clone()
+                });
+            }
+            Event::SoftBreak | Event::HardBreak => self.write("\n"),
+            Event::Rule => {
+                self.end_text();
+                self.blocks.push(Block::Rule);
+            }
+            Event::TaskListMarker(done) => self.mark = if done { "☑" } else { "☐" }.into(),
+            _ => {}
+        }
+    }
+
+    fn write(&mut self, text: &str) {
+        if self.picture {
+            return;
+        }
+        if let Some((_, code)) = &mut self.code {
+            code.push_str(text);
+            return;
+        }
+        // In one piece again: an address may come in several.
+        let same = |s: &Span| {
+            let style = Span {
+                text: String::new(),
+                ..s.clone()
+            };
+            style == self.style
+        };
+        match self.text.last_mut().filter(|s| same(s)) {
+            Some(last) => last.text.push_str(text),
+            None => self.text.push(Span {
+                text: text.to_string(),
+                ..self.style.clone()
+            }),
+        }
+    }
+
+    fn start(&mut self, tag: Tag) {
+        match tag {
+            Tag::Heading { level, .. } => {
+                self.end_text();
+                self.heading = Some(level as u8);
+            }
+            Tag::BlockQuote(_) => {
+                self.end_text();
+                self.quotes += 1;
+            }
+            Tag::List(first) => {
+                self.end_text();
+                self.lists.push(first);
+            }
+            Tag::Item => {
+                self.end_text();
+                self.mark = match self.lists.last_mut() {
+                    Some(Some(number)) => {
+                        *number += 1;
+                        format!("{}.", *number - 1)
+                    }
+                    _ => "•".into(),
+                };
+            }
+            Tag::CodeBlock(kind) => {
+                self.end_text();
+                let language = match kind {
+                    CodeBlockKind::Fenced(name) => name.into_string(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::Table(_) => {
+                self.end_text();
+                self.table = Some(Vec::new());
+            }
+            Tag::TableHead | Tag::TableRow => {
+                if let Some(rows) = &mut self.table {
+                    rows.push(Vec::new());
+                }
+            }
+            Tag::Emphasis => self.style.italic = true,
+            Tag::Strong => self.style.bold = true,
+            Tag::Strikethrough => self.style.strike = true,
+            Tag::Link { dest_url, .. } => {
+                if let Some(thing) = target(&dest_url) {
+                    self.things.push(thing);
+                    self.style.thing = Some(self.things.len() - 1);
+                }
+            }
+            Tag::Image { dest_url, .. } => match target(&dest_url) {
+                Some(Thing::File(file)) if is_picture(&file) => {
+                    self.end_text();
+                    self.things.push(Thing::Picture(file));
+                    let at = self.things.len() - 1;
+                    self.blocks.push(Block::Pictures(vec![at]));
+                    self.picture = true;
+                }
+                // One on the web is not downloaded by itself: it opens in the browser.
+                Some(thing) => {
+                    self.things.push(thing);
+                    self.style.thing = Some(self.things.len() - 1);
+                }
+                None => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Item => self.end_text(),
+            TagEnd::Heading(_) => {
+                self.end_text();
+                self.heading = None;
+            }
+            TagEnd::BlockQuote(_) => {
+                self.end_text();
+                self.quotes = self.quotes.saturating_sub(1);
+            }
+            TagEnd::List(_) => {
+                self.end_text();
+                self.lists.pop();
+            }
+            TagEnd::CodeBlock => {
+                if let Some((language, text)) = self.code.take() {
+                    let text = text.trim_end_matches('\n').to_string();
+                    self.things.push(Thing::Code(text.clone()));
+                    self.blocks.push(Block::Code {
+                        language,
+                        text,
+                        thing: self.things.len() - 1,
+                    });
+                }
+            }
+            TagEnd::TableCell => {
+                let cell = with_links(std::mem::take(&mut self.text), self.things);
+                if let Some(row) = self.table.as_mut().and_then(|t| t.last_mut()) {
+                    row.push(cell);
+                }
+            }
+            TagEnd::Table => self.blocks.extend(self.table.take().map(Block::Table)),
+            TagEnd::Emphasis => self.style.italic = false,
+            TagEnd::Strong => self.style.bold = false,
+            TagEnd::Strikethrough => self.style.strike = false,
+            TagEnd::Link => self.style.thing = None,
+            TagEnd::Image => {
+                self.style.thing = None;
+                self.picture = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn end_text(&mut self) {
+        let text = std::mem::take(&mut self.text);
+        if text.iter().all(|s| s.text.trim().is_empty()) {
+            return;
+        }
+        let text = with_links(text, self.things);
+        self.blocks.push(if let Some(level) = self.heading {
+            Block::Heading(level, text)
+        } else if !self.lists.is_empty() {
+            Block::Item {
+                depth: self.lists.len(),
+                mark: std::mem::take(&mut self.mark),
+                text,
+            }
+        } else if self.quotes > 0 {
+            Block::Quote(text)
+        } else {
+            Block::Text(text)
+        });
+    }
+}
+
+/// What a link leads to. Only web and mail addresses and files that exist: anything else could
+/// start an app.
+fn target(to: &str) -> Option<Thing> {
+    let to = to.trim();
+    if to.chars().any(char::is_control) {
+        return None;
+    }
+    let lower = to.to_lowercase();
+    if ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s) && lower.len() > s.len())
+    {
+        return (!to.contains(char::is_whitespace)).then(|| Thing::Link(to.to_string()));
+    }
+    let path = to.strip_prefix("file://").unwrap_or(to);
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => crate::folders::home().join(rest),
+        None => PathBuf::from(path),
+    };
+    if !path.is_absolute() {
+        return None;
+    }
+    if path.exists() {
+        return Some(Thing::File(path));
+    }
+    // With its line: /a/b.rs:12
+    let text = path.to_string_lossy();
+    let bare = text.trim_end_matches(|c: char| c.is_ascii_digit() || c == ':');
+    (bare.len() < text.len() && Path::new(bare).exists()).then(|| Thing::File(bare.into()))
+}
+
+/// Whether it is a picture PadLab can show.
+pub fn is_picture(file: &Path) -> bool {
+    let kind = file.extension().unwrap_or_default().to_string_lossy();
+    ["png", "jpg", "jpeg", "gif", "webp"].contains(&&*kind.to_lowercase())
+}
+
+/// Addresses written as they are become links too.
+fn with_links(text: Text, things: &mut Vec<Thing>) -> Text {
+    let mut out = Vec::new();
+    for span in text {
+        if span.thing.is_some() || span.code {
+            out.push(span);
+            continue;
+        }
+        let mut rest = &*span.text;
+        let mut push = |text: &str, thing: Option<usize>| {
+            if !text.is_empty() {
+                out.push(Span {
+                    text: text.to_string(),
+                    thing,
+                    ..span.clone()
+                });
+            }
+        };
+        while let Some((start, end)) = address(rest) {
+            push(&rest[..start], None);
+            things.push(Thing::Link(rest[start..end].to_string()));
+            push(&rest[start..end], Some(things.len() - 1));
+            rest = &rest[end..];
+        }
+        push(rest, None);
+    }
+    out
+}
+
+/// Where the first web address of a text starts and ends.
+fn address(text: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    loop {
+        let start = ["https://", "http://"]
+            .iter()
+            .filter_map(|s| text[from..].find(s))
+            .min()?
+            + from;
+        let all = &text[start..];
+        let end = all.find(|c: char| c.is_whitespace() || "<>\"`|«»“”".contains(c));
+        let mut url = &all[..end.unwrap_or(all.len())];
+        // What closes the sentence is not part of it.
+        loop {
+            let open = url.matches('(').count() >= url.matches(')').count();
+            let cut = url.strip_suffix(|c: char| ".,;:!?'*]}…".contains(c) || (c == ')' && !open));
+            match cut {
+                Some(shorter) => url = shorter,
+                None => break,
+            }
+        }
+        if !url.ends_with("//") {
+            return Some((start, start + url.len()));
+        }
+        from = start + url.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(text: &str) -> Page {
+        Page::new(vec![Line::Claude(text.into())], None)
+    }
+
+    fn words(text: &[Span]) -> String {
+        text.iter().map(|s| &*s.text).collect()
+    }
+
+    #[test]
+    fn reads_markdown_in_blocks() {
+        let page = page(
+            "## Done\n**Two** `a` things:\n\n- one\n  1. inner\n- [x] two\n\n> said\n\n---\n\
+             ```rust\nlet a = 1;\n\tb\n```\n| A | B |\n|---|---|\n| 1 | **2** |\n",
+        );
+        let blocks = &page.messages[0].blocks;
+        assert!(matches!(&blocks[0], Block::Heading(2, t) if words(t) == "Done"));
+        let Block::Text(text) = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!(words(text), "Two a things:");
+        assert!(text[0].bold && text[2].code && !text[3].bold);
+        let items: Vec<(usize, &str, String)> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Item { depth, mark, text } => Some((*depth, &**mark, words(text))),
+                _ => None,
+            })
+            .collect();
+        let expected = [(1, "•", "one"), (2, "1.", "inner"), (1, "☑", "two")];
+        assert_eq!(items, expected.map(|(d, m, t)| (d, m, t.to_string())));
+        assert!(matches!(&blocks[5], Block::Quote(t) if words(t) == "said"));
+        assert_eq!(blocks[6], Block::Rule);
+        assert!(matches!(&blocks[7], Block::Code { language, .. } if language == "rust"));
+        assert_eq!(page.things, [Thing::Code("let a = 1;\n\tb".into())]);
+        let Block::Table(rows) = &blocks[8] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!((rows.len(), &*words(&rows[1][1])), (2, "2"));
+    }
+
+    #[test]
+    fn finds_links_wherever_they_are() {
+        let page = page(
+            "See [the docs](https://a.dev/x), https://b.dev/a_b_(c) (or https://c.dev/?q=1). \
+             `https://d.dev` [no](javascript:alert) [app](/Nowhere/Evil.app) https://",
+        );
+        let links = ["a.dev/x", "b.dev/a_b_(c)", "c.dev/?q=1", "d.dev"];
+        let links = links.map(|l| Thing::Link(format!("https://{l}")));
+        let mut found = page.things.clone();
+        found.sort_by_key(|t| format!("{t:?}"));
+        assert_eq!(found, links);
+        // Each piece of text leads to its own.
+        let Block::Text(text) = &page.messages[0].blocks[0] else {
+            panic!()
+        };
+        let docs = text.iter().find(|s| s.text == "the docs");
+        let thing = docs.and_then(|s| s.thing).map(|at| &page.things[at]);
+        assert_eq!(thing, Some(&links[0]));
+    }
+
+    #[test]
+    fn files_and_pictures_are_found_only_if_they_exist() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/rumble.png");
+        let page = page(&format!("![a]({file})\n\n`{file}:12` and `/not/there.png`"));
+        assert_eq!(
+            page.things,
+            [Thing::Picture(file.into()), Thing::File(file.into())]
+        );
+        assert_eq!(page.messages[0].blocks[0], Block::Pictures(vec![0]));
+    }
+
+    #[test]
+    fn what_you_wrote_stays_as_you_wrote_it() {
+        let page = Page::new(vec![Line::You("a *b*\n# https://a.dev".into())], None);
+        let Block::Text(text) = &page.messages[0].blocks[0] else {
+            panic!()
+        };
+        assert_eq!(words(text), "a *b*\n# https://a.dev");
+        assert_eq!(page.things.len(), 1);
+    }
+}
