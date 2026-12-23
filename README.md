@@ -62,6 +62,10 @@ switcher, jump-to-click and Claude Code voice.
 Every button is editable in the app and saved as readable JSON. Full guide:
 **[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)**.
 
+Not an Xbox pad? The buttons on the screen follow the one you hold (PlayStation, Nintendo, retro
+pads…) or the names, colors and pictures you give them, and what it lacks is done by holding another
+button: [Any pad](docs/controller.md#any-pad).
+
 ## Install
 
 ```bash
@@ -74,7 +78,7 @@ Run from source:
 
 ```bash
 cargo run --release                                  # the tester
-cargo run --release -- --demo --tab=precision        # simulated pad (live|precision|rumble|guided|controller|usage)
+cargo run --release -- --demo --tab=precision        # simulated pad (live|precision|rumble|guided|buttons|controller|usage)
 cargo run --release -- --still --panel=agents       # look at the interface without using the pad
 cargo run --release -- probe                         # raw axis ranges and the declared USB rate
 cargo test                                           # unit tests, i18n checks included
@@ -94,7 +98,7 @@ mode, dictation, pausing media, the usage tab and the menu bar are macOS only. L
 
 </details>
 
-Keyboard shortcuts in the app: `1`–`6` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
+Keyboard shortcuts in the app: `1`–`7` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
 report · `L` language.
 
 ## Design

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use enigo::{
     Axis as ScrollAxis, Button as MouseButton, Direction, Enigo, Key, Keyboard, Mouse, Settings,
 };
+use gilrs::ev::filter::{Filter, axis_dpad_to_button};
 use gilrs::{Axis, Button, EventType};
 
 use crate::input::{Control, raw_gilrs};
@@ -1870,18 +1871,28 @@ fn report(status: &Mutex<Status>, update: impl FnOnce(&mut Status)) {
 
 fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedProfiles) {
     let mut gilrs = raw_gilrs();
+    let first = gilrs
+        .gamepads()
+        .next()
+        .map(|(id, pad)| (id, crate::input::device(&pad)));
+    let mut in_hand = first.as_ref().map(|(id, _)| *id);
+    if let Some((_, device)) = first {
+        crate::pads::connected(device);
+    }
+    let mut stand_in = crate::standin::StandIn::default();
+    let mut analog = crate::standin::Analog::default();
+    let (mut face, mut face_of) = (crate::pads::active(), crate::pads::generation());
     let mut enigo: Option<Enigo> = None;
     let mut held: HashSet<Control> = HashSet::new();
     let mut held_since: HashMap<Control, Instant> = HashMap::new();
     let mut next_repeat: HashMap<Control, Instant> = HashMap::new();
     let mut combo_used = false;
-    let (mut lt, mut rt) = (0.0_f32, 0.0_f32);
+    let (mut lt, mut rt);
     let mut rt_down = false; // RT is holding a mouse button
     let mut rt_held = false; // RT is past half
     let mut rt_click: Option<Act> = None; // the click it holds
-    let mut right = (0.0_f32, 0.0_f32);
-    let mut left_y = 0.0_f32;
-    let mut left_x = 0.0_f32;
+    let mut right;
+    let (mut left_x, mut left_y);
     let (mut carry, mut carry_scroll) = ((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32));
     let mut last = Instant::now();
     let mut asked_permission = false;
@@ -1941,36 +1952,75 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 
         let mut pressed: Vec<Control> = Vec::new();
         let mut released: Vec<Control> = Vec::new();
-        while let Some(event) = gilrs.next_event() {
+        let mut changes: Vec<crate::standin::Change> = Vec::new();
+        while let Some(raw) = gilrs.next_event() {
+            // A d-pad that is an axis gives its buttons.
+            let Some(event) = Some(raw).filter_ev(&axis_dpad_to_button, &mut gilrs) else {
+                continue;
+            };
+            if in_hand != Some(event.id) && !matches!(event.event, EventType::Disconnected) {
+                // The last one touched is the one in the hand; one only leaning a little is not.
+                let touched = matches!(
+                    event.event,
+                    EventType::ButtonPressed(..) | EventType::Connected
+                );
+                if in_hand.is_none() || touched {
+                    in_hand = Some(event.id);
+                    crate::pads::connected(crate::input::device(&gilrs.gamepad(event.id)));
+                }
+            }
             match event.event {
+                EventType::Disconnected if in_hand == Some(event.id) => in_hand = None,
                 EventType::ButtonPressed(button, _) => {
-                    if let Some(control) = Control::from_button(button)
-                        && held.insert(control)
-                    {
-                        held_since.insert(control, now);
-                        pressed.push(control);
-                    }
+                    changes.extend(Control::from_button(button).map(|c| (c, true)));
                 }
                 EventType::ButtonReleased(button, _) => {
-                    if let Some(control) = Control::from_button(button) {
-                        held.remove(&control);
-                        released.push(control);
-                    }
+                    changes.extend(Control::from_button(button).map(|c| (c, false)));
                 }
-                EventType::ButtonChanged(Button::LeftTrigger2, value, _) => lt = value,
-                EventType::ButtonChanged(Button::RightTrigger2, value, _) => rt = value,
+                EventType::ButtonChanged(Button::LeftTrigger2, value, _) => analog.lt = value,
+                EventType::ButtonChanged(Button::RightTrigger2, value, _) => analog.rt = value,
                 EventType::AxisChanged(axis, value, _) => match axis {
-                    Axis::RightStickX => right.0 = value,
-                    Axis::RightStickY => right.1 = value,
-                    Axis::LeftStickY => left_y = value,
-                    Axis::LeftStickX => left_x = value,
-                    Axis::LeftZ => lt = (value + 1.0) / 2.0,
-                    Axis::RightZ => rt = (value + 1.0) / 2.0,
+                    Axis::RightStickX => analog.right.0 = value,
+                    Axis::RightStickY => analog.right.1 = value,
+                    Axis::LeftStickY => analog.left.1 = value,
+                    Axis::LeftStickX => analog.left.0 = value,
+                    Axis::LeftZ => analog.lt = (value + 1.0) / 2.0,
+                    Axis::RightZ => analog.rt = (value + 1.0) / 2.0,
                     _ => {}
                 },
                 _ => {}
             }
         }
+        // From here on every pad is the same one.
+        let mut given = Vec::new();
+        if face_of != crate::pads::generation() {
+            face_of = crate::pads::generation();
+            face = crate::pads::active();
+            given = stand_in.reset();
+        }
+        let (changed, now_at) = stand_in.step(&face, &changes, analog, now);
+        given.extend(changed);
+        (lt, rt, right) = (now_at.lt, now_at.rt, now_at.right);
+        (left_x, left_y) = now_at.left;
+        for (control, down) in given {
+            if !down {
+                held.remove(&control);
+                released.push(control);
+            } else if held.insert(control) {
+                held_since.insert(control, now);
+                pressed.push(control);
+            }
+        }
+        // Without sticks the d-pad moves what is captured.
+        let steer = if face.sticks() > 0 {
+            (left_x, left_y)
+        } else {
+            let on = |c: Control| f32::from(u8::from(held.contains(&c)));
+            (
+                on(Control::Right) - on(Control::Left),
+                on(Control::Up) - on(Control::Down),
+            )
+        };
 
         // View + Menu together toggles the mode (their own actions fire on release instead). In a
         // game that would happen by accident: held, they open the Claude panel over it.
@@ -2182,7 +2232,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             // The pull of RT that opened it does not draw.
             rt_armed |= rt <= 0.5;
             let keys = crate::panel::Keys {
-                stick: (left_x, left_y),
+                stick: steer,
                 cursor: right,
                 drag: rt_armed && rt > 0.5,
                 ..crate::panel::Keys::default()
@@ -2308,7 +2358,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     lt: picker_lt && !was_lt,
                     rt: picker_rt && !was_rt,
                     layer,
-                    stick: (left_x, left_y),
+                    stick: if zone { steer } else { (left_x, left_y) },
                     cursor: right,
                     drag: rt > 0.5,
                     mouse: e.location().ok().map(|(x, y)| (x as f32, y as f32)),
@@ -2484,7 +2534,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         t!("controller.claude_voice_stopped")
                     };
                     s.last = Some((label.to_string(), now));
-                    s.hud = Some((control.label(), label.to_string(), now));
+                    s.hud = Some((control.token(), label.to_string(), now));
                     s.error = result.err().map(|e| e.to_string());
                 });
             }
@@ -2657,7 +2707,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 report(status, |s| match result {
                     Ok(()) if direction == Direction::Press => {
                         s.last = Some((label.clone(), now));
-                        s.hud = Some((control.label(), label, now));
+                        s.hud = Some((control.token(), label, now));
                         s.error = None;
                     }
                     Ok(()) => {}

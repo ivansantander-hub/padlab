@@ -25,7 +25,7 @@
   "stick_left": "Left stick",
   "stick_right": "Right stick",
   "stick_section": "### {stick}\n\n| Measure | Value |\n|---|---|\n| Edge | {rim} |\n| Output shape | {shape} |\n| Drift at rest | {drift} |\n| Suggested dead zone | {deadzone} |\n| Resolution | {resolution} |\n",
-  "triggers": "\n## Triggers\n\n| Trigger | Max | Full travel |\n|---|---|---|\n| LT | {lt_peak} % | {lt_full} |\n| RT | {rt_peak} % | {rt_full} |\n\n## Sticks\n\n",
+  "triggers": "\n## Triggers\n\n| Trigger | Max | Full travel |\n|---|---|---|\n| {LT} | {lt_peak} % | {lt_full} |\n| {RT} | {rt_peak} % | {rt_full} |\n\n## Sticks\n\n",
   "untested": "not tested",
   "yes": "yes"
 }

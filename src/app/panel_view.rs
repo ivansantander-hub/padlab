@@ -22,6 +22,7 @@ use crate::shot::Shot;
 use crate::status::{Checks, EFFORTS, Mode, effort_name};
 use crate::switcher::TerminalApp;
 use crate::talk::{Phase, Way};
+use crate::ui::glyphs;
 use crate::ui::symbols::symbol;
 use crate::ui::theme::{
     self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
@@ -436,25 +437,22 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     ] {
         let color = if on { TEXT } else { MUTED };
         let galley = painter.layout_no_wrap(text.to_string(), theme::semibold(15.5), color);
-        let width = galley.size().x + 26.0 + 28.0;
+        let trigger = crate::pads::spell(trigger);
+        let name = painter.layout_no_wrap(trigger, theme::heavy(10.5), MUTED);
+        let cap = (name.size().x + 11.0).max(26.0);
+        let width = galley.size().x + cap + 28.0;
         let tab = Rect::from_min_size(Pos2::new(x, left.y - 18.0), Vec2::new(width, 36.0));
         if on {
             painter.rect_filled(tab, CornerRadius::same(10), PANEL_HI);
         }
         let badge = if first {
-            tab.min.x + 22.0
+            tab.min.x + 9.0 + cap / 2.0
         } else {
-            tab.max.x - 22.0
+            tab.max.x - 9.0 - cap / 2.0
         };
-        let badge = Rect::from_center_size(Pos2::new(badge, left.y), Vec2::new(26.0, 18.0));
+        let badge = Rect::from_center_size(Pos2::new(badge, left.y), Vec2::new(cap, 18.0));
         painter.rect_filled(badge, CornerRadius::same(9), BORDER);
-        painter.text(
-            badge.center(),
-            Align2::CENTER_CENTER,
-            trigger,
-            theme::heavy(10.5),
-            MUTED,
-        );
+        painter.galley(badge.center() - name.size() / 2.0, name, MUTED);
         let start = if first {
             badge.max.x + 6.0
         } else {
@@ -1055,12 +1053,25 @@ fn draw_chat(
     );
     let mut start = under.min + Vec2::new(14.0, 14.0);
     if prompt {
-        let center = Pos2::new(start.x + 10.0, start.y + 8.5);
-        painter.circle_filled(center, 10.0, AMBER);
-        let ink = Color32::from_rgb(12, 14, 18);
-        painter.text(center, Align2::CENTER_CENTER, "Y", theme::heavy(11.5), ink);
-        start.x += 28.0;
-        let help = help(chat);
+        let center = Pos2::new(start.x, start.y + 8.5);
+        glyphs::token(painter, center, "Y", AMBER);
+        start.x += glyphs::width(painter, "Y") + 7.0;
+        let mut help = help(chat);
+        // With long names of buttons, what is left out is what matters least: the first.
+        let words = match &below[0] {
+            Block::Text(galley, _) => galley.size().x,
+            _ => 0.0,
+        };
+        let room = list.max.x - 14.0 - start.x - words - 24.0;
+        let wide = |text: &str| {
+            let font = theme::semibold(13.0);
+            painter.layout_no_wrap(text.into(), font, MUTED).size().x
+        };
+        while wide(&help) > room
+            && let Some((_, rest)) = help.split_once(" · ")
+        {
+            help = rest.into();
+        }
         if !help.is_empty() {
             let right = Pos2::new(list.max.x - 14.0, center.y);
             painter.text(

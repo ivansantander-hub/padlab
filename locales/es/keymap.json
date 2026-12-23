@@ -41,7 +41,7 @@
   "profile_claude_orca": "Claude Code + Orca",
   "profile_claude_orca_description": "Teclas de Claude Code en la terminal; mouse y atajos del sistema para moverte por Orca.",
   "profile_mouse_only": "Solo mouse",
-  "profile_mouse_only_description": "El control como mouse: stick derecho para mover, A clic, B clic derecho, stick izquierdo para scroll.",
+  "profile_mouse_only_description": "El control como mouse: stick derecho para mover, {A} clic, {B} clic derecho, stick izquierdo para scroll.",
   "key_space": "Espacio",
   "key_backspace": "Borrar",
   "key_delete": "Supr",

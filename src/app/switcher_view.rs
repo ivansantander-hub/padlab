@@ -13,6 +13,7 @@ use super::glass;
 use crate::claude_hooks::Event as ClaudeEvent;
 use crate::letters::Letters;
 use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
+use crate::ui::glyphs;
 use crate::ui::symbols::symbol;
 use crate::ui::theme::{
     self, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
@@ -130,7 +131,7 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
                         color,
                     );
                     let keys =
-                        Rect::from_min_max(Pos2::new(foot.max.x - 280.0, foot.min.y), foot.max);
+                        Rect::from_min_max(Pos2::new(foot.max.x - 340.0, foot.min.y), foot.max);
                     legend(
                         &painter,
                         keys,
@@ -185,18 +186,22 @@ pub fn show_layer(
         .iter()
         .map(|(n, c, l)| (*n, *c, l.as_str()))
         .collect();
+    let caps: f32 = {
+        let painter = ctx.debug_painter();
+        items.iter().map(|i| glyphs::width(&painter, i.0)).sum()
+    };
     let texts: f32 = ctx.fonts_mut(|f| {
         let mut width = |l: &str| {
             f.layout_no_wrap(l.into(), theme::semibold(13.0), TEXT)
                 .size()
                 .x
         };
-        items.iter().map(|(_, _, l)| width(l) + 52.0).sum()
+        items.iter().map(|(_, _, l)| width(l) + 30.0).sum()
     });
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let size = Vec2::new(texts + 24.0, 52.0);
+    let size = Vec2::new(caps + texts + 24.0, 52.0);
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("layer-help"),
@@ -231,6 +236,8 @@ fn label(
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
     let action = elide(action, 60);
+    let button = crate::pads::spell(button);
+    let button = button.as_str();
     let text_w = ctx.fonts_mut(|f| {
         f.layout_no_wrap(action.clone(), theme::semibold(14.0), TEXT)
             .size()
@@ -287,7 +294,11 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
         .unwrap_or(Vec2::new(1512.0, 982.0));
-    let badge = Vec2::new(430.0, 40.0);
+    let words = ctx.fonts_mut(|f| {
+        let text = t!("switcher_view.jump_badge").to_string();
+        f.layout_no_wrap(text, theme::semibold(13.0), TEXT).size().x
+    });
+    let badge = Vec2::new((words + 56.0).max(430.0), 40.0);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("jump-badge"),
         overlay(
@@ -983,83 +994,34 @@ fn draw_legend(painter: &egui::Painter, footer: Rect, picker: &Picker) {
 
 /// Buttons and what they do, centered in the footer.
 pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Color32, &str)]) {
-    let widths: Vec<f32> = items
+    // What needs the right stick is not offered to a pad without it.
+    let right = crate::pads::active().sticks() > 1;
+    let items: Vec<_> = items.iter().filter(|i| right || i.0 != "R").collect();
+    let font = theme::semibold(13.0);
+    let widths: Vec<(f32, f32)> = items
         .iter()
-        .map(|(_, _, label)| {
-            22.0 + 8.0
-                + painter
-                    .layout_no_wrap((*label).to_string(), theme::semibold(13.0), TEXT)
-                    .size()
-                    .x
+        .map(|(button, _, label)| {
+            let label = painter.layout_no_wrap((*label).to_string(), font.clone(), TEXT);
+            (glyphs::width(painter, button) + 8.0, label.size().x)
         })
         .collect();
+    let spaces = items.len() as f32 - 1.0;
+    let wide: f32 = widths.iter().map(|(button, label)| button + label).sum();
     let gap = if items.len() > 5 { 14.0 } else { 22.0 };
-    let total: f32 = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
-    let mut x = footer.center().x - total / 2.0;
+    // Long names of buttons leave less room between them.
+    let gap = ((footer.width() - 24.0 - wide) / spaces.max(1.0)).clamp(8.0, gap);
+    let mut x = footer.center().x - (wide + gap * spaces) / 2.0;
     let y = footer.center().y;
-    for ((button, color, label), width) in items.iter().zip(widths) {
-        let center = Pos2::new(x + 11.0, y);
-        if *button == "L" {
-            painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
-            painter.circle_filled(center, 4.0, MUTED);
-        } else if *button == "R" {
-            // The other stick, with its letter.
-            painter.circle_stroke(center, 10.0, Stroke::new(1.6_f32, MUTED));
-            let font = theme::heavy(10.0);
-            painter.text(center, Align2::CENTER_CENTER, "R", font, MUTED);
-        } else if *button == "DL" {
-            // The d-pad, with its left arm lit.
-            let arm = |dx: f32, dy: f32| {
-                Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::splat(6.5))
-            };
-            for (dx, dy) in [(0.0, -6.5), (0.0, 6.5), (6.5, 0.0), (0.0, 0.0)] {
-                painter.rect_filled(arm(dx, dy), CornerRadius::same(1), FAINT);
-            }
-            painter.rect_filled(arm(-6.5, 0.0), CornerRadius::same(1), TEXT);
-        } else if matches!(*button, "→" | "←") {
-            painter.circle_filled(center, 11.0, *color);
-            let ink = Stroke::new(1.8_f32, Color32::from_rgb(12, 14, 18));
-            let way = if *button == "→" { 1.0 } else { -1.0 };
-            let tip = center + Vec2::new(5.0 * way, 0.0);
-            painter.line_segment([center - Vec2::new(5.0 * way, 0.0), tip], ink);
-            for dy in [-3.5, 3.5] {
-                painter.line_segment([tip, tip + Vec2::new(-3.5 * way, dy)], ink);
-            }
-        } else if *button == "VIEW" {
-            // The two windows on the button.
-            painter.circle_filled(center, 11.0, *color);
-            let ink = Stroke::new(1.6_f32, Color32::from_rgb(12, 14, 18));
-            for (dx, dy) in [(-1.8, -1.8), (1.8, 1.8)] {
-                let window =
-                    Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::new(7.5, 6.5));
-                painter.rect_filled(window, CornerRadius::same(1), *color);
-                painter.rect_stroke(window, CornerRadius::same(1), ink, StrokeKind::Middle);
-            }
-        } else if *button == "MENU" {
-            painter.circle_filled(center, 11.0, *color);
-            let ink = Stroke::new(1.6_f32, Color32::from_rgb(12, 14, 18));
-            for dy in [-3.5, 0.0, 3.5] {
-                let line = [center + Vec2::new(-4.5, dy), center + Vec2::new(4.5, dy)];
-                painter.line_segment(line, ink);
-            }
-        } else {
-            painter.circle_filled(center, 11.0, *color);
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                *button,
-                theme::heavy(12.0),
-                Color32::from_rgb(12, 14, 18),
-            );
-        }
+    for ((button, color, label), (cap, text)) in items.into_iter().zip(widths) {
+        glyphs::token(painter, Pos2::new(x, y), button, *color);
         painter.text(
-            Pos2::new(x + 30.0, y),
+            Pos2::new(x + cap, y),
             Align2::LEFT_CENTER,
             *label,
-            theme::semibold(13.0),
+            font.clone(),
             MUTED,
         );
-        x += width + gap;
+        x += cap + text + gap;
     }
 }
 

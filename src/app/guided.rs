@@ -96,11 +96,21 @@ impl Default for Guided {
 impl TesterApp {
     fn step_done(&self, step: Step) -> bool {
         let s = &self.state;
+        // What the pad does not have needs no testing.
+        let face = crate::pads::active();
+        let sticks = || {
+            [&s.left, &s.right]
+                .into_iter()
+                .take(usize::from(face.sticks()))
+        };
         match step {
-            Step::Buttons => s.seen.len() == Control::ALL.len(),
-            Step::Triggers => s.lt.full_travel && s.rt.full_travel,
-            Step::Sticks => s.left.weak_sectors().is_some() && s.right.weak_sectors().is_some(),
-            Step::Rest => s.left.rest_offset.is_some() && s.right.rest_offset.is_some(),
+            Step::Buttons => s.seen.len() == face.controls().len(),
+            Step::Triggers => {
+                (s.lt.full_travel || !face.has(Control::Lt))
+                    && (s.rt.full_travel || !face.has(Control::Rt))
+            }
+            Step::Sticks => sticks().all(|a| a.weak_sectors().is_some()),
+            Step::Rest => sticks().all(|a| a.rest_offset.is_some()),
             Step::Rumble => self.guided.felt.is_some(),
             Step::Report => true,
         }
@@ -284,16 +294,17 @@ impl TesterApp {
         let now = Instant::now();
         match step {
             Step::Buttons => {
-                let next = Control::ALL
-                    .iter()
-                    .copied()
+                let face = crate::pads::active();
+                let next = face
+                    .controls()
+                    .into_iter()
                     .find(|c| !self.state.seen.contains(c));
                 let art =
                     Rect::from_min_size(body.min, Vec2::new(body.width(), body.height() - 50.0));
                 draw::controller(ui.painter(), art, &self.state, next, now);
                 ui.allocate_rect(art, Sense::hover());
                 ui.horizontal_wrapped(|ui| {
-                    for control in Control::ALL {
+                    for control in face.controls() {
                         let seen = self.state.seen.contains(&control);
                         let (fill, color) = if seen {
                             (GREEN.gamma_multiply(0.16), GREEN)
@@ -306,7 +317,7 @@ impl TesterApp {
                         ui.painter().text(
                             rect.center(),
                             Align2::CENTER_CENTER,
-                            control.label(),
+                            face.printed(control),
                             theme::semibold(11.5),
                             color,
                         );
@@ -315,7 +326,14 @@ impl TesterApp {
             }
             Step::Triggers => {
                 ui.add_space(body.height() * 0.15);
-                for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
+                for (control, trigger) in
+                    [(Control::Lt, self.state.lt), (Control::Rt, self.state.rt)]
+                {
+                    let face = crate::pads::active();
+                    if !face.has(control) {
+                        continue;
+                    }
+                    let label = face.printed(control);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(label).font(theme::heavy(22.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -361,6 +379,7 @@ impl TesterApp {
                 ]
                 .iter()
                 .enumerate()
+                .take(usize::from(crate::pads::active().sticks()))
                 {
                     let analyzer = if i == 0 {
                         &self.state.left
