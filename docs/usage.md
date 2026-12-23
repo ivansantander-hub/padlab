@@ -10,7 +10,7 @@ time since the last key or mouse event while the pad is quiet. Trackpad and mous
 apart by what is plugged in (and, with both, by trackpad touches). Time is active time: the
 pause after an input belongs to its device for at most 10 seconds, so a brief touch while
 reading or in a call counts for seconds, not minutes; pointer twitches under 3 px are ignored.
-Voice is the time Claude's voice is on (Y, or dictating with X) plus macOS Dictation when X starts it, which counts
+Voice is the time Claude's voice is on (Y) plus macOS Dictation when Y starts it, which counts
 while macOS itself is recording: a call or another app with the microphone open does not count (only
 who records is read, never the sound). Voice stops counting after five minutes without touching
 anything, and nothing counts while the screen is locked. It shows the split, **hand switches per hour** between keyboard and

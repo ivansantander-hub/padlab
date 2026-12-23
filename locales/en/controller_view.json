@@ -1,7 +1,7 @@
 {
   "hint_click": "Held while you hold the button, so you can drag.",
   "hint_voice_toggle": "One press starts holding Space (Claude Code voice listens) and the next lets go.",
-  "hint_dictation": "Writes what you say in any app: {X} starts, {X} again writes it and {B} cancels.",
+  "hint_dictation": "Writes what you say in any app. The same button starts and ends, {A} also sends it and {B} cancels.",
   "hint_voice_control": "Turns macOS Voice Control on or off (Opt+Cmd+F5).",
   "hint_jump_mode": "The d-pad jumps between buttons and links; {A} clicks and {B} exits.",
   "hint_app_switch": "One press goes back to the previous app.",
