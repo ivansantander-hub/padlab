@@ -133,6 +133,10 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "panel",
     "agents",
     "history",
+    "changes",
+    "console",
+    "status",
+    "page",
     "commands",
     "shot",
 );

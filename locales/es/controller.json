@@ -43,5 +43,15 @@
   "preview_dictation": "Hola, te escribo para contarte que ya quedó lista la nueva versión y que mañana la revisamos juntos.",
   "went_back": "Listo.",
   "message_lost": "Claude no tiene ese mensaje en su lista. No cambié nada.",
-  "not_back": "No pude volver a ese mensaje. Prueba en su terminal."
+  "not_back": "No pude volver a ese mensaje. Prueba en su terminal.",
+  "mode_set": "Modo de permisos: {mode}.",
+  "mode_not_offered": "Claude no ofrece aquí el modo {mode}.",
+  "no_changes": "No hay cambios: todo está guardado y subido a la rama principal.",
+  "not_run": "No se pudo ejecutar: {error}",
+  "copied_chat": "Conversación copiada. Se abre la copia.",
+  "not_copied_chat": "Claude no copió la conversación.",
+  "not_pinned": "No se pudo fijar: {error}",
+  "run_passed": "Terminó bien: {command}",
+  "run_failed": "Falló: {command}",
+  "reading_changes": "Leyendo los cambios…"
 }

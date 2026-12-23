@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::claude_hooks::{Message, Origin, Reply};
+use crate::status::Pull;
 use crate::talk::Place;
 
 /// How long A must be held to approve something risky or not shown in full.
@@ -263,6 +264,12 @@ pub struct Session {
     /// Subagents running now.
     agents: Vec<String>,
     pub origin: Origin,
+    /// The folder it works in now.
+    pub cwd: PathBuf,
+    /// It stays at the top, and Claude Code keeps it running.
+    pub pinned: bool,
+    /// The pull requests it opened or worked on, the last one first.
+    pub pulls: Vec<Pull>,
 }
 
 /// Claude marks a forked session with a sign the font does not have.
@@ -324,6 +331,8 @@ pub struct Listed {
     /// Its turn ended, but a command it started still runs.
     pub background: bool,
     pub updated: u64,
+    pub pinned: bool,
+    pub pulls: Vec<Pull>,
 }
 
 /// A background session, which `claude attach` opens in any terminal.
@@ -411,6 +420,8 @@ impl Listed {
                 .as_u64()
                 .or_else(|| v["updatedAt"].as_u64())
                 .unwrap_or_default(),
+            pinned: false,
+            pulls: Vec::new(),
         })
     }
 }
@@ -430,7 +441,15 @@ fn registry_in(dirs: &[PathBuf]) -> Vec<Listed> {
         let files = std::fs::read_dir(dir.join("sessions")).ok()?;
         let paths = files.flatten().map(|f| f.path());
         let json = paths.filter(|p| p.extension().is_some_and(|e| e == "json"));
-        let list = json.filter_map(|p| Listed::read(&std::fs::read_to_string(p).ok()?, dir));
+        let pinned = crate::status::pinned(dir);
+        let list = json.filter_map(|p| {
+            let mut listed = Listed::read(&std::fs::read_to_string(p).ok()?, dir)?;
+            if let Some(job) = &listed.job {
+                listed.pinned = pinned.contains(&job.id);
+                listed.pulls = crate::status::pulls(dir, &job.id);
+            }
+            Some(listed)
+        });
         Some(list.collect::<Vec<_>>())
     };
     dirs.iter()
@@ -595,6 +614,9 @@ impl Board {
             session.pid = l.pid;
             session.config.clone_from(&l.config);
             session.folder = folder_of(&l.cwd);
+            session.cwd = PathBuf::from(&l.cwd);
+            session.pinned = l.pinned;
+            session.pulls.clone_from(&l.pulls);
             session.job = l.job.clone();
             session.background = l.background;
             session.name = one_line(&l.name);
@@ -628,6 +650,7 @@ impl Board {
             !(s.job.is_some()
                 && s.state() == State::Idle
                 && !s.background
+                && !s.pinned
                 && now.saturating_sub(s.since) > FORGET_IDLE_MS)
         });
         answered
@@ -707,13 +730,14 @@ impl Panel {
     pub fn open(board: &Board, account: Option<PathBuf>, now: Instant) -> Panel {
         let of = |s: &&Session| account.as_ref().is_none_or(|a| s.config == *a);
         let mut list: Vec<&Session> = board.sessions.iter().filter(of).collect();
-        // What waits for you first (longest first), then what finished, then the rest.
+        // What waits for you first (longest first), what you pinned, what finished, then the rest.
         list.sort_by_key(|s| {
             let rank = match s.state() {
                 State::Waiting => 0,
-                State::Done => 1,
-                State::Working => 2,
-                State::Idle => 3,
+                _ if s.pinned => 1,
+                State::Done => 2,
+                State::Working => 3,
+                State::Idle => 4,
             };
             let recent_first = matches!(s.state(), State::Done | State::Idle);
             (
@@ -1088,6 +1112,8 @@ mod tests {
             state,
             background: false,
             updated,
+            pinned: false,
+            pulls: Vec::new(),
         }
     }
 

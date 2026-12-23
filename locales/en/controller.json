@@ -43,5 +43,15 @@
   "preview_dictation": "Hi, I am writing to tell you that the new version is ready and that we will review it together tomorrow.",
   "went_back": "Done.",
   "message_lost": "Claude does not list that message. Nothing changed.",
-  "not_back": "Could not go back to that message. Try its terminal."
+  "not_back": "Could not go back to that message. Try its terminal.",
+  "mode_set": "Permission mode: {mode}.",
+  "mode_not_offered": "Claude does not offer the {mode} mode here.",
+  "no_changes": "No changes: everything is committed and in the main branch.",
+  "not_run": "Could not run it: {error}",
+  "copied_chat": "Conversation copied. Opening the copy.",
+  "not_copied_chat": "Claude did not copy the conversation.",
+  "not_pinned": "Could not pin it: {error}",
+  "run_passed": "Went well: {command}",
+  "run_failed": "Failed: {command}",
+  "reading_changes": "Reading the changes…"
 }

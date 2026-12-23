@@ -561,7 +561,7 @@ pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io:
         if !before.text.is_empty() {
             return Ok(Typed::Draft);
         }
-        terminal.file.write_all(&pasted(text))?;
+        terminal.file.write_all(&written(text))?;
         if settles(&|p| !p.text.is_empty(), OPENING).is_none() {
             return Ok(Typed::Busy);
         }
@@ -671,6 +671,53 @@ pub fn press(place: &Place, key: &[u8]) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         let _ = (place, key);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Changes what Claude may do without asking, as Shift+Tab does: one step at a time until it is the
+/// one wanted. Returns the one it ends with: not all are offered everywhere.
+pub fn set_mode(
+    place: &Place,
+    wanted: crate::status::Mode,
+) -> std::io::Result<crate::status::Mode> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+
+        let (mut terminal, screen) = open(place)?;
+        let read = || {
+            let screen = screen.lock().ok()?;
+            let screen = screen.screen();
+            // Not what a message says: it is under the prompt.
+            Prompt::read(screen)?;
+            let rows: Vec<String> = screen.rows(0, screen.size().1).collect();
+            let mut rows = rows.iter().rev().filter(|r| !r.trim().is_empty()).take(3);
+            rows.find_map(|r| crate::status::Mode::read(r))
+        };
+        if !until(OPENING, &|| read().is_some()) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        let first = read();
+        let mut now = first;
+        while now != Some(wanted) {
+            terminal.file.write_all(b"\x1b[Z")?;
+            let before = now;
+            until(Duration::from_secs(2), &|| {
+                read().is_some_and(|m| Some(m) != before)
+            });
+            now = read();
+            if now == first || now == before {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        now.ok_or_else(|| std::io::ErrorKind::TimedOut.into())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (place, wanted);
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }

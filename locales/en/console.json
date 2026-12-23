@@ -1,0 +1,13 @@
+{
+  "git_status": "What is not committed",
+  "git_log": "The last commits",
+  "git_fetch": "Bring what is new without touching your files",
+  "git_pull": "Bring what is new and catch up",
+  "git_push": "Upload your changes",
+  "tests": "The tests",
+  "lint": "Check the code",
+  "build": "Build",
+  "told_failed": "I ran `{command}` and it failed (code {code}):",
+  "told_stopped": "I ran `{command}` and stopped it before it finished:",
+  "told_passed": "I ran `{command}` and it went well:"
+}
