@@ -261,6 +261,19 @@ pub fn sample_question() -> Menu {
     menu
 }
 
+/// What Claude asks the first time in a folder, for the sample.
+pub const TRUST: &str = "▔▔▔▔▔▔▔▔
+ \x1b[1mTrust this folder?\x1b[0m
+
+ /work/web-shop
+
+ \x1b[2mFiles here can run code without asking.\x1b[0m
+
+ \x1b[38;5;153m❯ No, exit\x1b[0m
+   Yes, I trust this folder
+
+ \x1b[2menter to confirm · esc to cancel\x1b[0m";
+
 /// A screen of `/usage`, for the sample.
 pub const SAMPLE: &str = "▔▔▔▔▔▔▔▔
   Settings  Status   Config   \x1b[7m Usage \x1b[0m   Stats
