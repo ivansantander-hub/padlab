@@ -23,5 +23,12 @@
   "message_gone": "The conversation changed. Open the list again.",
   "sample_message_waits": "And check the confirmation email too",
   "sample_message_here": "Find out why paying by card fails",
-  "sample_message_before": "Add a page of frequent questions"
+  "sample_message_before": "Add a page of frequent questions",
+  "pinned": "Pinned: it stays at the top of the list.",
+  "unpinned": "No longer pinned.",
+  "asked_there": "Asked in “{name}”.",
+  "sample_words": "sales report",
+  "sample_task": "Check whether the tests passed",
+  "sample_task_when": "Every day at 7:03 AM",
+  "sample_aside": "What is the difference between a session and a token?"
 }

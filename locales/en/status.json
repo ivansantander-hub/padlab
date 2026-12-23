@@ -1,0 +1,22 @@
+{
+  "manual": "Manual",
+  "edits": "Accept edits",
+  "plan": "Plan",
+  "auto": "Auto",
+  "bypass": "No permissions",
+  "manual_note": "Asks before editing or running.",
+  "edits_note": "Edits without asking; asks before commands.",
+  "plan_note": "Looks into it and proposes, without changing anything.",
+  "auto_note": "Decides alone and stops at what is dangerous.",
+  "low": "low",
+  "medium": "medium",
+  "high": "high",
+  "xhigh": "very high",
+  "max": "maximum",
+  "auto_effort": "automatic",
+  "checks_running": "checks running",
+  "checks_passed": "checks passed",
+  "checks_failed": "checks failed",
+  "merged": "merged",
+  "closed": "closed"
+}

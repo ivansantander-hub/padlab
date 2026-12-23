@@ -23,5 +23,12 @@
   "message_gone": "La conversación cambió. Abre la lista otra vez.",
   "sample_message_waits": "Y revisa también el correo de confirmación",
   "sample_message_here": "Revisa por qué falla el pago con tarjeta",
-  "sample_message_before": "Agrega una página de preguntas frecuentes"
+  "sample_message_before": "Agrega una página de preguntas frecuentes",
+  "pinned": "Fijada: queda arriba en la lista.",
+  "unpinned": "Ya no está fijada.",
+  "asked_there": "Se lo pedí a «{name}».",
+  "sample_words": "reporte de ventas",
+  "sample_task": "Revisa si las pruebas pasaron",
+  "sample_task_when": "Every day at 7:03 AM",
+  "sample_aside": "¿Qué diferencia hay entre una sesión y un token?"
 }
