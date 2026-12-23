@@ -17,10 +17,20 @@ These rules apply to every change in this repository, by people or agents.
     default. `cargo test` fails on a missing key, a key used in code that does not exist, or
     mismatched placeholders.
   - Never store a translated text in data that outlives a frame (settings, profiles, cached
-    lists): store an English id and translate when drawing, so switching language (footer
+    lists): store an English id and translate when drawing, so switching language (sidebar
     ES · EN, key L) changes everything at once.
   - Button names on the pad (A, B, X, Y, LB, LT…), product names (PadLab, Claude, Orca) and
     units stay as they are in every language.
+
+## It looks like a native Mac app
+
+Read [docs/design.md](docs/design.md) before changing the interface. In short:
+
+- Floating panels are drawn with `glass::card`, each in a window with a title of its own; content is
+  never on glass.
+- Colors only from `src/ui/theme.rs`, controls from `src/ui/widgets.rs`, icons with `symbol`.
+- Titles as sentences, not in capitals; `theme::mono` only for code.
+- The three systems build in CI: gate macOS code with `cfg` and give the others a plain version.
 
 ## Never break the working app
 
@@ -28,8 +38,11 @@ These rules apply to every change in this repository, by people or agents.
 - Settings files the app already wrote keep working: renamed files or keys are read from the
   old name as a fallback (see `Config::load` in `src/controller.rs`).
 - Install with `./scripts/macos-bundle.sh`. To restart the running app, stop only its pid
-  (`pgrep -f "PadLab.app/Contents/MacOS/padlab --background"`), never `pkill -x padlab`: that
+  (`pgrep -f "PadLab.app/Contents/MacOS/padlab( --background)?$"`), never `pkill -x padlab`: that
   also kills the wake daemon.
 - Orca is an optional add-on: every Orca feature degrades silently when Orca is missing.
 - Check UI changes on screen (`padlab --picker`, `--picker-open`, `--picker-letters`, `--hud`,
-  `--jump`, `--tab=…`) in both languages before calling them done.
+  `--jump`, `--panel=…`, `--tab=…`) in both languages before calling them done. Add `--still` while
+  someone is using the Mac: without it a second PadLab also acts on the pad and takes the focus.
+- A change in what the app does or shows updates its documentation, and its screenshot, in the same
+  pull request.

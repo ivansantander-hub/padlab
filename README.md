@@ -14,7 +14,7 @@ switcher, jump-to-click and Claude Code voice.
 ![Rust](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
 ![macOS](https://img.shields.io/badge/macOS-only-black?logo=apple)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
-![Languages](https://img.shields.io/badge/UI-Español%20·%20English-8b5cf6)
+![Languages](https://img.shields.io/badge/UI-Español%20·%20English-007aff)
 
 <img src="docs/screenshots/live.png" width="860" alt="PadLab live view">
 
@@ -75,6 +75,7 @@ Run from source:
 ```bash
 cargo run --release                                  # the tester
 cargo run --release -- --demo --tab=precision        # simulated pad (live|precision|rumble|guided|controller|usage)
+cargo run --release -- --still --panel=agents       # look at the interface without using the pad
 cargo run --release -- probe                         # raw axis ranges and the declared USB rate
 cargo test                                           # unit tests, i18n checks included
 ```
@@ -96,9 +97,16 @@ mode, dictation, pausing media, the usage tab and the menu bar are macOS only. L
 Keyboard shortcuts in the app: `1`–`6` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
 report · `L` language.
 
+## Design
+
+On a Mac PadLab looks like the system's own apps: panels of real Liquid Glass (macOS 26 or later;
+the older translucent material before), a translucent sidebar, San Francisco, SF Symbols and the
+accent color you chose. It is always dark for now. On Windows and Linux it draws solid cards.
+Materials, colors, type and controls: **[docs/design.md](docs/design.md)**.
+
 ## Languages
 
-Spanish (default) and English — **ES · EN** at the bottom right or `L` switches every text,
+Spanish (default) and English — **ES · EN** at the bottom of the sidebar or `L` switches every text,
 the menu bar included. Texts live in `locales/<lang>/<module>.json` and are read with
 `t!("module.key")`; the code is English only, and `cargo test` checks both languages stay in sync.
 Contributor and agent rules: [CLAUDE.md](CLAUDE.md).
@@ -111,5 +119,5 @@ macOS' own Xbox driver binds the pad but never sends it, so the pad shows up and
 
 ## License
 
-Code: MIT. Fonts: Inter and JetBrains Mono under the SIL Open Font License
+Code: MIT. Bundled fonts: Inter and JetBrains Mono under the SIL Open Font License
 (`assets/fonts/OFL-*.txt`). The icon is drawn by `scripts/make-icon.swift`.

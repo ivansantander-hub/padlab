@@ -1,4 +1,4 @@
-//! The window: header (identity, tabs, health), and the Live, Precision and Rumble views.
+//! The window: sidebar, toolbar (section, pad, health), and the Live, Precision and Rumble views.
 
 use std::time::{Duration, Instant};
 
@@ -9,8 +9,9 @@ use gilrs::Gilrs;
 
 use crate::input::{Control, Demo, EventKind, InputState, poll_gilrs, raw_gilrs};
 use crate::rumble::{Capabilities, Motor, Rumble, Segment, pattern_length};
+use crate::ui::symbols::symbol;
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BG, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BG, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL, accent,
 };
 use crate::ui::{draw, widgets};
 
@@ -19,6 +20,7 @@ const GUTTER: f32 = 16.0;
 mod activity_view;
 mod chat_view;
 mod controller_view;
+mod glass;
 mod guided;
 mod panel_view;
 mod pictures;
@@ -41,7 +43,22 @@ enum Tab {
     Usage,
 }
 
-/// The tabs, in header order (keys 1–6 follow it).
+/// The main window's measures, those of the system's own apps.
+const SIDEBAR: f32 = 212.0;
+const SIDEBAR_PAD: f32 = 10.0;
+const SIDEBAR_ROW: f32 = 30.0;
+const TOOLBAR: f32 = 52.0;
+const MARGIN: f32 = 20.0;
+/// The height of the triggers' card in the live view.
+const TRIGGERS: f32 = 162.0;
+/// On macOS the sidebar shows the system's material, which is under the drawing.
+const SIDEBAR_FILL: Color32 = if cfg!(target_os = "macos") {
+    Color32::TRANSPARENT
+} else {
+    theme::PANEL
+};
+
+/// The tabs, in sidebar order (keys 1–6 follow it).
 const TABS: [Tab; 6] = [
     Tab::Live,
     Tab::Precision,
@@ -61,6 +78,18 @@ impl Tab {
             Self::Guided => t!("app.tab_guided"),
             Self::Controller => t!("app.tab_controller"),
             Self::Usage => t!("app.tab_usage"),
+        }
+    }
+
+    /// Its icon in the sidebar (an SF Symbol).
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Live => "gamecontroller",
+            Self::Precision => "scope",
+            Self::Rumble => "waveform",
+            Self::Guided => "stethoscope",
+            Self::Controller => "keyboard",
+            Self::Usage => "chart.bar",
         }
     }
 }
@@ -323,7 +352,7 @@ fn health_color(score: f32) -> Color32 {
     } else if score >= 0.45 {
         AMBER
     } else {
-        ACCENT
+        accent()
     }
 }
 
@@ -338,6 +367,10 @@ fn place(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
 
 impl TesterApp {
     fn new(cc: &eframe::CreationContext<'_>, demo: bool, tab: Tab) -> Self {
+        #[cfg(target_os = "macos")]
+        if let Some(color) = glass::accent() {
+            theme::set_accent(color);
+        }
         theme::install(&cc.egui_ctx);
         let mut state = InputState::new();
         let gilrs = raw_gilrs();
@@ -421,7 +454,7 @@ impl TesterApp {
             spaces: spaces::Spaces::default(),
             #[cfg(target_os = "macos")]
             tray: {
-                tray::opaque_window(cc, BG);
+                glass::main_window(cc);
                 let tray = tray::Tray::new(&cc.egui_ctx);
                 if tray.is_some() && std::env::args().any(|a| a == "--background") {
                     tray::set_dock_icon(false);
@@ -503,7 +536,7 @@ impl TesterApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
         // Typing in a field or editing a button must not trigger the app's own shortcuts.
-        if self.map_edit.is_some() || ctx.wants_keyboard_input() {
+        if self.map_edit.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
@@ -544,36 +577,91 @@ impl TesterApp {
         }
     }
 
-    fn footer(&self, ui: &mut Ui) {
+    /// The window's sidebar: where to go, and at the bottom the keys, the version and the language.
+    fn sidebar(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
-        ui.painter().line_segment(
-            [rect.left_top(), rect.right_top()],
-            Stroke::new(1.0_f32, BORDER),
-        );
-        let hints = t!("app.footer_hints");
-        ui.painter().text(
-            Pos2::new(rect.left() + 24.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            hints,
-            theme::regular(12.0),
-            FAINT,
-        );
+        let painter = ui.painter().clone();
+        let left = rect.left() + SIDEBAR_PAD;
+        let mut y = rect.top() + TOOLBAR + 6.0;
+        for (i, tab) in TABS.into_iter().enumerate() {
+            if let Some(heading) = match i {
+                0 => Some(t!("app.sidebar_pad")),
+                4 => Some(t!("app.sidebar_mac")),
+                _ => None,
+            } {
+                if i > 0 {
+                    y += 14.0;
+                }
+                painter.text(
+                    Pos2::new(left + 8.0, y + 10.0),
+                    Align2::LEFT_CENTER,
+                    heading,
+                    theme::semibold(11.0),
+                    FAINT,
+                );
+                y += 24.0;
+            }
+            let row = Rect::from_min_max(
+                Pos2::new(left, y),
+                Pos2::new(rect.right() - SIDEBAR_PAD, y + SIDEBAR_ROW),
+            );
+            let response = ui.interact(row, egui::Id::unique(("sidebar", i)), Sense::click());
+            let on = self.tab == tab;
+            if on {
+                painter.rect_filled(row, 8.0, PANEL_HI);
+            }
+            let icon = Pos2::new(row.left() + 20.0, row.center().y);
+            let drawn = symbol(&painter, tab.symbol(), icon, 14.0, accent());
+            painter.text(
+                Pos2::new(row.left() + if drawn { 38.0 } else { 12.0 }, row.center().y),
+                Align2::LEFT_CENTER,
+                tab.label(),
+                theme::regular(13.5),
+                TEXT,
+            );
+            if response.clicked() {
+                self.tab = tab;
+            }
+            y = row.bottom() + 2.0;
+        }
+
+        let foot = Pos2::new(left + 8.0, rect.bottom() - 22.0);
         let mode = if self.demo.is_some() {
-            t!("app.footer_demo_mode")
+            t!("app.sidebar_demo_mode")
         } else {
-            t!("app.footer_raw_input")
+            t!("app.sidebar_raw_input")
         };
-        let version = ui.painter().text(
-            Pos2::new(rect.right() - 24.0, rect.center().y),
-            Align2::RIGHT_CENTER,
+        painter.text(
+            foot,
+            Align2::LEFT_CENTER,
             format!("v{} · {mode}", env!("CARGO_PKG_VERSION")),
-            theme::mono(11.5),
+            theme::regular(11.0),
             FAINT,
         );
-        self.language_switch(ui, Pos2::new(version.left() - 18.0, rect.center().y));
+        self.language_switch(ui, Pos2::new(rect.right() - SIDEBAR_PAD, foot.y));
+        let mut y = foot.y - 26.0;
+        for hint in t!("app.sidebar_hints").split('·').rev() {
+            let hint = hint.trim();
+            let (key, what) = hint.split_once(' ').unwrap_or((hint, ""));
+            painter.text(
+                Pos2::new(foot.x, y),
+                Align2::LEFT_CENTER,
+                key,
+                theme::semibold(11.0),
+                MUTED,
+            );
+            painter.text(
+                Pos2::new(foot.x + 50.0, y),
+                Align2::LEFT_CENTER,
+                what,
+                theme::regular(11.0),
+                FAINT,
+            );
+            y -= 18.0;
+        }
     }
 
-    /// ES · EN at the right of the footer (L switches too): the language of every text.
+    /// ES · EN at the bottom of the sidebar (L switches too): the language of every text.
     fn language_switch(&self, ui: &mut Ui, right_center: Pos2) {
         let mut right = right_center.x;
         for lang in crate::i18n::Lang::ALL.into_iter().rev() {
@@ -592,13 +680,13 @@ impl TesterApp {
             let response = ui
                 .interact(
                     chip,
-                    egui::Id::new(("language", lang.code())),
+                    egui::Id::unique(("language", lang.code())),
                     Sense::click(),
                 )
                 .on_hover_text(lang.name());
             if on {
                 ui.painter()
-                    .rect_filled(chip, 6.0, ACCENT.gamma_multiply(0.35));
+                    .rect_filled(chip, 6.0, accent().gamma_multiply(0.35));
             } else if response.hovered() {
                 ui.painter().rect_filled(chip, 6.0, PANEL_HI);
             }
@@ -617,7 +705,7 @@ impl TesterApp {
         if self.toasts.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::new("toasts"))
+        egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-24.0, -52.0))
             .interactable(false)
             .show(ctx, |ui| {
@@ -626,7 +714,7 @@ impl TesterApp {
                     let alpha = (age / 0.2).min(1.0) * ((3.2 - age) / 0.4).clamp(0.0, 1.0);
                     ui.multiply_opacity(alpha);
                     egui::Frame::new()
-                        .fill(PANEL_HI)
+                        .fill(theme::PANEL)
                         .stroke(Stroke::new(1.0_f32, if toast.ok { BORDER } else { RED }))
                         .corner_radius(egui::CornerRadius::same(12))
                         .inner_margin(egui::Margin::symmetric(16, 12))
@@ -694,62 +782,23 @@ impl TesterApp {
         }
     }
 
+    /// The toolbar: the section's name and the state of the pad.
     fn header(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
         let painter = ui.painter().clone();
-        painter.line_segment(
-            [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0_f32, BORDER),
-        );
-        // Identity.
-        let mark = Rect::from_center_size(
-            Pos2::new(rect.left() + 46.0, rect.center().y),
-            Vec2::splat(38.0),
-        );
-        painter.rect_filled(mark, 11.0, ACCENT);
-        painter.circle_filled(mark.center() + Vec2::new(-7.0, 2.0), 7.0, Color32::WHITE);
-        painter.circle_filled(mark.center() + Vec2::new(7.0, 2.0), 7.0, Color32::WHITE);
-        painter.rect_filled(
-            Rect::from_center_size(mark.center() + Vec2::new(0.0, -1.0), Vec2::new(22.0, 10.0)),
-            5.0,
-            Color32::WHITE,
-        );
-        painter.circle_filled(mark.center() + Vec2::new(-7.0, 1.0), 2.2, ACCENT);
-        painter.circle_filled(mark.center() + Vec2::new(7.0, 1.0), 2.2, ACCENT);
-        painter.text(
-            Pos2::new(mark.right() + 14.0, rect.center().y - 9.0),
+        let title = painter.text(
+            Pos2::new(rect.left() + MARGIN, rect.center().y),
             Align2::LEFT_CENTER,
-            "PadLab",
-            theme::heavy(18.0),
+            self.tab.label(),
+            theme::heavy(17.0),
             TEXT,
         );
-        painter.text(
-            Pos2::new(mark.right() + 14.0, rect.center().y + 11.0),
-            Align2::LEFT_CENTER,
-            t!("app.tagline"),
-            theme::regular(12.5),
-            MUTED,
-        );
-
-        // Tabs, after the identity.
-        let tabs_width = 540.0;
-        let tabs = Rect::from_min_size(
-            Pos2::new(rect.left() + 300.0, rect.center().y - 18.0),
-            Vec2::new(tabs_width, 36.0),
-        );
-        place(ui, tabs, |ui| {
-            let selected = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
-            let labels: Vec<&str> = TABS.iter().map(|t| t.label()).collect();
-            if let Some(i) = widgets::segmented(ui, &labels, selected, tabs_width) {
-                self.tab = TABS[i];
-            }
-        });
 
         // Status, right aligned.
         let (score, checks) = health(&self.state);
         let right = Rect::from_min_max(
-            Pos2::new(tabs.right() + 20.0, rect.top()),
-            Pos2::new(rect.right() - 24.0, rect.bottom()),
+            Pos2::new(title.right() + 20.0, rect.top()),
+            Pos2::new(rect.right() - MARGIN, rect.bottom()),
         );
         ui.scope_builder(
             UiBuilder::new()
@@ -760,7 +809,7 @@ impl TesterApp {
                     .scope(|ui| {
                         widgets::ring(
                             ui,
-                            50.0,
+                            36.0,
                             score,
                             health_color(score),
                             &format!("{}", (score * 100.0).round()),
@@ -794,12 +843,12 @@ impl TesterApp {
                     Vec2::new(92.0, 50.0),
                     egui::Layout::top_down(egui::Align::Max),
                     |ui| {
-                        ui.add_space(8.0);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add_space(9.0);
                         ui.label(
                             RichText::new(t!("app.health_heading"))
-                                .font(theme::semibold(10.5))
-                                .color(MUTED)
-                                .extra_letter_spacing(1.2),
+                                .font(theme::semibold(11.5))
+                                .color(MUTED),
                         );
                         let (text, color) = if failed > 0 {
                             (t!("app.health_failed_count", count = failed), RED)
@@ -868,7 +917,7 @@ impl TesterApp {
                                 ui,
                                 t!("app.try_simulated_pad"),
                                 Vec2::new(260.0, 42.0),
-                                ACCENT,
+                                accent(),
                             )
                             .clicked()
                             {
@@ -906,7 +955,7 @@ impl TesterApp {
 
         let buttons = Rect::from_min_size(
             Pos2::new(main.right() + GUTTER, area.top()),
-            Vec2::new(side, top_h - 150.0 - GUTTER),
+            Vec2::new(side, top_h - TRIGGERS - GUTTER),
         );
         place(ui, buttons, |ui| {
             widgets::card(ui, buttons.size(), t!("app.card_button_test"), |ui| {
@@ -925,7 +974,7 @@ impl TesterApp {
                     ui.available_width(),
                     seen as f32 / total as f32,
                     None,
-                    if seen == total { GREEN } else { ACCENT },
+                    if seen == total { GREEN } else { accent() },
                 );
                 ui.add_space(6.0);
                 let chip_w = (ui.available_width() - 3.0 * 8.0) / 4.0;
@@ -938,7 +987,7 @@ impl TesterApp {
                             let pressed = self.state.pressed.contains(control);
                             let seen = self.state.seen.contains(control);
                             let (fill, text) = if pressed {
-                                (ACCENT, Color32::WHITE)
+                                (accent(), Color32::WHITE)
                             } else if seen {
                                 (GREEN.gamma_multiply(0.16), GREEN)
                             } else {
@@ -966,7 +1015,7 @@ impl TesterApp {
                                     rect.right_top() + Vec2::new(-5.0, 4.0),
                                     Align2::RIGHT_TOP,
                                     format!("{count}"),
-                                    theme::mono(9.5),
+                                    theme::regular(9.5),
                                     text.gamma_multiply(0.8),
                                 );
                             }
@@ -980,7 +1029,7 @@ impl TesterApp {
 
         let triggers = Rect::from_min_size(
             Pos2::new(buttons.left(), buttons.bottom() + GUTTER),
-            Vec2::new(side, 150.0),
+            Vec2::new(side, TRIGGERS),
         );
         place(ui, triggers, |ui| {
             widgets::card(ui, triggers.size(), t!("app.card_triggers"), |ui| {
@@ -994,7 +1043,7 @@ impl TesterApp {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 RichText::new(format!("{:>3.0} %", trigger.value * 100.0))
-                                    .font(theme::mono(13.0)),
+                                    .font(theme::regular(13.0)),
                             );
                         });
                     });
@@ -1003,7 +1052,7 @@ impl TesterApp {
                         ui.available_width(),
                         trigger.value,
                         Some(trigger.peak),
-                        widgets::lerp_color(ACCENT, CYAN, trigger.value),
+                        widgets::lerp_color(accent(), CYAN, trigger.value),
                     );
                 }
             });
@@ -1030,11 +1079,11 @@ impl TesterApp {
                         let t = entry.at.duration_since(self.state.started).as_secs_f32();
                         ui.label(
                             RichText::new(format!("{:>9}", format!("+{t:.2} s")))
-                                .font(theme::mono(12.0))
+                                .font(theme::regular(12.0))
                                 .color(FAINT),
                         );
                         let (tag, color) = match entry.kind {
-                            EventKind::Button => (t!("app.event_tag_button"), ACCENT),
+                            EventKind::Button => (t!("app.event_tag_button"), accent()),
                             EventKind::System => (t!("app.event_tag_system"), CYAN),
                             EventKind::Rumble => (t!("app.event_tag_rumble"), AMBER),
                         };
@@ -1061,7 +1110,7 @@ impl TesterApp {
         let now = Instant::now();
         let mut reset = false;
         for (i, (title, color)) in [
-            (t!("app.card_left_stick"), ACCENT),
+            (t!("app.card_left_stick"), accent()),
             (t!("app.card_right_stick"), CYAN),
         ]
         .iter()
@@ -1197,7 +1246,7 @@ impl TesterApp {
                         ui.available_width(),
                         trigger.value,
                         Some(trigger.peak),
-                        widgets::lerp_color(ACCENT, CYAN, trigger.value),
+                        widgets::lerp_color(accent(), CYAN, trigger.value),
                     );
                     widgets::stat_row(
                         ui,
@@ -1242,7 +1291,7 @@ impl TesterApp {
                             || t!("app.rate_now", hz = "—"),
                             |h| t!("app.rate_now", hz = format!("{h:.0}")),
                         );
-                        ui.label(RichText::new(now).font(theme::mono(13.0)).color(MUTED));
+                        ui.label(RichText::new(now).font(theme::regular(13.0)).color(MUTED));
                     });
                 });
                 let history: Vec<f32> = self.state.rate.history.iter().copied().collect();
@@ -1305,10 +1354,9 @@ impl TesterApp {
                             .font(theme::semibold(13.0))
                             .color(MUTED),
                     );
-                    ui.add(
-                        egui::Slider::new(&mut self.strength, 0.1..=1.0)
-                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-                    );
+                    widgets::slider(ui, &mut self.strength, 0.1..=1.0, |v| {
+                        format!("{:.0} %", v * 100.0)
+                    });
                 });
                 ui.add_space(8.0);
                 let card_w = (ui.available_width() - 12.0) / 2.0;
@@ -1332,7 +1380,7 @@ impl TesterApp {
                                 12.0,
                                 Stroke::new(
                                     if selected { 2.0_f32 } else { 1.0 },
-                                    if selected { ACCENT } else { BORDER },
+                                    if selected { accent() } else { BORDER },
                                 ),
                                 StrokeKind::Inside,
                             );
@@ -1348,7 +1396,7 @@ impl TesterApp {
                                 rect.right_top() + Vec2::new(-14.0, 15.0),
                                 Align2::RIGHT_TOP,
                                 format!("{length:.2} s"),
-                                theme::mono(11.0),
+                                theme::regular(11.0),
                                 MUTED,
                             );
                             let wave = Rect::from_min_max(
@@ -1395,7 +1443,7 @@ impl TesterApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("{:.2} s", pattern_length(preset.segments)))
-                                .font(theme::mono(14.0))
+                                .font(theme::regular(14.0))
                                 .color(MUTED),
                         );
                     });
@@ -1422,7 +1470,7 @@ impl TesterApp {
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, t!("app.play"), Vec2::new(150.0, 40.0), ACCENT)
+                    if widgets::primary_button(ui, t!("app.play"), Vec2::new(150.0, 40.0), accent())
                         .clicked()
                     {
                         play = true;
@@ -1508,10 +1556,18 @@ impl eframe::App for TesterApp {
     /// The main window stays opaque (it is created transparent only so the GL surface has an alpha
     /// channel for the floating overlays, which eframe clears to transparent).
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        BG.to_normalized_gamma_f32()
+        SIDEBAR_FILL.to_normalized_gamma_f32()
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// With its window closed the app lives on in the menu bar, and its panels are drawn from the
+    /// main window's frame: egui skips that frame while the window is hidden unless asked.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         #[cfg(target_os = "macos")]
         self.menu_bar(ctx);
         self.update_input();
@@ -1593,21 +1649,23 @@ impl eframe::App for TesterApp {
             };
             self.toast(text.into(), true);
         }
-        egui::TopBottomPanel::bottom("footer")
-            .exact_height(36.0)
+        egui::Panel::left("sidebar")
+            .exact_size(SIDEBAR)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(SIDEBAR_FILL))
+            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::top("header")
+            .exact_size(TOOLBAR)
+            .show_separator_line(false)
             .frame(egui::Frame::new().fill(BG))
-            .show(ctx, |ui| self.footer(ui));
-        egui::TopBottomPanel::top("header")
-            .exact_height(78.0)
-            .frame(egui::Frame::new().fill(BG))
-            .show(ctx, |ui| self.header(ui));
+            .show(ui, |ui| self.header(ui));
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(BG)
-                    .inner_margin(egui::Margin::same(24)),
-            )
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin {
+                top: 8,
+                ..egui::Margin::same(MARGIN as i8)
+            }))
+            .show(ui, |ui| {
                 let area = ui.max_rect();
                 match self.tab {
                     Tab::Live => self.live(ui, area),
@@ -1622,6 +1680,7 @@ impl eframe::App for TesterApp {
         #[cfg(target_os = "macos")]
         {
             if self.spaces.ready() {
+                glass::forget();
                 self.draw_panels(ctx);
             }
             self.spaces.follow();
@@ -1776,8 +1835,20 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
             .with_title("PadLab")
             .with_visible(!std::env::args().any(|a| a == "--background"))
             .with_transparent(true)
-            .with_inner_size([1320.0, 880.0])
-            .with_min_inner_size([1180.0, 800.0]),
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_active(!crate::controller::Controller::still())
+            .with_inner_size([1400.0, 860.0])
+            .with_min_inner_size([1340.0, 780.0]),
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+            if crate::controller::Controller::still() {
+                builder
+                    .with_activate_ignoring_other_apps(false)
+                    .with_activation_policy(ActivationPolicy::Accessory);
+            }
+        })),
         ..Default::default()
     };
     eframe::run_native(

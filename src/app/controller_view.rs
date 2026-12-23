@@ -10,7 +10,7 @@ use crate::controller::{accessibility_granted, open_accessibility_settings};
 use crate::input::Control;
 use crate::keymap::{self, Act, Binding, KEYS, KINDS, Mod, Profile, RESERVED};
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL, accent,
 };
 use crate::ui::widgets;
 
@@ -286,7 +286,7 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
         edit.capturing = false;
     }
     let mut outcome = Outcome::Keep;
-    let modal = egui::Modal::new(egui::Id::new("map-edit")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("map-edit")).show(ctx, |ui| {
         ui.set_width(470.0);
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         let layer = if edit.layer {
@@ -468,7 +468,7 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
                     ui,
                     t!("controller_view.save"),
                     Vec2::new(120.0, 36.0),
-                    ACCENT,
+                    accent(),
                 )
                 .clicked()
                 {
@@ -564,7 +564,7 @@ impl TesterApp {
                                 ui,
                                 t!("controller_view.grant_permission"),
                                 Vec2::new(150.0, 38.0),
-                                ACCENT,
+                                accent(),
                             )
                             .clicked()
                             {
@@ -604,15 +604,12 @@ impl TesterApp {
                                 .font(theme::semibold(13.0))
                                 .color(MUTED),
                         );
-                        ui.add(
-                            egui::Slider::new(&mut config.mouse_speed, 300.0..=3000.0)
-                                .custom_formatter(|v, _| {
-                                    t!(
-                                        "controller_view.pixels_per_second",
-                                        value = format!("{v:.0}")
-                                    )
-                                }),
-                        );
+                        widgets::slider(ui, &mut config.mouse_speed, 300.0..=3000.0, |v| {
+                            t!(
+                                "controller_view.pixels_per_second",
+                                value = format!("{v:.0}")
+                            )
+                        });
                     });
                     ui.horizontal(|ui| {
                         ui.label(
@@ -620,15 +617,12 @@ impl TesterApp {
                                 .font(theme::semibold(13.0))
                                 .color(MUTED),
                         );
-                        ui.add(
-                            egui::Slider::new(&mut config.scroll_speed, 4.0..=60.0)
-                                .custom_formatter(|v, _| {
-                                    t!(
-                                        "controller_view.lines_per_second",
-                                        value = format!("{v:.0}")
-                                    )
-                                }),
-                        );
+                        widgets::slider(ui, &mut config.scroll_speed, 4.0..=60.0, |v| {
+                            t!(
+                                "controller_view.lines_per_second",
+                                value = format!("{v:.0}")
+                            )
+                        });
                     });
                     ui.add_space(6.0);
                     widgets::toggle(
@@ -694,7 +688,7 @@ impl TesterApp {
                         widgets::pill(ui, RED, t!("controller_view.claude_mic_listening"));
                     }
                     if status.layer && config.enabled {
-                        widgets::pill(ui, ACCENT, t!("controller_view.lt_layer_active"));
+                        widgets::pill(ui, accent(), t!("controller_view.lt_layer_active"));
                     }
                 },
             );
@@ -923,7 +917,7 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
     let hovered = response.hovered();
     let fill = if live {
-        ACCENT.gamma_multiply(0.25)
+        accent().gamma_multiply(0.25)
     } else if hovered {
         PANEL_HI
     } else {
@@ -932,7 +926,7 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
     ui.painter().rect_filled(rect, 8.0, fill);
     let key = Rect::from_min_size(rect.min + Vec2::new(5.0, 4.0), Vec2::new(58.0, 22.0));
     ui.painter()
-        .rect_filled(key, 6.0, if live { ACCENT } else { PANEL_HI });
+        .rect_filled(key, 6.0, if live { accent() } else { PANEL_HI });
     ui.painter()
         .rect_stroke(key, 6.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
     ui.painter().text(
