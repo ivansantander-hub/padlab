@@ -155,8 +155,8 @@ pub struct Status {
     pub voice_changed: Option<bool>,
     /// The toggle combo changed `enabled`; the UI shows a toast.
     pub toggled: Option<bool>,
-    /// A game is the frontmost app, so the pad is left to the game and sends nothing.
-    pub game: bool,
+    /// The game in front, if there is one: the pad is left to it and does nothing else.
+    pub game: Option<String>,
     /// The LB switcher panel, while it is open.
     pub picker: Option<crate::switcher::Picker>,
     /// Jump mode is on.
@@ -383,46 +383,6 @@ impl Controller {
 fn profiles_mtime() -> Option<std::time::SystemTime> {
     let path = crate::keymap::file()?;
     std::fs::metadata(path).ok()?.modified().ok()
-}
-
-/// Bundle identifiers of apps that read the pad themselves (games). While one of them is in front,
-/// controller mode stays quiet so a button does not act twice (in the game and as a key).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const GAME_BUNDLES: &[&str] = &[
-    "com.epicgames.UnrealEditor",
-    "com.epicgames.",
-    "com.valvesoftware.",
-    "com.feralinteractive.",
-];
-
-/// Whether the frontmost app is a game that reads the pad on its own.
-fn game_in_front() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::runtime::AnyObject;
-        use objc2::{class, msg_send};
-        use objc2_foundation::NSString;
-        // SAFETY: read-only NSWorkspace queries; every pointer is checked before use. This runs on a
-        // background thread, so the autoreleased objects get their own pool (no slow leak).
-        objc2::rc::autoreleasepool(|_| unsafe {
-            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-            if workspace.is_null() {
-                return false;
-            }
-            let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
-            if app.is_null() {
-                return false;
-            }
-            let id: *mut NSString = msg_send![app, bundleIdentifier];
-            let Some(id) = id.as_ref() else { return false };
-            let id = id.to_string();
-            GAME_BUNDLES.iter().any(|prefix| id.starts_with(prefix))
-        })
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
 }
 
 /// Moves the mouse with the right stick; what does not reach a whole point is kept in `carry`.
@@ -1455,14 +1415,26 @@ fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u6
     });
     s.waiting.retain(|w| w.at.elapsed() < WAITING_FOR);
     if event != Event::Resumed {
-        if event == Event::NeedsInput
-            && let Some(session) = s.board.get(&origin.session)
-        {
-            let text = t!(
-                "controller.claude_waits",
-                session = elided(&session.title())
-            );
-            s.notice = Some(("LB LB", text, Instant::now()));
+        if let Some(session) = s.board.get(&origin.session) {
+            let session = elided(&session.title());
+            // In a game the pad does not vibrate for it, so this also says when it finishes.
+            let (button, text) = match (s.game.is_some(), event) {
+                (true, Event::NeedsInput) => (
+                    "View + Menu",
+                    t!("controller.claude_waits_game", session = session),
+                ),
+                (true, _) => (
+                    "Claude",
+                    t!("controller.claude_done_game", session = session),
+                ),
+                (false, Event::NeedsInput) => {
+                    ("LB LB", t!("controller.claude_waits", session = session))
+                }
+                (false, _) => ("", String::new()),
+            };
+            if !text.is_empty() {
+                s.notice = Some((button, text, Instant::now()));
+            }
         }
         s.waiting.push(Waiting {
             event,
@@ -1680,7 +1652,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut front_bundle = String::new();
     // In Orca, the first X waits a moment: a second X removes the session instead of dictating.
     let mut x_pending: Option<Instant> = None;
+    // Over a game the pad is the game's: only holding View + Menu does something here.
     let mut game = false;
+    let mut watch = crate::games::Watch::default();
+    let mut hold = crate::games::Hold::default();
     let mut next_front_check = Instant::now();
     let mut next_usage_check = Instant::now();
     // LB: a tap fires its binding on release; holding it opens the switcher.
@@ -1759,10 +1734,17 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
 
-        // View + Menu together toggles the mode (their own actions fire on release instead).
-        if TOGGLE_PAIR.iter().all(|c| held.contains(c))
-            && TOGGLE_PAIR.iter().any(|c| pressed.contains(c))
-        {
+        // View + Menu together toggles the mode (their own actions fire on release instead). In a
+        // game that would happen by accident: held, they open the Claude panel over it.
+        let pair = TOGGLE_PAIR.iter().all(|c| held.contains(c));
+        if hold.step(pair && game && !panel_open, now) && cfg.enabled {
+            combo_used = true;
+            panel_open = true;
+            (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+            open_panel(status);
+            continue;
+        }
+        if pair && !game && TOGGLE_PAIR.iter().any(|c| pressed.contains(c)) {
             combo_used = true;
             let enabled = config.lock().map(|mut c| {
                 c.enabled = !c.enabled;
@@ -1785,10 +1767,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         if now >= next_front_check {
             next_front_check = now + Duration::from_millis(300);
             report(status, |s| follow_aside(s, now));
-            let in_front = game_in_front();
+            let name = watch.game();
+            let in_front = name.is_some();
+            report(status, |s| s.game = name);
             if in_front != game {
                 game = in_front;
-                report(status, |s| s.game = in_front);
                 if !in_front {
                     // A full-screen game may have changed the display mode; a fresh Enigo reads the
                     // screen size again, so the cursor is not left stuck along one edge.
@@ -1796,7 +1779,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
         }
-        if !cfg.enabled || game {
+        if !cfg.enabled || (game && !panel_open) {
             if voice_next.take().is_some() {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
@@ -2572,6 +2555,28 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_a_game_the_notice_says_how_to_answer_there() {
+        use crate::claude_hooks::Event;
+        let mut s = Status {
+            board: crate::sessions::samples("many"),
+            ..Status::default()
+        };
+        let id = s.board.sessions[0].id.clone();
+        let mut hears = |event, game: Option<&str>| {
+            s.game = game.map(Into::into);
+            s.notice = None;
+            let mut message = crate::claude_hooks::Message::new(event);
+            message.origin.session.clone_from(&id);
+            on_claude(&mut s, message);
+            s.notice.as_ref().map(|(button, ..)| *button)
+        };
+        assert_eq!(hears(Event::NeedsInput, None), Some("LB LB"));
+        assert_eq!(hears(Event::Done, None), None);
+        assert_eq!(hears(Event::NeedsInput, Some("Hills")), Some("View + Menu"));
+        assert_eq!(hears(Event::Done, Some("Hills")), Some("Claude"));
+    }
 
     #[test]
     fn a_menu_put_aside_goes_on_until_you_come_back() {

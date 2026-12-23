@@ -217,6 +217,21 @@ so the interface can be looked at (or captured) while the Mac is in use. How the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.
 
+## Games
+
+While a game is in front the pad is the game's: PadLab does nothing with it, and takes it back when
+you leave. Nothing to turn off. An app is a game when it says so (its category in the App Store
+sense, or support for macOS' Game Mode) or is one of a few known launchers. For the others, and to
+disagree, use **Treat as a game** in the menu bar: it lists the last apps you used, and what you
+choose is kept in `~/Library/Application Support/PadLab/games.json`. A game inside a browser cannot be
+told from any other page: turn controller mode off for it.
+
+Over a game, Claude does not vibrate the pad, which would feel like the game: a small notice says
+that a session finished or needs you. **Hold View + Menu** for a second and a half to open the Claude
+panel there; close it and the pad is the game's again. A short press does nothing (elsewhere it turns
+controller mode on or off). macOS does not let PadLab take the pad away from a game, so the game also
+hears the buttons while the panel is open: pause it first.
+
 ## Jump mode
 
 R3 in both profiles (right click moved to L3): the d-pad jumps the cursor to the
@@ -256,7 +271,8 @@ vibrate (the end of the turn already did).
 
 ## Menu bar (macOS)
 
-A pad icon with the controller mode, on-screen label and Claude vibration switches,
+A pad icon with the controller mode, on-screen label and Claude vibration switches, the apps to
+treat as games,
 «Abrir PadLab», «Abrir al iniciar sesión» and «Salir». Closing the window keeps PadLab running
 in the menu bar (no Dock icon) so the pad keeps working; «Abrir al iniciar sesión» adds a
 LaunchAgent (`~/Library/LaunchAgents/local.padlab.login.plist`) that opens it in the background

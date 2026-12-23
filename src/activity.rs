@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 /// PadLab's own bundle id: time in its window is not counted.
-const OWN_BUNDLE: &str = "local.padlab";
+pub const OWN_BUNDLE: &str = "local.padlab";
 /// The most one input counts for, in seconds (the pause after it, up to the next input).
 pub const LINGER: f64 = 10.0;
 /// Days kept.

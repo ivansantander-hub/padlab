@@ -1,12 +1,12 @@
 //! PadLab in the menu bar: a pad icon with the main switches, so closing the window keeps the
 //! controller running, and an «open at login» item (a LaunchAgent that opens PadLab in the background).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// What the user picked in the menu.
@@ -15,6 +15,8 @@ pub enum Command {
     ToggleController,
     ToggleHud,
     ToggleHaptics,
+    /// Whether an app used lately counts as a game.
+    ToggleGame(String),
     ToggleLogin,
     Quit,
 }
@@ -26,6 +28,9 @@ pub struct Tray {
     controller: CheckMenuItem,
     hud: CheckMenuItem,
     haptics: CheckMenuItem,
+    /// The apps used lately, checked if they are games.
+    games: Submenu,
+    listed: RefCell<Vec<(crate::games::App, CheckMenuItem)>>,
     open: MenuItem,
     login: CheckMenuItem,
     quit: MenuItem,
@@ -43,6 +48,7 @@ impl Tray {
         let controller = CheckMenuItem::new(t!("tray.controller_mode"), true, false, None);
         let hud = CheckMenuItem::new(t!("tray.show_actions"), true, false, None);
         let haptics = CheckMenuItem::new(t!("tray.claude_haptics"), true, false, None);
+        let games = Submenu::new(t!("tray.games"), false);
         let open = MenuItem::new(t!("tray.open"), true, None);
         let login = CheckMenuItem::new(t!("tray.open_at_login"), true, login_enabled(), None);
         let quit = MenuItem::new(t!("tray.quit"), true, None);
@@ -54,6 +60,7 @@ impl Tray {
             &controller,
             &hud,
             &haptics,
+            &games,
             &PredefinedMenuItem::separator(),
             &open,
             &login,
@@ -89,6 +96,8 @@ impl Tray {
             controller,
             hud,
             haptics,
+            games,
+            listed: RefCell::default(),
             open,
             login,
             quit,
@@ -103,28 +112,34 @@ impl Tray {
         self.events
             .try_iter()
             .filter_map(|event| {
-                self.ids
-                    .iter()
-                    .find(|(id, _)| *id == event.id)
-                    .map(|(_, make)| make())
+                let fixed = self.ids.iter().find(|(id, _)| *id == event.id);
+                fixed.map(|(_, make)| make()).or_else(|| {
+                    let listed = self.listed.borrow();
+                    let game = listed.iter().find(|(_, item)| *item.id() == event.id);
+                    game.map(|(app, _)| Command::ToggleGame(app.id.clone()))
+                })
             })
             .collect()
     }
 
     /// Keeps the check marks, the status line and the language of the labels in step with the
     /// settings.
-    pub fn sync(&self, config: &crate::controller::Config, pad: Option<&str>) {
+    pub fn sync(&self, config: &crate::controller::Config, pad: Option<&str>, game: Option<&str>) {
         let lang = crate::i18n::lang();
         if self.lang.get() != lang {
             self.lang.set(lang);
             self.controller.set_text(t!("tray.controller_mode"));
             self.hud.set_text(t!("tray.show_actions"));
             self.haptics.set_text(t!("tray.claude_haptics"));
+            self.games.set_text(t!("tray.games"));
             self.open.set_text(t!("tray.open"));
             self.login.set_text(t!("tray.open_at_login"));
             self.quit.set_text(t!("tray.quit"));
         }
         let status = match (config.enabled, pad) {
+            (true, _) if game.is_some() => {
+                t!("tray.status_game", name = game.unwrap_or_default())
+            }
             (true, Some(name)) => t!("tray.status_active", name = name),
             (true, None) => t!("tray.status_waiting").to_string(),
             (false, _) => t!("tray.status_off").to_string(),
@@ -145,6 +160,34 @@ impl Tray {
         ] {
             if item.is_checked() != on {
                 item.set_checked(on);
+            }
+        }
+        self.sync_games();
+    }
+
+    /// Lists the apps used lately again when they change.
+    fn sync_games(&self) {
+        let recent = crate::games::recent();
+        let mut listed = self.listed.borrow_mut();
+        if !recent
+            .iter()
+            .map(|(a, _)| a)
+            .eq(listed.iter().map(|(a, _)| a))
+        {
+            while self.games.remove_at(0).is_some() {}
+            *listed = recent
+                .iter()
+                .map(|(app, game)| {
+                    let item = CheckMenuItem::new(&app.name, true, *game, None);
+                    let _ = self.games.append(&item);
+                    (app.clone(), item)
+                })
+                .collect();
+            self.games.set_enabled(!listed.is_empty());
+        }
+        for ((_, item), (_, game)) in listed.iter().zip(&recent) {
+            if item.is_checked() != *game {
+                item.set_checked(*game);
             }
         }
     }

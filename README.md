@@ -57,7 +57,7 @@ switcher, jump-to-click and Claude Code voice.
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, run commands, send screenshots, start and close agents, and go back to past ones, in all your accounts |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
-| **View + Menu** | Turn controller mode on/off |
+| **View + Menu** | Turn controller mode on/off. In a game, where PadLab leaves the pad alone, hold them to open the Claude panel |
 
 Every button is editable in the app and saved as readable JSON. Full guide:
 **[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)**.
