@@ -1,4 +1,4 @@
-//! The window: header (identity, tabs, health), and the Live, Precision and Rumble views.
+//! The window: sidebar, toolbar (section, pad, health), and the Live, Precision and Rumble views.
 
 use std::time::{Duration, Instant};
 
@@ -627,9 +627,9 @@ impl TesterApp {
 
         let foot = Pos2::new(left + 8.0, rect.bottom() - 22.0);
         let mode = if self.demo.is_some() {
-            t!("app.footer_demo_mode")
+            t!("app.sidebar_demo_mode")
         } else {
-            t!("app.footer_raw_input")
+            t!("app.sidebar_raw_input")
         };
         painter.text(
             foot,
@@ -640,7 +640,7 @@ impl TesterApp {
         );
         self.language_switch(ui, Pos2::new(rect.right() - SIDEBAR_PAD, foot.y));
         let mut y = foot.y - 26.0;
-        for hint in t!("app.footer_hints").split('·').rev() {
+        for hint in t!("app.sidebar_hints").split('·').rev() {
             let hint = hint.trim();
             let (key, what) = hint.split_once(' ').unwrap_or((hint, ""));
             painter.text(
