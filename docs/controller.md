@@ -58,8 +58,8 @@ mode from the pad.
 | Button | Action |
 |---|---|
 | A / B | Enter / Esc |
-| X | Dictation in any app, with Claude's voice. In Orca, a quick double X sends Ctrl+X instead, which removes the selected session in Claude Code's session list. |
-| Y | Claude Code voice on/off (see below) |
+| Y | Talk, in any app and in Claude Code (see below). Y is also the button that talks in the Claude panel. |
+| X | Nothing by itself. In Orca, two quick X send Ctrl+X, which removes the selected session in Claude Code's session list. |
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
@@ -73,20 +73,25 @@ mode from the pad.
 Hold LT for a moment and its buttons are listed at the bottom of the screen. LT + Y, A, X and RT do
 the same in **Mouse only**.
 
-**Y · Claude Code voice.** Y holds Space with key repeat, like holding it on the keyboard; the pad
-rumbles once to start and twice to stop. Like macOS Dictation it pauses what is playing — only
-media apps (browsers, Music, Spotify, QuickTime, VLC…) that Core Audio reports as sounding, never
-calls — with the play/pause key, and resumes it when you stop unless you pressed play yourself
-meanwhile (switch «Pause music while you talk with Y»; `padlab media [on]` checks it).
+**Y · Talk.** The same everywhere: Y starts and Y ends. PadLab opens `claude` in a terminal nobody
+sees (in its own empty folder, with nothing sent to it), holds Space there so Claude's own voice
+listens, and shows the words at the bottom of the screen as they are heard. Y again writes the text
+where the cursor is, with ⌘V, and puts back what you had copied; A writes it and presses Enter,
+unless it was cut off; B cancels. The rest of the pad keeps working meanwhile. The pad rumbles once
+when it starts to listen and twice when it stops.
 
-**X · Dictation in any app.** Claude's own dictation, outside the terminal: PadLab opens `claude`
-in a terminal nobody sees (in its own empty folder, with nothing sent to it), holds Space there and
-shows the words at the bottom of the screen as they are heard. X again writes the text where the
-cursor is, with ⌘V, and puts back what you had copied; B cancels. The rest of the pad keeps working
-meanwhile. It needs Claude Code signed in with a claude.ai account, and the network: the audio is
-transcribed on Anthropic's servers, like Y. It listens in the first language of the computer; to
-use another one, set `dictation_language` (as `"en"`) in `controller.json`. After nine and a half
-minutes it writes what it has. If it is cut off, it writes what it heard.
+It needs Claude Code signed in with a claude.ai account, and the network: the audio is transcribed
+on Anthropic's servers. It listens in the first language of the computer; to use another one, set
+`dictation_language` (as `"en"`) in `controller.json`. After nine and a half minutes it writes what
+it has. If it is cut off, it writes what it heard.
+
+Like macOS Dictation it pauses what is playing — only media apps (browsers, Music, Spotify,
+QuickTime, VLC…) that Core Audio reports as sounding, never calls — with the play/pause key, and
+resumes it when you stop unless you pressed play yourself meanwhile (switch «Pause music while you
+talk with Y»; `padlab media [on]` checks it).
+
+«Claude voice (hold Space)» is still an action you can give to a button: it holds Space in the
+terminal in front, which only works in Claude Code's prompt.
 
 When Claude does not answer, macOS Dictation starts instead, or always with the switch «Dictate with
 Claude's voice» off. For that, set the Dictation shortcut to ⌃⌥D (System Settings → Keyboard →

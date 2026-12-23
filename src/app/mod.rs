@@ -1774,9 +1774,11 @@ impl TesterApp {
             .map(|s| (s.capture, s.layer_since))
             .unwrap_or_default();
         let status = self.controller.status.lock();
-        let dictation = status.ok().and_then(|s| s.dictation.clone());
-        if let Some(view) = dictation.filter(|_| panel.is_none()) {
-            switcher_view::show_dictation(ctx, &view);
+        let dictation = status
+            .ok()
+            .and_then(|s| Some((s.dictation.clone()?, s.dictation_button)));
+        if let Some((view, button)) = dictation.filter(|_| panel.is_none()) {
+            switcher_view::show_dictation(ctx, &view, button);
         }
         if let Some(selection) = &capture {
             panel_view::show_zone(ctx, selection, true);
