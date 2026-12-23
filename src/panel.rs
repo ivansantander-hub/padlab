@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::agents::{Account, Start};
 use crate::commands::Catalog;
 use crate::folders::{Choices, Folder};
-use crate::history::{Away, Line, Past};
+use crate::history::{Away, Line, Past, Sent};
 use crate::input::Control;
 use crate::letters::Letters;
 use crate::menu::Menu;
@@ -17,7 +17,7 @@ use crate::page::{Page, Thing};
 use crate::sessions::{Board, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
 use crate::switcher::TerminalApp;
-use crate::talk::{Phase, Place, Talk};
+use crate::talk::{Back, First, Phase, Place, Talk, Way};
 
 /// How soon a second A goes to the terminal.
 const DOUBLE_A: Duration = Duration::from_millis(350);
@@ -83,6 +83,10 @@ pub enum Task {
     Commands(PathBuf, PathBuf),
     /// Write this in the session with this id and send it.
     Type(String, String),
+    /// Go back to a message in this session.
+    Back(String, Back),
+    /// Look up what you wrote with this account in this folder.
+    Written(PathBuf, PathBuf),
     Shoot(Source),
     Copy(String),
     CopyPicture(PathBuf),
@@ -153,6 +157,18 @@ pub enum Kind {
     Commands,
     Models,
     Shots,
+    /// What you wrote, to go back to it or to write it again.
+    Messages,
+    /// What to do with one of them.
+    Ways,
+}
+
+/// One of your messages, in their list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub sent: Sent,
+    /// From this conversation, not from another one in its folder.
+    pub here: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -425,6 +441,8 @@ enum To {
 pub struct Voice {
     pub talk: Talk,
     to: To,
+    /// It was waiting for Claude: to cancel is to discard it.
+    pub taken: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -473,6 +491,10 @@ pub struct Screen {
     pub commands: Option<Catalog>,
     /// The picture that goes with what you say next.
     pub shot: Option<Shot>,
+    /// Your messages, while their list is open: the latest first.
+    pub written: Vec<Written>,
+    /// The one chosen there.
+    message: usize,
     pub zone: Option<Selection>,
     /// One of Claude's own menus, over the conversation.
     pub menu: Option<Menu>,
@@ -634,6 +656,7 @@ impl Screen {
     fn leave_sheet(&mut self) {
         self.sheet = None;
         self.commands = None;
+        self.written = Vec::new();
         self.shot = None;
         self.zone = None;
         self.menu = None;
@@ -738,7 +761,7 @@ impl Screen {
         }
         let side = side(keys);
         if self.sheet.is_some() {
-            return self.sheet_input(board, keys);
+            return self.sheet_input(board, keys, now);
         }
         if self.chat.is_some() {
             return self.chat_input(board, keys, side, now);
@@ -949,8 +972,13 @@ impl Screen {
         self.list.move_option(board, side);
         let waits = board.get(&id).is_some_and(|s| s.state() == State::Waiting);
         if keys.layer && (on(Control::A) || on(Control::X)) {
-            if on(Control::A) && !waits && !self.sending {
+            if waits || self.sending {
+                return None;
+            }
+            if on(Control::A) {
                 self.tasks.push(Task::Paste);
+            } else {
+                self.open_messages(board, &id);
             }
             return None;
         }
@@ -1136,6 +1164,114 @@ impl Screen {
         );
     }
 
+    /// Lists what waits for Claude, what you said here and what you wrote before in this folder.
+    fn open_messages(&mut self, board: &Board, id: &str) {
+        let session = board.get(id);
+        let Some(job) = session.and_then(|s| s.job.clone()) else {
+            self.note = Some(t!("panel.only_background").into());
+            return;
+        };
+        let works = session.is_some_and(|s| s.state() == State::Working);
+        let page = self.chat.as_ref().and_then(|c| c.page.clone());
+        let sent = page.iter().flat_map(|p| p.sent.iter().rev());
+        // What still waited when its session ended was never read.
+        let shown = sent.filter(|s| works || !s.waits);
+        // A command is run again from its own list.
+        let shown = shown.filter(|s| !s.text.starts_with('/'));
+        let written = shown.map(|s| Written {
+            sent: s.clone(),
+            here: true,
+        });
+        self.written = written.collect();
+        self.written.sort_by_key(|w| !w.sent.waits);
+        self.message = 0;
+        self.open_sheet(Kind::Messages);
+        self.tasks.push(Task::Written(job.config, job.cwd.into()));
+    }
+
+    /// What you wrote in this folder was looked up.
+    pub fn set_written(&mut self, before: Vec<Sent>) {
+        let open = |s: Sheet| matches!(s.kind, Kind::Messages | Kind::Ways);
+        if !self.sheet.is_some_and(open) {
+            return;
+        }
+        self.written.retain(|w| w.here);
+        for sent in before {
+            if self.written.iter().all(|w| w.sent.text != sent.text) {
+                self.written.push(Written { sent, here: false });
+            }
+        }
+    }
+
+    /// The ways to go back to the message chosen.
+    pub fn ways(&self) -> &'static [Way] {
+        let chosen = self.written.get(self.message);
+        if chosen.is_some_and(|w| w.sent.edits) {
+            &[Way::Talk, Way::Both, Way::Code, Way::From, Way::UpTo]
+        } else {
+            &[Way::Talk, Way::From, Way::UpTo]
+        }
+    }
+
+    fn back_to(&self, way: Way) -> Option<Back> {
+        let chosen = &self.written.get(self.message)?.sent;
+        let page = self.chat.as_ref()?.page.clone()?;
+        let at = page.sent.iter().rposition(|s| s == chosen)?;
+        Some(Back {
+            text: chosen.text.clone(),
+            at: chosen.at,
+            later: page.sent[at + 1..].iter().map(|s| s.text.clone()).collect(),
+            way,
+        })
+    }
+
+    fn messages_input(&mut self, board: &mut Board, keys: Keys, at: usize) -> Option<Leave> {
+        let on = |control: Control| keys.pressed.contains(&control);
+        let chosen = self.written.get(at)?.clone();
+        self.message = at;
+        if on(Control::A) && chosen.sent.waits {
+            self.sheet = None;
+            return self.write(board, String::new(), First::Queue, None);
+        }
+        if on(Control::A) && chosen.here {
+            let id = self.chat.as_ref().map(|c| c.id.clone())?;
+            let works = board.get(&id).is_some_and(|s| s.state() == State::Working);
+            if works {
+                self.note = Some(t!("panel.stop_first").into());
+            } else {
+                self.open_sheet(Kind::Ways);
+            }
+        } else if on(Control::A) || (on(Control::Y) && !chosen.sent.waits) {
+            self.sheet = None;
+            return self.write(board, String::new(), First::Text(chosen.sent.text), None);
+        }
+        None
+    }
+
+    fn ways_input(&mut self, board: &mut Board, at: usize, now: Instant) -> Option<Leave> {
+        let way = *self.ways().get(at)?;
+        // The files are left as they were at once, so it asks.
+        if way == Way::Code && !self.confirmed(now) {
+            return None;
+        }
+        self.sure = None;
+        let back = self.back_to(way);
+        self.sheet = None;
+        let Some(back) = back else {
+            self.note = Some(t!("panel.message_gone").into());
+            return None;
+        };
+        if matches!(way, Way::Talk | Way::Both) {
+            // Nothing changes until it is sent again.
+            let first = First::Text(back.text.clone());
+            return self.write(board, String::new(), first, Some(back));
+        }
+        let id = self.chat.as_ref()?.id.clone();
+        self.sending = true;
+        self.tasks.push(Task::Back(id, back));
+        None
+    }
+
     fn open_sheet(&mut self, kind: Kind) {
         self.tap = None;
         self.sheet = Some(Sheet {
@@ -1172,6 +1308,8 @@ impl Screen {
             }),
             Some(Kind::Models) => commands.map_or(0, |c| c.models.len()),
             Some(Kind::Shots) => SHOTS.len(),
+            Some(Kind::Messages) => self.written.len(),
+            Some(Kind::Ways) => self.ways().len(),
             None => 0,
         }
     }
@@ -1185,7 +1323,7 @@ impl Screen {
         crate::letters::of(names.map(|c| &*c.name), commands.used)
     }
 
-    fn sheet_input(&mut self, board: &mut Board, keys: Keys) -> Option<Leave> {
+    fn sheet_input(&mut self, board: &mut Board, keys: Keys, now: Instant) -> Option<Leave> {
         let on = |control: Control| keys.pressed.contains(&control);
         let last = self.sheet_len().saturating_sub(1);
         let letters = self.letters();
@@ -1211,10 +1349,18 @@ impl Screen {
             self.sheet = None;
             if kind == Kind::Models {
                 self.open_sheet(Kind::Commands);
+            } else if kind == Kind::Ways {
+                self.sure = None;
+                self.open_sheet(Kind::Messages);
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.at = self.message;
+                }
             }
             return None;
         }
         match kind {
+            Kind::Messages => return self.messages_input(board, keys, at),
+            Kind::Ways if on(Control::A) => return self.ways_input(board, at, now),
             Kind::Terminal if on(Control::A) => {
                 self.choices.terminal = self.places.get(at).copied();
                 self.tasks.push(Task::Save(self.choices.clone()));
@@ -1482,25 +1628,34 @@ impl Screen {
         }
         let shot = self.shot.as_ref();
         let before = shot.map(|s| s.file.to_string_lossy().into_owned());
-        self.write(board, before.unwrap_or_default(), true);
+        self.write(board, before.unwrap_or_default(), First::Copied, None);
     }
 
     /// The same, with something written before.
     fn speak_after(&mut self, board: &mut Board, before: String) -> Option<Leave> {
-        self.write(board, before, false)
+        self.write(board, before, First::Listen, None)
     }
 
-    /// Listens for a message or, to `paste`, starts it with what was copied.
-    fn write(&mut self, board: &mut Board, before: String, paste: bool) -> Option<Leave> {
+    /// Writes a message in the open session, with something put before it, or going back first.
+    fn write(
+        &mut self,
+        board: &mut Board,
+        before: String,
+        first: First,
+        back: Option<Back>,
+    ) -> Option<Leave> {
         let session = self.list.session(board)?.clone();
         let leave = self.list.speak(board)?;
         let Some(job) = session.job else {
             return Some(leave);
         };
+        let taken = first == First::Queue;
         self.voice = Some(Voice {
+            taken,
             talk: Talk::start(Place {
                 before,
-                paste,
+                first,
+                back,
                 ..job.place()
             }),
             to: To::Session,
@@ -1515,11 +1670,13 @@ impl Screen {
             size: crate::talk::LONG,
             write_only: true,
             before: String::new(),
-            paste: false,
+            first: First::Listen,
+            back: None,
         };
         self.voice = Some(Voice {
             talk: Talk::start(place),
             to: To::Agent(start),
+            taken: false,
         });
     }
 
@@ -1528,6 +1685,7 @@ impl Screen {
         self.voice = Some(Voice {
             talk,
             to: start.map_or(To::Session, To::Agent),
+            taken: false,
         });
     }
 
@@ -1536,7 +1694,7 @@ impl Screen {
     fn talking(&mut self, keys: Keys) -> Option<Leave> {
         let on = |control: Control| keys.pressed.contains(&control);
         let (a, b, y) = (on(Control::A), on(Control::B), on(Control::Y));
-        let Voice { talk, to } = self.voice.as_ref()?;
+        let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
             if let To::Agent(start) = to.clone() {
@@ -1546,6 +1704,8 @@ impl Screen {
                 self.shot = None;
             }
             self.voice = None;
+        } else if view.phase == Phase::Returning {
+            // Halfway back there is nothing to cancel.
         } else if b {
             self.voice = None;
         } else if matches!(view.phase, Phase::Failed | Phase::Draft) {
@@ -1754,9 +1914,9 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 selected: 1,
             };
         }
-        "chat" | "talk" | "commands" | "letters" | "models" | "terminal" | "shots" | "shot"
-        | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code" | "picture" | "viewer"
-        | "file" | "agents" => {
+        "chat" | "talk" | "commands" | "letters" | "models" | "messages" | "ways" | "terminal"
+        | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code"
+        | "picture" | "viewer" | "file" | "agents" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1820,6 +1980,29 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "commands" | "letters" => screen.open_sheet(Kind::Commands),
         "models" => screen.open_sheet(Kind::Models),
+        "messages" | "ways" => {
+            let one = |text: &str, hours, waits, edits, here| Written {
+                sent: Sent {
+                    text: text.into(),
+                    at: ago(hours),
+                    waits,
+                    edits,
+                },
+                here,
+            };
+            screen.written = vec![
+                one(t!("panel.sample_message_waits"), 0, true, false, true),
+                one(t!("panel.sample_chat_you"), 1, false, true, true),
+                one(t!("panel.sample_message_here"), 2, false, true, true),
+                one(t!("panel.sample_message_before"), 26, false, false, false),
+            ];
+            screen.message = 1;
+            screen.open_sheet(if kind == "ways" {
+                Kind::Ways
+            } else {
+                Kind::Messages
+            });
+        }
         "terminal" => screen.open_sheet(Kind::Terminal),
         "shots" => screen.open_sheet(Kind::Shots),
         "setup" => {
@@ -2288,6 +2471,125 @@ mod tests {
         let sent = Task::Type("a".into(), "/shots/1.png".into());
         assert_eq!(pad.screen.take_tasks(), [sent]);
         assert!(pad.screen.chat.is_some() && pad.screen.shot.is_none());
+    }
+
+    fn layer(pad: &mut Pad, control: Control) {
+        pad.keys(Keys {
+            pressed: &[control],
+            layer: true,
+            ..Keys::default()
+        });
+    }
+
+    fn wrote(text: &str, at: u64, waits: bool, edits: bool) -> Sent {
+        Sent {
+            text: text.into(),
+            at,
+            waits,
+            edits,
+        }
+    }
+
+    /// A conversation in the background, at rest, with these messages.
+    fn with_messages(sent: Vec<Sent>) -> Pad {
+        let mut pad = conversation();
+        let session = &mut pad.board.sessions[0];
+        session.requests.clear();
+        session.state = State::Idle;
+        session.job = Some(Job {
+            id: "job".into(),
+            config: ".claude".into(),
+            cwd: "/work/shop".into(),
+        });
+        if let Some(chat) = &mut pad.screen.chat {
+            chat.page = Some(Arc::new(Page {
+                sent,
+                ..Page::default()
+            }));
+        }
+        pad.keys(Keys::default());
+        pad.screen.take_tasks();
+        pad
+    }
+
+    #[test]
+    fn goes_back_to_a_message_only_when_it_is_sent_again() {
+        let one = wrote("fix the cart", 1, false, true);
+        let two = wrote("go on", 2, false, false);
+        let mut pad = with_messages(vec![one, wrote("/model opus", 2, false, true), two]);
+        layer(&mut pad, Control::X);
+        let look = Task::Written(".claude".into(), "/work/shop".into());
+        assert_eq!(pad.screen.take_tasks(), [look]);
+        let texts = |pad: &Pad| -> Vec<String> {
+            let list = pad.screen.written.iter();
+            list.map(|w| w.sent.text.clone()).collect()
+        };
+        assert_eq!(texts(&pad), ["go on", "fix the cart"], "without commands");
+        let before = vec![
+            wrote("go on", 0, false, false),
+            wrote("old", 0, false, false),
+        ];
+        pad.screen.set_written(before);
+        assert_eq!(texts(&pad), ["go on", "fix the cart", "old"], "each once");
+
+        pad.down(1);
+        pad.tap(Control::A);
+        assert_eq!(pad.screen.sheet.map(|s| s.kind), Some(Kind::Ways));
+        assert_eq!(pad.screen.ways().len(), 5);
+        pad.tap(Control::B);
+        assert_eq!(at(&pad), 1, "back to the list, where it was");
+        pad.tap(Control::A);
+        let back = pad.screen.back_to(Way::Both).expect("it is there");
+        assert_eq!(
+            back.later,
+            ["/model opus", "go on"],
+            "to find it in Claude's"
+        );
+        pad.tap(Control::A);
+        assert!(pad.screen.voice.is_some() && pad.screen.sheet.is_none());
+        assert!(pad.screen.take_tasks().is_empty(), "nothing changed yet");
+        pad.tap(Control::B);
+        assert!(pad.screen.voice.is_none() && pad.screen.chat.is_some());
+    }
+
+    #[test]
+    fn undoes_the_files_only_when_asked_twice() {
+        let mut pad = with_messages(vec![wrote("fix the cart", 1, false, true)]);
+        layer(&mut pad, Control::X);
+        pad.tap(Control::A);
+        pad.down(2);
+        pad.screen.take_tasks();
+        pad.tap(Control::A);
+        assert!(pad.screen.take_tasks().is_empty() && pad.screen.sure.is_some());
+        pad.tap(Control::A);
+        let tasks = pad.screen.take_tasks();
+        assert!(
+            matches!(&*tasks, [Task::Back(id, b)] if id == "a" && b.way == Way::Code),
+            "{tasks:?}"
+        );
+        assert!(pad.screen.sending);
+    }
+
+    #[test]
+    fn while_claude_works_it_only_takes_back_what_waits() {
+        let sent = vec![
+            wrote("fix the cart", 1, false, false),
+            wrote("and the page", 2, true, false),
+        ];
+        let mut pad = with_messages(sent.clone());
+        layer(&mut pad, Control::X);
+        assert_eq!(pad.screen.written.len(), 1, "nobody will read the other");
+        pad.tap(Control::B);
+        pad.board.sessions[0].state = State::Working;
+        layer(&mut pad, Control::X);
+        assert_eq!(pad.screen.written[0].sent, sent[1], "first, what waits");
+        pad.down(1);
+        pad.tap(Control::A);
+        assert_eq!(pad.screen.sheet.map(|s| s.kind), Some(Kind::Messages));
+        assert!(pad.screen.note.is_some(), "stop it first");
+        pad.down(-1);
+        pad.tap(Control::A);
+        assert!(pad.screen.voice.is_some() && pad.screen.sheet.is_none());
     }
 
     #[test]

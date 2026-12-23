@@ -105,6 +105,7 @@ does not change while the panel is open.
 | RB | Next session that waits for you |
 | LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
+| LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
 | B / LB | Close |
 
@@ -132,6 +133,21 @@ kept as screenshots are: in a folder only you can read, for a day.
 (some safety checks, or a hook that was cut off) are read from the session itself, a moment after you
 open its conversation: up and down choose, A answers and B leaves it for later, unanswered. This
 works for background sessions; one that runs in a terminal of its own is answered there.
+
+**Your messages.** LT + X in a conversation lists what you wrote: what waits because Claude is still
+working, what you said in this conversation, and what you wrote before in the same folder.
+
+- *Go back* (A on one of this conversation): correct it and go on from there, with or without undoing
+  the files; undo only the files; or sum up what came after it, or before. The message opens to be
+  corrected, by voice or erasing words, and **nothing changes until you send it**; B leaves
+  everything as it was. PadLab uses Claude Code's own `/rewind`, so only the files Claude edited come
+  back, whole; what its commands did stays. Claude has to be at rest: X stops it.
+- *Take back* (A on one that waits): Claude no longer reads it. Correct it and send it again, or
+  discard it with B. If several wait they come together, as in the terminal.
+- *Write it again* (Y, or A on an old one): it opens in your message, and A sends it.
+
+What you went back from stays in Claude Code's file, but it is not shown here. This works for
+background sessions.
 
 **Subagents.** While they run, those of a workflow included, they are listed at the end of the
 conversation with their task, their kind, for how long and the step they are in. Afterwards each one
@@ -211,7 +227,7 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|zone|`
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in

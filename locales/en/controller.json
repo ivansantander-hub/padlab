@@ -40,5 +40,8 @@
   "dictation_cut": "It was cut off: I wrote what I heard",
   "dictation_silent": "I heard nothing",
   "dictation_with_macos": "Claude's dictation did not answer: go on with macOS's",
-  "preview_dictation": "Hi, I am writing to tell you that the new version is ready and that we will review it together tomorrow."
+  "preview_dictation": "Hi, I am writing to tell you that the new version is ready and that we will review it together tomorrow.",
+  "went_back": "Done.",
+  "message_lost": "Claude does not list that message. Nothing changed.",
+  "not_back": "Could not go back to that message. Try its terminal."
 }
