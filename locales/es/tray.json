@@ -3,6 +3,8 @@
   "controller_mode": "Modo mando",
   "show_actions": "Mostrar cada acción en pantalla",
   "claude_haptics": "Vibrar cuando Claude termina o te necesita",
+  "games": "Tratar como juego",
+  "status_game": "En pausa · {name} usa el control",
   "open": "Abrir PadLab",
   "open_at_login": "Abrir al iniciar sesión",
   "quit": "Salir de PadLab",

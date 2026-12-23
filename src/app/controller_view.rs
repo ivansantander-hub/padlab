@@ -672,7 +672,7 @@ impl TesterApp {
                     ui.add_space(10.0);
                     let (text, color) = match (&status.error, &status.last) {
                         (Some(error), _) => (error.clone(), RED),
-                        _ if config.enabled && status.game => {
+                        _ if config.enabled && status.game.is_some() => {
                             (t!("controller_view.paused_for_game").to_string(), MUTED)
                         }
                         (None, Some((label, at))) if at.elapsed() < Duration::from_secs(4) => {
