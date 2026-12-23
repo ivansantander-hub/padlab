@@ -1604,11 +1604,18 @@ impl eframe::App for TesterApp {
             .lock()
             .ok()
             .and_then(|mut s| s.claude.take());
-        let haptics = self
+        // A game's own vibration means something else: there the notice on the screen is enough.
+        let game = self
             .controller
-            .config
+            .status
             .lock()
-            .is_ok_and(|c| c.claude_haptics);
+            .is_ok_and(|s| s.game.is_some());
+        let haptics = !game
+            && self
+                .controller
+                .config
+                .lock()
+                .is_ok_and(|c| c.claude_haptics);
         if let Some(event) = claude.filter(|_| haptics) {
             // Full strength so it is felt with the pad resting in the hands. Done: two long
             // pulses. Needs you: three shorter, quicker ones.
@@ -1791,6 +1798,7 @@ impl TesterApp {
                 tray::Command::ToggleController => config.enabled = !config.enabled,
                 tray::Command::ToggleHud => config.hud = !config.hud,
                 tray::Command::ToggleHaptics => config.claude_haptics = !config.claude_haptics,
+                tray::Command::ToggleGame(id) => crate::games::toggle(&id),
                 tray::Command::ToggleLogin => {
                     if let Err(error) = tray::set_login(!tray::login_enabled()) {
                         self.toast(error, false);
@@ -1812,7 +1820,9 @@ impl TesterApp {
             }
         }
         if let Some(tray) = self.tray.as_ref() {
-            tray.sync(&config, self.state.pad_name.as_deref());
+            let status = self.controller.status.lock();
+            let game = status.ok().and_then(|s| s.game.clone());
+            tray.sync(&config, self.state.pad_name.as_deref(), game.as_deref());
         }
     }
 }
