@@ -178,7 +178,10 @@ hidden ones: the archived, and the background ones that are no longer in the lis
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
 account used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
 → goes in, ← goes up, A adds. X twice takes a folder off the list; nothing is deleted. The first
-time in a folder Claude asks whether you trust it, and the panel asks you.
+time in a folder Claude asks whether you trust it, and the panel asks you. If the new agent stops on
+a question before it starts, the panel shows that question too: ↑ ↓ moves, A chooses, B leaves it for
+later. It may be the same one about trust: another app that uses Claude Code can keep its own list of
+trusted folders. One that does not start in half a minute is said, instead of waiting forever.
 
 **Accounts.** Each Claude Code configuration (`~/.claude`, and any `~/.claude-*` used with
 `CLAUDE_CONFIG_DIR`) is an account, named after its folder. With only one, accounts are not shown.
@@ -208,7 +211,7 @@ a new one with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
-`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|zone|`
+`dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in

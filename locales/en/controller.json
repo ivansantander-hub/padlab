@@ -25,6 +25,7 @@
   "claude_done_game": "{session} finished",
   "speak_to_claude": "Speak. Y stops · A sends and goes back",
   "folder_closed": "Could not open the folder: {error}",
+  "never_started": "The agent did not start. Try again, or in a terminal.",
   "not_stopped": "Could not stop it. Try its terminal.",
   "draft_in_terminal": "It has a draft you have not sent. Send it or clear it in its terminal.",
   "not_typed": "Could not write to it. Try in its terminal.",

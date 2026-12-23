@@ -116,6 +116,20 @@ impl Start {
     }
 }
 
+/// Whether a session waits on a question from before it starts, which nobody sees in the
+/// background. The program that runs those sessions may have been started by another app, with its
+/// own list of trusted folders: it asks even when this account already answered.
+pub fn asks_first(job: &crate::sessions::Job) -> bool {
+    let file = job.config.join("jobs").join(&job.id).join("state.json");
+    std::fs::read_to_string(file).is_ok_and(|text| blocked(&text))
+}
+
+fn blocked(state: &str) -> bool {
+    let state: serde_json::Value = serde_json::from_str(state).unwrap_or_default();
+    let needs = state["needs"].as_str().is_some_and(|n| !n.is_empty());
+    needs && state["tempo"] == "blocked"
+}
+
 /// The id in `backgrounded · 1a2b3c4d`.
 fn started(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
@@ -191,6 +205,14 @@ mod tests {
         let output = "note: something\nbackgrounded · defa9761\n  claude agents   list";
         assert_eq!(started(output).as_deref(), Some("defa9761"));
         assert_eq!(started("Workspace not trusted."), None);
+    }
+
+    #[test]
+    fn knows_when_one_asks_before_starting() {
+        let asks = r#"{"state":"working","tempo":"blocked","needs":"open this session"}"#;
+        assert!(blocked(asks));
+        assert!(!blocked(r#"{"state":"working","tempo":"active"}"#));
+        assert!(!blocked("{"));
     }
 
     #[test]
