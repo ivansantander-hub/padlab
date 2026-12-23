@@ -1037,6 +1037,28 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             });
             sync_sessions(&status);
         }
+        Task::Back(id, back) => {
+            use crate::talk::Went;
+            let job = session(&status, &id).and_then(|s| s.job);
+            let went = job.map(|j| crate::talk::back(&j.place(), &back));
+            let note = match went {
+                Some(Ok(Went::Back)) => t!("controller.went_back"),
+                Some(Ok(Went::Lost)) => t!("controller.message_lost"),
+                Some(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    t!("controller.draft_in_terminal")
+                }
+                _ => t!("controller.not_back"),
+            };
+            with_panel(&status, |p| {
+                p.sending = false;
+                p.note = Some(note.into());
+            });
+            sync_sessions(&status);
+        }
+        Task::Written(config, folder) => {
+            let before = crate::history::written(&config, &folder);
+            with_panel(&status, |p| p.set_written(before));
+        }
         Task::Copy(text) => {
             let note = if crate::clipboard::copy(&text) {
                 t!("controller.copied")
@@ -2922,6 +2944,173 @@ mod tests {
         let _ = std::fs::remove_file(&made);
     }
 
+    /// Goes back to messages of a real session, corrects one, undoes files, sums up and takes back
+    /// what waits: `PADLAB_TEST_FOLDER` is an empty folder this account trusts.
+    #[test]
+    #[ignore = "needs Claude Code with your account, and an empty folder in PADLAB_TEST_FOLDER"]
+    fn goes_back_to_real_messages() {
+        use crate::talk::{Back, First, Phase, Place, Talk, Way, Went};
+
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::folders::home().join(".claude"));
+        let folder = std::env::var("PADLAB_TEST_FOLDER").unwrap_or_default();
+        let made = std::path::Path::new(&folder).join("made.txt");
+        let settings = r#"{"disableAllHooks":true,"worktree":{"bgIsolation":"none"}}"#;
+        let command = crate::agents::command(
+            &config,
+            &format!(
+                "--bg --model haiku --tools Write,Bash --strict-mcp-config \
+                 --permission-mode acceptEdits --settings '{settings}' \
+                 'Say only: one'"
+            ),
+        );
+        let out = crate::agents::shell(&format!("cd '{folder}' && {command}")).output();
+        let out = out.unwrap_or_else(|e| panic!("{e}"));
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let id = out.split("backgrounded · ").nth(1);
+        let id: String = id
+            .unwrap_or_else(|| panic!("{out}"))
+            .chars()
+            .take(8)
+            .collect();
+        let job = crate::sessions::Job {
+            id: id.clone(),
+            config: config.clone(),
+            cwd: folder.clone(),
+        };
+        let began = Instant::now();
+        let page = || {
+            let listed = crate::sessions::registry();
+            let found = listed
+                .iter()
+                .find(|l| l.job.as_ref().is_some_and(|j| j.id == id));
+            let file = found.and_then(|l| crate::history::find(&config, &l.id));
+            file.map(|f| crate::history::read(&f)).unwrap_or_default()
+        };
+        let texts = || -> Vec<String> { page().sent.iter().map(|s| s.text.clone()).collect() };
+        let wait = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !ready() {
+                assert!(Instant::now() < end, "timed out: {what}: {:#?}", page());
+                thread::sleep(Duration::from_millis(200));
+            }
+            println!("{:>5.1} s  {what}", began.elapsed().as_secs_f32());
+        };
+        let answered = |word: &str| page().answer().is_some_and(|a| a.contains(word));
+        let say = |first: First, back: Option<Back>| {
+            let talk = Talk::start(Place {
+                first,
+                back,
+                ..job.place()
+            });
+            wait("the text is there", &|| {
+                let view = talk.view();
+                assert!(
+                    !matches!(view.phase, Phase::Failed | Phase::Lost | Phase::Taken),
+                    "{view:?}"
+                );
+                view.phase == Phase::Ready && !view.text.is_empty()
+            });
+            thread::sleep(Duration::from_secs(1));
+            talk.send();
+            wait("it is sent", &|| {
+                let view = talk.view();
+                assert!(
+                    !matches!(view.phase, Phase::Failed | Phase::Lost),
+                    "{view:?}"
+                );
+                view.phase == Phase::Sent
+            });
+        };
+        let to = |text: &str, way: Way| {
+            let sent = page().sent;
+            let at = sent.iter().rposition(|s| s.text == text);
+            let at = at.unwrap_or_else(|| panic!("{text}: {sent:?}"));
+            Back {
+                text: text.into(),
+                at: sent[at].at,
+                later: sent[at + 1..].iter().map(|s| s.text.clone()).collect(),
+                way,
+            }
+        };
+        wait("answers", &|| answered("one"));
+        let write = "Use the Write tool to make made.txt with the word hi.\n\nThen say only: two";
+        say(First::Text(write.into()), None);
+        wait("makes a file", &|| answered("two") && made.exists());
+        say(First::Text("Say only: three".into()), None);
+        wait("goes on", &|| answered("three"));
+        assert!(
+            page().sent[1].edits && !page().sent[2].edits,
+            "{:?}",
+            page().sent
+        );
+
+        assert_eq!(
+            crate::talk::back(&job.place(), &to(write, Way::Code)).ok(),
+            Some(Went::Back)
+        );
+        wait("undoes the file", &|| !made.exists());
+        assert_eq!(texts().len(), 3, "the conversation stays");
+
+        let mut other = to("Say only: three", Way::Talk);
+        other.text = "Something else".into();
+        assert_eq!(
+            crate::talk::back(&job.place(), &other).ok(),
+            Some(Went::Lost)
+        );
+
+        say(First::Text("Say only: four".into()), None);
+        wait("still works", &|| answered("four"));
+        let back = to(write, Way::Talk);
+        say(First::Text(write.into()), Some(back));
+        wait("does it again", &|| answered("two") && made.exists());
+        assert_eq!(texts(), ["Say only: one", write], "what came after went");
+
+        say(
+            First::Text("Run the Bash command: sleep 9; then say only: five".into()),
+            None,
+        );
+        thread::sleep(Duration::from_secs(2));
+        say(First::Text("Say only: six".into()), None);
+        wait("waits", &|| page().sent.last().is_some_and(|s| s.waits));
+        let talk = Talk::start(Place {
+            first: First::Queue,
+            ..job.place()
+        });
+        wait("takes it back", &|| talk.view().text == "Say only: six");
+        drop(talk);
+        wait("answers without it", &|| answered("five"));
+        assert!(!texts().contains(&"Say only: six".to_string()));
+
+        let rests = || {
+            let listed = crate::sessions::registry();
+            let ours = |l: &&crate::sessions::Listed| l.job.as_ref().is_some_and(|j| j.id == id);
+            listed
+                .iter()
+                .find(ours)
+                .is_some_and(|l| l.state != crate::sessions::State::Working)
+        };
+        wait("rests", &rests);
+        let sums = to(write, Way::UpTo);
+        assert_eq!(
+            crate::talk::back(&job.place(), &sums).ok(),
+            Some(Went::Back)
+        );
+        println!("{:>5.1} s  sums up", began.elapsed().as_secs_f32());
+        say(First::Text("Say only: seven".into()), None);
+        wait("goes on after it", &|| answered("seven"));
+        let left = [
+            "Say only: one",
+            write,
+            "Run the Bash command: sleep 9; then say only: five",
+        ];
+        assert_eq!(texts()[..3], left, "all of it is still read here");
+        let remove = crate::agents::command(&config, &format!("rm {id}"));
+        let _ = crate::agents::shell(&remove).output();
+        let _ = std::fs::remove_file(&made);
+    }
+
     /// A folder this account trusts, but not the program that runs its background sessions: it
     /// happens when another app started that program with `CLAUDE_CONFIG_DIR` set to `~/.claude`.
     #[test]
@@ -2996,7 +3185,8 @@ mod tests {
             size: crate::talk::SIZE,
             write_only: true,
             before: String::new(),
-            paste: false,
+            first: crate::talk::First::Listen,
+            back: None,
         });
         let hear = |phase: Phase| {
             let end = Instant::now() + Duration::from_secs(15);

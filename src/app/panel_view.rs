@@ -15,11 +15,11 @@ use super::glass;
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
 use crate::history::Away;
 use crate::page::Thing;
-use crate::panel::{Chat, Day, Kind, Screen, View};
+use crate::panel::{Chat, Day, Kind, Screen, View, Written};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
 use crate::switcher::TerminalApp;
-use crate::talk::Phase;
+use crate::talk::{Phase, Way};
 use crate::ui::symbols::symbol;
 use crate::ui::theme::{
     self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
@@ -1005,6 +1005,8 @@ fn sheet_title(kind: Kind) -> &'static str {
         Kind::Commands => t!("panel_view.sheet_commands"),
         Kind::Models => t!("panel_view.sheet_models"),
         Kind::Shots => t!("panel_view.sheet_shots"),
+        Kind::Messages => t!("panel_view.sheet_messages"),
+        Kind::Ways => t!("panel_view.sheet_ways"),
     }
 }
 
@@ -1046,6 +1048,33 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
             row(t!("panel_view.shot_zone"), t!("panel_view.shot_zone_note")),
             row(t!("panel_view.shot_last"), t!("panel_view.shot_last_note")),
         ]),
+        Kind::Messages => {
+            let now = crate::sessions::unix_ms();
+            let part = |w: &Written| match (w.here, w.sent.waits) {
+                (_, true) => t!("panel_view.messages_waiting"),
+                (true, _) => t!("panel_view.messages_here"),
+                (false, _) => t!("panel_view.messages_before"),
+            };
+            for (i, w) in screen.written.iter().enumerate() {
+                let section = part(w);
+                let starts = i == 0 || part(&screen.written[i - 1]) != section;
+                let mut note = ago(now.saturating_sub(w.sent.at));
+                if w.sent.edits {
+                    note = format!("{note} · {}", t!("panel_view.message_edits"));
+                }
+                rows.push(Row {
+                    section: starts.then_some(section),
+                    ..row(&elide(&one_line(&w.sent.text), 84), &note)
+                });
+            }
+        }
+        Kind::Ways => rows.extend(screen.ways().iter().map(|way| match way {
+            Way::Talk => row(t!("panel_view.way_talk"), t!("panel_view.way_talk_note")),
+            Way::Both => row(t!("panel_view.way_both"), t!("panel_view.way_both_note")),
+            Way::Code => row(t!("panel_view.way_code"), t!("panel_view.way_code_note")),
+            Way::From => row(t!("panel_view.way_from"), t!("panel_view.way_from_note")),
+            Way::UpTo => row(t!("panel_view.way_up_to"), t!("panel_view.way_up_to_note")),
+        })),
         Kind::Models => {
             let models = screen.commands.iter().flat_map(|c| &c.models);
             rows.extend(models.map(|m| row(&m.name, &m.note)));
@@ -1245,7 +1274,11 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
     let list = Rect::from_min_max(under.min + Vec2::new(0.0, SHEET_TITLE), under.max);
     let rows = sheet_rows(screen);
     if rows.is_empty() {
-        empty(painter, list, t!("panel_view.loading"), "");
+        let text = match sheet.kind {
+            Kind::Messages => t!("panel_view.no_messages"),
+            _ => t!("panel_view.loading"),
+        };
+        empty(painter, list, text, "");
         return;
     }
     let letters = match sheet.kind {
@@ -1583,6 +1616,9 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
         Phase::Sent => (t!("panel_view.talk_sent"), GREEN),
         Phase::Trust => (t!("panel_view.talk_trust"), AMBER),
         Phase::Draft => (t!("controller.draft_in_terminal"), AMBER),
+        Phase::Returning => (t!("panel_view.talk_returning"), CYAN),
+        Phase::Lost => (t!("controller.message_lost"), AMBER),
+        Phase::Taken => (t!("panel_view.talk_taken"), AMBER),
         Phase::Failed if screen.has_terminal() => (t!("panel_view.talk_failed"), AMBER),
         Phase::Failed => (t!("panel_view.talk_failed_new"), AMBER),
     };
@@ -1705,7 +1741,14 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             }
             _ => {}
         }
-        items.push(("B", RED, t!("panel_view.cancel")));
+        let ready = matches!(phase, Phase::Ready | Phase::Silent);
+        items.push(match phase {
+            // Halfway back there is nothing to press.
+            Phase::Returning => return Vec::new(),
+            Phase::Lost | Phase::Taken => ("B", RED, t!("panel_view.back")),
+            _ if voice.taken && ready => ("B", RED, t!("panel_view.discard")),
+            _ => ("B", RED, t!("panel_view.cancel")),
+        });
         return items;
     }
     let back = ("B", RED, t!("panel_view.back"));
@@ -1870,6 +1913,17 @@ fn sheet_buttons(screen: &Screen) -> Vec<(&'static str, Color32, &'static str)> 
         Kind::Terminal => choose(t!("panel_view.always_here")),
         Kind::Models => choose(t!("panel_view.choose")),
         Kind::Shots => choose(t!("panel_view.capture")),
+        Kind::Ways if screen.sure.is_some() => choose(t!("panel_view.way_code_sure")),
+        Kind::Ways => choose(t!("panel_view.choose")),
+        Kind::Messages => match screen.written.get(sheet.at) {
+            None => Vec::new(),
+            Some(w) if w.sent.waits => choose(t!("panel_view.take_back")),
+            Some(w) if w.here => vec![
+                ("A", GREEN, t!("panel_view.go_back_here")),
+                ("Y", AMBER, t!("panel_view.write_again")),
+            ],
+            Some(_) => choose(t!("panel_view.write_again")),
+        },
         Kind::Commands if sheet.letters.is_some() => choose(t!("switcher_view.stay_here")),
         Kind::Commands => {
             let count = screen.commands.as_ref().map_or(0, |c| c.list.len());
