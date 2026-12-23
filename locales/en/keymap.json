@@ -41,7 +41,7 @@
   "profile_claude_orca": "Claude Code + Orca",
   "profile_claude_orca_description": "Claude Code keys in the terminal; mouse and system shortcuts to get around Orca.",
   "profile_mouse_only": "Mouse only",
-  "profile_mouse_only_description": "The pad as a mouse: right stick moves, A clicks, B right-clicks, left stick scrolls.",
+  "profile_mouse_only_description": "The pad as a mouse: right stick moves, {A} clicks, {B} right-clicks, left stick scrolls.",
   "key_space": "Space",
   "key_backspace": "Backspace",
   "key_delete": "Delete",
