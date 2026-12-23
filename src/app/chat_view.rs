@@ -17,7 +17,7 @@ use crate::panel::{Chat, Viewer, page_id};
 use crate::sessions::State;
 use crate::subagents::{self, Agent};
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
 const BODY: f32 = 14.5;
@@ -346,7 +346,7 @@ fn places(galley: &Galley, letters: &std::ops::Range<usize>) -> Vec<Rect> {
                 Pos2::new(row.pos.x + to.pos.x + to.advance_width, rect.max.y),
             ));
         }
-        first += count + usize::from(row.row.ends_with_newline);
+        first += count + usize::from(row.ends_with_newline);
     }
     found
 }
@@ -460,7 +460,7 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
                 corner.y += 10.0;
                 let size = Vec2::new(sheet.width, sheet.height);
                 let rect = Rect::from_min_size(corner, size).expand2(Vec2::new(14.0, 10.0));
-                let fill = ACCENT.gamma_multiply(0.32);
+                let fill = accent().gamma_multiply(0.32);
                 painter.rect_filled(rect, CornerRadius::same(12), fill);
             }
         }
@@ -557,8 +557,8 @@ pub(super) fn paint(painter: &Painter, sheet: &Sheet, corner: Pos2, focus: Optio
     for (thing, rect) in &sheet.things {
         if focus == Some(*thing) {
             let rect = rect.translate(by).expand(3.0);
-            let (radius, edge) = (CornerRadius::same(8), Stroke::new(2.0_f32, ACCENT));
-            let fill = ACCENT.gamma_multiply(0.18);
+            let (radius, edge) = (CornerRadius::same(8), Stroke::new(2.0_f32, accent()));
+            let fill = accent().gamma_multiply(0.18);
             painter.rect(rect, radius, fill, edge, StrokeKind::Outside);
         }
     }
@@ -574,7 +574,7 @@ fn show(painter: &Painter, view: Rect, file: &Path, large: bool, place: impl Fn(
     };
     let text = match picture {
         Picture::Ready(texture) => {
-            let rect = place(texture.size_vec2());
+            let rect = place(texture.resolution_vec2());
             let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             let clipped = painter.with_clip_rect(view.intersect(painter.clip_rect()));
             clipped.image(texture.id(), rect, whole, Color32::WHITE);
@@ -589,7 +589,7 @@ fn show(painter: &Painter, view: Rect, file: &Path, large: bool, place: impl Fn(
 
 /// A picture over the whole screen.
 pub(super) fn draw_viewer(ui: &egui::Ui, viewer: &Viewer, note: Option<&str>) {
-    let all = ui.ctx().screen_rect();
+    let all = ui.ctx().content_rect();
     let painter = ui.painter();
     painter.rect_filled(all, CornerRadius::ZERO, Color32::from_black_alpha(225));
     let bar = Rect::from_center_size(

@@ -1,8 +1,8 @@
-# Usage tab
+# Usage
 
 [← README](../README.md)
 
-The **Usage** tab shows how much of the day goes through the keyboard, the trackpad, the mouse, the pad and
+The **Usage** section, under «Mac» in the sidebar, shows how much of the day goes through the keyboard, the trackpad, the mouse, the pad and
 Claude's voice (today, week or month), and whether the pad is taking over. Only physical input
 counts: a listen-only event tap (Input Monitoring) drops every event PadLab posts itself, so
 what the pad types never shows up as keyboard; without the permission it falls back to macOS's

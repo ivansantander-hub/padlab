@@ -8,7 +8,7 @@ use super::{Check, GUTTER, TesterApp, health, place};
 use crate::input::Control;
 use crate::rumble::Motor;
 use crate::ui::theme::{
-    self, ACCENT, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL,
+    self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL, accent,
 };
 use crate::ui::{draw, widgets};
 
@@ -143,7 +143,7 @@ impl TesterApp {
                     let (fill, text_color) = if done {
                         (GREEN, Color32::WHITE)
                     } else if current {
-                        (ACCENT, Color32::WHITE)
+                        (accent(), Color32::WHITE)
                     } else {
                         (WELL, MUTED)
                     };
@@ -200,7 +200,7 @@ impl TesterApp {
                     ui.available_width(),
                     done as f32 / 5.0,
                     None,
-                    if done == 5 { GREEN } else { ACCENT },
+                    if done == 5 { GREEN } else { accent() },
                 );
                 widgets::faint_text(ui, &t!("guided.steps_done", done = done));
             });
@@ -213,8 +213,7 @@ impl TesterApp {
                 ui.label(
                     RichText::new(t!("guided.step_counter", step = step.index() + 1))
                         .font(theme::semibold(11.0))
-                        .color(CYAN)
-                        .extra_letter_spacing(1.2),
+                        .color(CYAN),
                 );
                 ui.label(RichText::new(step.instruction()).font(theme::heavy(28.0)));
                 ui.label(
@@ -223,7 +222,7 @@ impl TesterApp {
                         .color(MUTED),
                 );
                 ui.add_space(10.0);
-                let body_h = ui.available_height() - 64.0;
+                let body_h = ui.available_height() - 80.0;
                 let body =
                     Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), body_h));
                 ui.allocate_rect(body, Sense::hover());
@@ -244,7 +243,7 @@ impl TesterApp {
                                     ui,
                                     t!("guided.export_report"),
                                     Vec2::new(180.0, 40.0),
-                                    ACCENT,
+                                    accent(),
                                 )
                                 .clicked()
                                 {
@@ -340,7 +339,7 @@ impl TesterApp {
                         ui.painter().rect_filled(
                             fill,
                             17.0,
-                            widgets::lerp_color(ACCENT, CYAN, trigger.value),
+                            widgets::lerp_color(accent(), CYAN, trigger.value),
                         );
                     }
                     let x = rect.left() + rect.width() * trigger.peak;
@@ -357,7 +356,7 @@ impl TesterApp {
             Step::Sticks | Step::Rest => {
                 let w = (body.width() - GUTTER) / 2.0;
                 for (i, (title, color)) in [
-                    (t!("guided.stick_left"), ACCENT),
+                    (t!("guided.stick_left"), accent()),
                     (t!("guided.stick_right"), CYAN),
                 ]
                 .iter()
@@ -424,7 +423,7 @@ impl TesterApp {
                         ui,
                         t!("guided.rumble_button"),
                         Vec2::new(160.0, 48.0),
-                        ACCENT,
+                        accent(),
                     )
                     .clicked()
                     {
@@ -465,7 +464,7 @@ impl TesterApp {
                         (Felt::Nothing, t!("guided.felt_nothing")),
                     ] {
                         let selected = self.guided.felt == Some(felt);
-                        let color = if selected { ACCENT } else { PANEL_HI };
+                        let color = if selected { accent() } else { PANEL_HI };
                         if widgets::primary_button(ui, label, Vec2::new(170.0, 42.0), color)
                             .clicked()
                         {

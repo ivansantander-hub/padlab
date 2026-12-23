@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-The pad drives the computer, even with another app in front. Turn it on in the **Controller** tab
+The pad drives the computer, even with another app in front. Turn it on in **Controller**, in the sidebar,
 or with **View + Menu** on the pad. macOS asks for the Accessibility permission.
 
 ## Profiles and buttons
@@ -210,6 +210,9 @@ a new one with `claude attach`.
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|zone|`
 `rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
+With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
+so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in
+[design.md](design.md).
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.
@@ -253,7 +256,7 @@ vibrate (the end of the turn already did).
 
 ## Menu bar (macOS)
 
-a pad icon with the controller mode, on-screen label and Claude vibration switches,
+A pad icon with the controller mode, on-screen label and Claude vibration switches,
 «Abrir PadLab», «Abrir al iniciar sesión» and «Salir». Closing the window keeps PadLab running
 in the menu bar (no Dock icon) so the pad keeps working; «Abrir al iniciar sesión» adds a
 LaunchAgent (`~/Library/LaunchAgents/local.padlab.login.plist`) that opens it in the background
