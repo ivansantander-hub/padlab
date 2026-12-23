@@ -211,6 +211,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
         None if browser => Some((t!("panel_view.browser_hint").to_string(), AMBER)),
         None if screen.looking => Some((t!("panel_view.looking").to_string(), CYAN)),
+        None if menu.is_some() => None,
         None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
         None => screen
             .starting
@@ -229,6 +230,8 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
     let clipped = painter.with_clip_rect(list);
     if let Some(chat) = &screen.chat {
         draw_chat(ui, &painter, list, screen, chat, board);
+    } else if let Some(menu) = menu {
+        draw_menu(&painter, list, &menu.view());
     } else {
         match screen.view {
             View::Open if screen.list.order.is_empty() => {

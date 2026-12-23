@@ -25,6 +25,7 @@
   "claude_done_game": "{session} terminó",
   "speak_to_claude": "Habla. Y termina · A envía y vuelve donde estabas",
   "folder_closed": "No pude abrir la carpeta: {error}",
+  "never_started": "El agente no arrancó. Prueba otra vez, o en una terminal.",
   "not_stopped": "No pude detenerlo. Prueba en su terminal.",
   "draft_in_terminal": "Tiene un borrador sin enviar. Envíalo o bórralo en su terminal.",
   "not_typed": "No pude escribirle. Prueba en su terminal.",

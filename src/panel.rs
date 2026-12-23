@@ -849,12 +849,37 @@ impl Screen {
         self.tasks.push(Task::Question(id.to_string()));
     }
 
+    /// Shows what a new agent asks before it starts.
+    pub fn ask_first(&mut self, job: &str, menu: Option<Menu>) {
+        if menu.is_some() && self.started.as_deref() == Some(job) {
+            if self.chat.is_some() {
+                self.leave_chat();
+            }
+            self.voice = None;
+            self.sheet = None;
+            self.asked = None;
+            self.menu = menu;
+        }
+    }
+
+    /// No longer waits for the new agent.
+    pub fn forget_started(&mut self) {
+        self.starting = false;
+        self.started = None;
+    }
+
     /// Whether a question keeps this from being a key for it.
     fn question_input(&mut self, keys: Keys, now: Instant) -> bool {
         let since = *self.asked.get_or_insert(now);
         if keys.pressed.contains(&Control::B) {
             // It stays unanswered: Esc would be a no.
-            self.leave_chat();
+            if self.started.is_some() {
+                self.forget_started();
+                self.menu = None;
+                self.asked = None;
+            } else {
+                self.leave_chat();
+            }
             return true;
         }
         // A press meant for what was there before.
@@ -1797,6 +1822,12 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         "models" => screen.open_sheet(Kind::Models),
         "terminal" => screen.open_sheet(Kind::Terminal),
         "shots" => screen.open_sheet(Kind::Shots),
+        "setup" => {
+            screen.view = View::New;
+            let mut menu = Menu::sample(crate::menu::TRUST).0;
+            menu.question = true;
+            screen.menu = Some(menu);
+        }
         "asked" => screen.menu = Some(crate::menu::sample_question()),
         "menu" => screen.menu = Some(Menu::sample(crate::menu::SAMPLE).0),
         "zone" => screen.zone = Some(Selection::new(Zone::default(), now)),
@@ -2281,6 +2312,34 @@ mod tests {
         pad.keys(layer);
         assert_eq!(pad.screen.take_tasks(), [Task::Paste]);
         assert!(pressed.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn what_a_new_agent_asks_first_is_answered_here() {
+        let mut pad = Pad::new(two());
+        pad.tap(Control::Menu);
+        let ask = || {
+            let (mut menu, pressed) = Menu::sample(crate::menu::TRUST);
+            menu.question = true;
+            (Some(menu), pressed)
+        };
+        pad.screen.starting = true;
+        pad.screen.started = Some("job-c".into());
+        pad.screen.ask_first("other", ask().0);
+        assert!(pad.screen.menu.is_none(), "not of the one that starts");
+        let (menu, pressed) = ask();
+        pad.screen.ask_first("job-c", menu);
+        pad.keys(Keys::default());
+        pad.now += SETTLE;
+        pad.down(1);
+        pad.tap(Control::A);
+        let got: Vec<_> = pressed.try_iter().collect();
+        let keys: [&[u8]; 2] = [b"\x1b[B", b"\r"];
+        assert_eq!(got, keys);
+        pad.tap(Control::B);
+        assert!(pressed.try_iter().next().is_none(), "B is not a no");
+        assert!(pad.screen.menu.is_none() && !pad.screen.starting);
+        assert_eq!(pad.screen.view, View::New);
     }
 
     #[test]
