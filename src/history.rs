@@ -172,7 +172,181 @@ fn tail(file: &Path, bytes: u64) -> Option<(Vec<Value>, bool)> {
         .filter(|l| !l.starts_with(r#"{"type":"api-request"#))
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    Some((entries, start == 0))
+    Some((standing(entries), start == 0))
+}
+
+/// Without what you went back from: Claude Code keeps it in the file, in a branch that nothing
+/// follows. Only a message of yours starts one; other loose ends are part of the conversation.
+fn standing(mut entries: Vec<Value>) -> Vec<Value> {
+    use std::collections::{HashMap, HashSet};
+
+    let id = |e: &Value| e["uuid"].as_str().map(String::from);
+    // A summary starts again, but after what it sums up or what it left as it was.
+    let before = |e: &Value| {
+        let left = e["compactMetadata"]["preservedSegment"]["tailUuid"].as_str();
+        let parent = e["parentUuid"].as_str().or(left);
+        parent.or(e["logicalParentUuid"].as_str()).map(String::from)
+    };
+    let places: HashMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| Some((id(e)?, i)))
+        .collect();
+    let last = entries
+        .iter()
+        .rposition(|e| id(e).is_some() && !is_aside(e, &entries));
+    let mut followed = HashSet::new();
+    let mut at = last;
+    while let Some(i) = at.filter(|i| followed.insert(*i)) {
+        at = before(&entries[i]).and_then(|b| places.get(&b).copied());
+    }
+    // The last one that goes on from each place.
+    let mut went: HashMap<Option<String>, usize> = HashMap::new();
+    // What was summed up was not taken back.
+    let goes_on = |i: &&usize| entries[**i]["subtype"] != "compact_boundary";
+    for i in followed.iter().filter(goes_on) {
+        let place = went.entry(before(&entries[*i])).or_default();
+        *place = (*place).max(*i);
+    }
+    let mut left: HashSet<String> = HashSet::new();
+    for (i, e) in entries.iter().enumerate() {
+        let from = before(e);
+        let starts = e["type"] == "user"
+            && !followed.contains(&i)
+            && !is_aside(e, &entries)
+            && went.get(&from).is_some_and(|later| *later > i)
+            && by_you(&e["origin"])
+            && !said(e).is_empty();
+        if (starts || from.is_some_and(|f| left.contains(&f)))
+            && !followed.contains(&i)
+            && let Some(id) = id(e)
+        {
+            left.insert(id);
+        }
+    }
+    if !left.is_empty() {
+        entries.retain(|e| {
+            let id = e["uuid"].as_str().or(e["messageId"].as_str());
+            !id.is_some_and(|id| left.contains(id))
+        });
+    }
+    entries
+}
+
+/// A message of yours in a conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sent {
+    pub text: String,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    /// Claude has not read it yet.
+    pub waits: bool,
+    /// Claude changed files after it, and can put them back as they were.
+    pub edits: bool,
+}
+
+fn sent(entries: &[Value]) -> Vec<Sent> {
+    let mut out: Vec<Sent> = Vec::new();
+    // What came while Claude worked: it has no copy of the files.
+    let mut amid = Vec::new();
+    for e in entries {
+        let kind = e["type"].as_str().unwrap_or_default();
+        if kind == "file-history-delta" {
+            let whole = out.iter_mut().filter(|s| !amid.contains(&s.at));
+            whole.for_each(|s| s.edits = true);
+            continue;
+        }
+        let at = e["timestamp"].as_str().and_then(unix_ms);
+        let at = at.unwrap_or_default();
+        if kind == "queue-operation" {
+            let text = unwrapped(e["content"].as_str().unwrap_or_default());
+            let text = clean(&text);
+            if text.is_empty() || text.starts_with('<') {
+                continue;
+            }
+            if e["operation"] == "enqueue" {
+                out.push(Sent {
+                    text,
+                    at,
+                    waits: true,
+                    edits: false,
+                });
+            } else if let Some(i) = out.iter().position(|s| s.waits && s.text == text) {
+                out.remove(i);
+            }
+            continue;
+        }
+        let queued = kind == "attachment" && e["attachment"]["type"] == "queued_command";
+        let origin = if queued {
+            &e["attachment"]["origin"]
+        } else {
+            &e["origin"]
+        };
+        if !(kind == "user" || queued)
+            || is_aside(e, entries)
+            || e["isMeta"].as_bool() == Some(true)
+            || e["isCompactSummary"].as_bool() == Some(true)
+            || !by_you(origin)
+        {
+            continue;
+        }
+        let text = said(e);
+        if text.is_empty() || text.starts_with("[Request interrupted") {
+            continue;
+        }
+        if let Some(i) = out.iter().position(|s| s.waits && s.text == text) {
+            out.remove(i);
+        }
+        if queued {
+            amid.push(at);
+        }
+        out.push(Sent {
+            text,
+            at,
+            waits: false,
+            edits: false,
+        });
+    }
+    out
+}
+
+/// What you wrote in this folder with an account, in any conversation: the latest first, once
+/// each.
+pub fn written(config: &Path, folder: &Path) -> Vec<Sent> {
+    let text = std::fs::read(config.join("history.jsonl")).unwrap_or_default();
+    written_in(&String::from_utf8_lossy(&text), folder)
+}
+
+/// How many of them.
+const WRITTEN: usize = 60;
+
+fn written_in(history: &str, folder: &Path) -> Vec<Sent> {
+    let mut out: Vec<Sent> = Vec::new();
+    for line in history.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["project"].as_str().map(Path::new) != Some(folder) {
+            continue;
+        }
+        let text = clean(entry["display"].as_str().unwrap_or_default());
+        let text = pictures(&text, true).trim().to_string();
+        // Commands have their own list, and of a long paste only its mark is kept.
+        if text.is_empty() || text.starts_with('/') || text.contains("[Pasted text #") {
+            continue;
+        }
+        if out.iter().all(|s| s.text != text) {
+            out.push(Sent {
+                text,
+                at: entry["timestamp"].as_u64().unwrap_or_default(),
+                ..Sent::default()
+            });
+        }
+        if out.len() >= WRITTEN {
+            break;
+        }
+    }
+    out
 }
 
 fn glance(file: &Path, config: &Path, listed: &Listed) -> Option<Past> {
@@ -251,13 +425,15 @@ pub fn read(file: &Path) -> Page {
     said.drain(..extra);
     save_pictures(&last, &said);
     let now = doing(&last);
-    Page::with_agents(
+    let sent = sent(&last);
+    let page = Page::with_agents(
         said,
         now,
         &crate::subagents::list(file),
         // Its own are in its text; the rest belong to the main conversation.
         !crate::subagents::is_one(file),
-    )
+    );
+    Page { sent, ..page }
 }
 
 /// The step a subagent is in, and whether the last thing it said was its answer.
@@ -604,6 +780,7 @@ fn said(entry: &Value) -> String {
         _ => return String::new(),
     };
     let text = without(&text, "<system-reminder>", "</system-reminder>");
+    let text = unwrapped(&text);
     let text = text.trim();
     // Commands, their output and notices of background tasks.
     if text.starts_with('<') {
@@ -611,6 +788,19 @@ fn said(entry: &Value) -> String {
     }
     let shown = !pictures_in(entry).is_empty();
     pictures(&clean(text), shown).trim().to_string()
+}
+
+/// Without the marks Claude Code puts around what was pasted.
+fn unwrapped(text: &str) -> String {
+    let mut out = text.to_string();
+    for mark in ["<pasted_content", "</pasted_content"] {
+        while let Some(start) = out.find(mark)
+            && let Some(end) = out[start..].find('>')
+        {
+            out.replace_range(start..=start + end, "");
+        }
+    }
+    out
 }
 
 /// As it was written, but for what would deceive the eye. Tabs stay: code may need them.
@@ -641,6 +831,114 @@ mod tests {
     fn user(text: &str) -> Value {
         json!({"type": "user", "message": {"content": text}, "cwd": "/work/shop",
             "timestamp": "2026-01-02T03:04:05.000Z", "entrypoint": "cli"})
+    }
+
+    /// An entry in its place: its id, and the one it goes after.
+    fn placed(mut entry: Value, id: &str, after: &str) -> Value {
+        entry["uuid"] = id.into();
+        entry["parentUuid"] = if after.is_empty() {
+            Value::Null
+        } else {
+            after.into()
+        };
+        entry
+    }
+
+    #[test]
+    fn what_you_went_back_from_is_not_shown() {
+        let says = |text: &str| claude(&json!([{"type": "text", "text": text}]));
+        let tool = |id: &str| claude(&json!([{"type": "tool_use", "id": id, "name": "Bash"}]));
+        let changed =
+            |by: &str| json!({"type": "file-history-delta", "messageId": by, "trackingPath": "a"});
+        let entries = vec![
+            placed(user("one"), "1", ""),
+            // Two tools at once are two branches of the same answer.
+            placed(tool("x"), "2", "1"),
+            placed(tool("y"), "3", "2"),
+            placed(says("done"), "4", "2"),
+            placed(user("two"), "5", "4"),
+            placed(says("wrong"), "6", "5"),
+            changed("6"),
+            placed(user("two, better"), "7", "4"),
+            placed(says("right"), "8", "7"),
+        ];
+        let kept = standing(entries.clone());
+        let ids: Vec<_> = kept.iter().filter_map(|e| e["uuid"].as_str()).collect();
+        assert_eq!(ids, ["1", "2", "3", "4", "7", "8"]);
+        assert!(sent(&kept).iter().all(|s| !s.edits), "it was undone too");
+        // Until there is something in its place, it stands.
+        assert_eq!(standing(entries[..6].to_vec()).len(), 6);
+        // The first one of all, too; and a summary goes on from what it sums up.
+        let mut summary = placed(
+            json!({"type": "system", "subtype": "compact_boundary"}),
+            "c",
+            "",
+        );
+        summary["logicalParentUuid"] = "b".into();
+        let again = vec![
+            placed(user("no"), "0", ""),
+            placed(user("yes"), "a", ""),
+            placed(says("ok"), "b", "a"),
+            summary,
+            placed(user("next"), "d", "c"),
+        ];
+        assert_eq!(standing(again.clone()).len(), 4);
+        // Summed up to «yes», which stays; and then from it on.
+        let mut up_to = again.clone();
+        up_to[3]["logicalParentUuid"] = "0".into();
+        let stays = json!({"preservedSegment": {"headUuid": "a", "tailUuid": "b"}});
+        up_to[3]["compactMetadata"] = stays;
+        assert_eq!(standing(up_to).len(), 4);
+        let mut from = again;
+        from[1]["parentUuid"] = "0".into();
+        from[3]["logicalParentUuid"] = "0".into();
+        assert_eq!(standing(from).len(), 5);
+    }
+
+    #[test]
+    fn lists_your_messages_and_what_waits() {
+        let queue = |what: &str, text: &str| json!({"type": "queue-operation", "operation": what, "content": text});
+        let amid = |text: &str| json!({"type": "attachment", "timestamp": "2026-01-02T03:05:00.000Z", "attachment": {"type": "queued_command", "prompt": text}});
+        let entries = [
+            user("fix it"),
+            queue("enqueue", "and the page"),
+            queue("enqueue", "<task-notification>\nx"),
+            queue("remove", "and the page"),
+            amid("and the page"),
+            json!({"type": "file-history-delta", "messageId": "x"}),
+            user("\n\n<pasted_content id=\"4e\">\none\ntwo\n</pasted_content id=\"4e\">\n"),
+            queue("enqueue", "taken back"),
+            queue("popAll", "taken back"),
+            queue("enqueue", "later"),
+        ];
+        let list = sent(&entries);
+        let got: Vec<_> = list.iter().map(|s| (&*s.text, s.waits, s.edits)).collect();
+        let want = [
+            ("fix it", false, true),
+            ("and the page", false, false),
+            ("one\ntwo", false, false),
+            ("later", true, false),
+        ];
+        assert_eq!(got, want);
+        assert!(lines(&entries).contains(&Line::You("one\ntwo".into())));
+    }
+
+    #[test]
+    fn finds_what_you_wrote_in_a_folder() {
+        let line = |text: &str, folder: &str, at: u64| {
+            json!({"display": text, "project": folder, "timestamp": at}).to_string()
+        };
+        let history = [
+            line("fix it", "/work/shop", 1),
+            line("other", "/work", 2),
+            line("/model", "/work/shop", 3),
+            line("see [Pasted text #1 +9 lines]", "/work/shop", 4),
+            line("go on", "/work/shop", 5),
+            line("fix it", "/work/shop", 6),
+        ];
+        let list = written_in(&history.join("\n"), Path::new("/work/shop"));
+        let got: Vec<_> = list.iter().map(|s| (&*s.text, s.at)).collect();
+        assert_eq!(got, [("fix it", 6), ("go on", 5)]);
     }
 
     fn claude(blocks: &Value) -> Value {

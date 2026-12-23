@@ -348,7 +348,8 @@ impl Job {
             size: self.shown_size().unwrap_or(crate::talk::SIZE),
             write_only: false,
             before: String::new(),
-            paste: false,
+            first: crate::talk::First::Listen,
+            back: None,
         }
     }
 

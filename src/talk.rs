@@ -23,6 +23,12 @@ pub enum Phase {
     Sent,
     /// Claude asks whether you trust this folder before working in it.
     Trust,
+    /// Going back to an earlier message.
+    Returning,
+    /// Claude does not list that message; nothing changed.
+    Lost,
+    /// Claude already read what was waiting.
+    Taken,
     /// Its prompt has a draft of yours, and what goes first needs it empty.
     Draft,
     /// The session did not open, or its voice did not start.
@@ -49,8 +55,22 @@ pub struct Place {
     /// Put before what you said when it is sent: a command, or a picture's path. Not earlier,
     /// because Claude does not listen while its prompt starts with «/».
     pub before: String,
-    /// Start with what was copied, instead of listening.
-    pub paste: bool,
+    pub first: First,
+    /// Go back to this message when it is sent, which takes its place.
+    pub back: Option<Back>,
+}
+
+/// How a message starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum First {
+    #[default]
+    Listen,
+    /// With what was copied.
+    Copied,
+    /// With this text.
+    Text(String),
+    /// With what you sent and Claude has not read yet, which it takes back.
+    Queue,
 }
 
 /// A terminal for a prompt nobody else shows: wide and tall enough for a long message.
@@ -186,6 +206,16 @@ fn pasted(text: &str) -> Vec<u8> {
     format!("\x1b[200~{text}\x1b[201~").into_bytes()
 }
 
+/// A message of yours, line by line: pasted at once, Claude would take it for somebody else's text.
+/// Ctrl+J is a line that does not send.
+fn written(text: &str) -> Vec<u8> {
+    let lines: Vec<Vec<u8>> = text
+        .lines()
+        .map(|l| if l.is_empty() { Vec::new() } else { pasted(l) })
+        .collect();
+    lines.join(&b'\n')
+}
+
 #[cfg(unix)]
 fn converse(
     place: &Place,
@@ -213,7 +243,10 @@ fn converse(
     let mut heard = false;
     let mut busy = Instant::now();
     let mut changed = Instant::now();
-    let mut paste = place.paste;
+    let mut paste = matches!(place.first, First::Copied | First::Text(_));
+    let mut started = false;
+    // What it started with, as the prompt shows it.
+    let mut began: Option<String> = None;
     loop {
         let mut order = inbox.recv_timeout(REPEAT);
         if paste && phase == Phase::Silent && order == Err(RecvTimeoutError::Timeout) {
@@ -235,6 +268,9 @@ fn converse(
             busy = now;
         }
         let steady = now.duration_since(changed) >= SETTLED;
+        if phase == Phase::Ready && steady && began.is_none() && !text.is_empty() {
+            began = Some(text.clone());
+        }
         let next = match order {
             Err(RecvTimeoutError::Disconnected) => {
                 if phase != Phase::Opening && !place.write_only {
@@ -252,7 +288,13 @@ fn converse(
                 None
             }
             Ok(Order::Paste) if matches!(phase, Phase::Ready | Phase::Silent) => {
-                if let Some(copied) = crate::clipboard::content() {
+                if let First::Text(first) = &place.first
+                    && !std::mem::replace(&mut started, true)
+                {
+                    terminal.file.write_all(&written(first))?;
+                    changed = now;
+                    Some(Phase::Ready)
+                } else if let Some(copied) = crate::clipboard::content() {
                     // Apart from what was said.
                     let space = if text.is_empty() { "" } else { " " };
                     terminal
@@ -279,15 +321,21 @@ fn converse(
         }
         .or_else(|| match phase {
             // A prompt of our own has no draft to wait for.
-            Phase::Opening if prompt.open && place.write_only && !place.paste => {
-                Some(Phase::Listening)
-            }
+            Phase::Opening if prompt.open && place.write_only && !paste => Some(Phase::Listening),
             Phase::Opening if prompt.open && spent > Duration::from_millis(400) && steady => {
                 draft.clone_from(&text);
-                let mixed = !place.before.is_empty() && !text.is_empty();
-                Some(if mixed {
+                let alone =
+                    !place.before.is_empty() || place.back.is_some() || place.first == First::Queue;
+                Some(if alone && !text.is_empty() {
                     Phase::Draft
-                } else if place.paste {
+                } else if place.first == First::Queue {
+                    // It says so in the empty prompt.
+                    if prompt.hearing.contains("queued message") {
+                        Phase::Ready
+                    } else {
+                        Phase::Taken
+                    }
+                } else if paste {
                     Phase::Silent
                 } else {
                     Phase::Listening
@@ -316,6 +364,10 @@ fn converse(
             _ => None,
         });
         if let Some(next) = next {
+            if phase == Phase::Opening && next == Phase::Ready {
+                terminal.file.write_all(b"\x1b[A")?;
+                changed = now;
+            }
             phase = next;
             since = now;
         }
@@ -330,6 +382,24 @@ fn converse(
             }
             // What was just erased or pasted has to show first.
             Phase::Ready if send && !steady => {}
+            Phase::Ready if send && place.back.is_some() => {
+                let Some(back) = &place.back else { continue };
+                let shown = began.as_deref().unwrap_or_default();
+                let said = corrected(&back.text, shown, &text);
+                set(Phase::Returning, &said);
+                empty(&mut terminal.file, &look)?;
+                if go_back(&mut terminal, &screen, back)? == Went::Lost {
+                    set(Phase::Lost, "");
+                    return Ok(());
+                }
+                empty(&mut terminal.file, &look)?;
+                terminal.file.write_all(&written(&said))?;
+                std::thread::sleep(SETTLED);
+                terminal.file.write_all(b"\r")?;
+                std::thread::sleep(SETTLED);
+                set(Phase::Sent, &said);
+                return Ok(());
+            }
             Phase::Ready if send => {
                 if !place.before.is_empty() && !put_first(&mut terminal.file, &look, place)? {
                     set(Phase::Failed, "");
@@ -341,8 +411,8 @@ fn converse(
                 return Ok(());
             }
             Phase::Silent => send = false,
-            Phase::Draft => {
-                set(Phase::Draft, "");
+            Phase::Draft | Phase::Taken => {
+                set(phase, "");
                 return Ok(());
             }
             Phase::Failed => {
@@ -630,11 +700,319 @@ fn erase(
         let said = last.text.strip_prefix(draft);
         match said.filter(|_| !draft.is_empty()) {
             Some(said) => terminal.write_all(&b"\x7f".repeat(said.chars().count()))?,
-            None => terminal.write_all(b"\x15")?, // Ctrl+U: the whole line
+            None => empty(terminal, look)?,
         }
         std::thread::sleep(Duration::from_millis(300));
     }
     Ok(())
+}
+
+/// Erases the prompt: Ctrl+U takes a line at a time.
+#[cfg(unix)]
+fn empty(terminal: &mut std::fs::File, look: &dyn Fn() -> Prompt) -> std::io::Result<()> {
+    use std::io::Write;
+
+    for _ in 0..200 {
+        terminal.write_all(b"\x15")?;
+        std::thread::sleep(REPEAT * 4);
+        if look().text.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A message to go back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Back {
+    pub text: String,
+    /// When it was sent, in milliseconds since 1970.
+    pub at: u64,
+    /// The ones sent after it, to tell it from another that says the same.
+    pub later: Vec<String>,
+    pub way: Way,
+}
+
+/// What going back changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// What was said after it goes.
+    Talk,
+    /// And the files are again as they were.
+    Both,
+    /// Only the files.
+    Code,
+    /// What was said from it on becomes a summary.
+    From,
+    /// What was said before it becomes a summary.
+    UpTo,
+}
+
+impl Way {
+    /// Its name in Claude's menu.
+    fn label(self) -> &'static str {
+        match self {
+            Way::Talk => "Restore conversation",
+            Way::Both => "Restore code and conversation",
+            Way::Code => "Restore code",
+            Way::From => "Summarize from here",
+            Way::UpTo => "Summarize up to here",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    Back,
+    /// Claude does not list that message, or not that way of going back; nothing changed.
+    Lost,
+}
+
+/// The text to send: the original, with its lines, and what was added or erased at its end.
+/// `shown` is how the prompt showed the original, and `now` what it shows.
+fn corrected(original: &str, shown: &str, now: &str) -> String {
+    let words = |text: &str| -> Vec<char> { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    let cut = |text: &str, count: usize| {
+        let mut places = text.char_indices().filter(|(_, c)| !c.is_whitespace());
+        let next = |n: usize| places.nth(n).map_or(text.len(), |(i, c)| i + c.len_utf8());
+        count.checked_sub(1).map_or(0, next)
+    };
+    let (before, after) = (words(shown), words(now));
+    let same = before
+        .iter()
+        .zip(&after)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if same == before.len() {
+        return format!("{original}{}", &now[cut(now, same)..]);
+    }
+    // A long one is shown as a mark, which is erased at once.
+    if words(original) != before {
+        return now.to_string();
+    }
+    format!(
+        "{}{}",
+        &original[..cut(original, same)],
+        &now[cut(now, same)..]
+    )
+}
+
+/// Goes back to a message, for a way that needs no new one, and leaves the prompt empty.
+pub fn back(place: &Place, back: &Back) -> std::io::Result<Went> {
+    #[cfg(unix)]
+    {
+        let (mut terminal, screen) = open(place)?;
+        let look = || {
+            let screen = screen.lock().ok()?;
+            Prompt::read(screen.screen())
+        };
+        if !until(OPENING, &|| look().is_some()) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(SETTLED);
+        if look().is_some_and(|p| !p.text.is_empty()) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let went = go_back(&mut terminal, &screen, back)?;
+        if went == Went::Back {
+            std::thread::sleep(SETTLED);
+            let look = || look().unwrap_or_default();
+            if !look().text.is_empty() {
+                empty(&mut terminal.file, &look)?;
+            }
+        }
+        Ok(went)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (place, back);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Waits for something, and says whether it came.
+#[cfg(unix)]
+fn until(patience: Duration, ready: &dyn Fn() -> bool) -> bool {
+    let end = Instant::now() + patience;
+    while !ready() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(REPEAT);
+    }
+    true
+}
+
+/// How long Claude may take to sum up a conversation.
+#[cfg(unix)]
+const SUMMING_UP: Duration = Duration::from_secs(240);
+
+/// Finds the message in Claude's own menu, `/rewind`, and goes back to it. The prompt has to be
+/// empty. Without the message, or without that option, it closes the menu and nothing changes.
+#[cfg(unix)]
+fn go_back(
+    terminal: &mut terminal::Terminal,
+    screen: &Mutex<vt100::Parser>,
+    back: &Back,
+) -> std::io::Result<Went> {
+    use std::io::Write;
+
+    let file = &mut terminal.file;
+    let rows = || rewind_rows(screen);
+    let place = || {
+        let rows = rows().into_iter().enumerate();
+        let mut on = rows.filter_map(|(i, r)| Some((i, r.strip_prefix('❯')?.trim().to_string())));
+        on.next()
+    };
+    let focused = || Some(place()?.1);
+    let prompt = || {
+        screen
+            .lock()
+            .is_ok_and(|s| Prompt::read(s.screen()).is_some())
+    };
+    file.write_all(&pasted("/rewind"))?;
+    std::thread::sleep(SETTLED);
+    file.write_all(b"\r")?;
+    let mut found = false;
+    let opened = until(STARTING, &|| focused().is_some());
+    if opened {
+        let mut left = back.later.clone();
+        let mut at = place();
+        for _ in 0..1000 {
+            file.write_all(b"\x1b[A")?;
+            let moved = until(Duration::from_secs(1), &|| {
+                let now = place();
+                now.is_some() && now != at
+            });
+            let Some((row, now)) = place() else { break };
+            if now.starts_with("(current)") {
+                break;
+            }
+            if !moved {
+                break;
+            }
+            // The later ones go first, in order.
+            if let Some(i) = left.iter().rposition(|l| is_row_of(&now, l)) {
+                left.truncate(i);
+            } else if is_row_of(&now, &back.text) {
+                found = true;
+                break;
+            }
+            at = Some((row, now));
+        }
+    }
+    if found {
+        file.write_all(b"\r")?;
+        let options = || rows().iter().any(|r| r.contains("Never mind"));
+        found = until(STARTING, &options)
+            && is_age_of(
+                &rows().join("\n"),
+                crate::sessions::unix_ms().saturating_sub(back.at),
+            );
+    }
+    let mut chosen = false;
+    if found {
+        let on = |label: &str| {
+            focused().is_some_and(|f| {
+                let name = f.split_once(". ").map_or("", |(_, l)| l);
+                // In focus, one that takes more words says so after a colon.
+                name.split(':').next().is_some_and(|l| l.trim() == label)
+            })
+        };
+        for _ in 0..8 {
+            if on(back.way.label()) {
+                chosen = true;
+                break;
+            }
+            let was = focused();
+            file.write_all(b"\x1b[B")?;
+            if !until(Duration::from_millis(600), &|| focused() != was) {
+                break;
+            }
+        }
+    }
+    if chosen {
+        file.write_all(b"\r")?;
+        std::thread::sleep(SETTLED);
+        let patience = match back.way {
+            Way::From | Way::UpTo => SUMMING_UP,
+            _ => OPENING,
+        };
+        if until(patience, &|| prompt() && rows().is_empty()) {
+            return Ok(Went::Back);
+        }
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    for _ in 0..5 {
+        if prompt() {
+            break;
+        }
+        file.write_all(b"\x1b")?;
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if !opened {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    Ok(Went::Lost)
+}
+
+/// The rows of that menu, if it is open.
+#[cfg(unix)]
+fn rewind_rows(screen: &Mutex<vt100::Parser>) -> Vec<String> {
+    let Ok(screen) = screen.lock() else {
+        return Vec::new();
+    };
+    let screen = screen.screen();
+    let rows = screen.rows(0, screen.size().1);
+    let rows: Vec<String> = rows.map(|r| r.trim().to_string()).collect();
+    let Some(top) = rows.iter().rposition(|r| r.starts_with("▔▔▔▔")) else {
+        return Vec::new();
+    };
+    let rows = &rows[top + 1..];
+    let ours = rows
+        .iter()
+        .find(|r| !r.is_empty())
+        .is_some_and(|r| r == "Rewind");
+    if ours { rows.to_vec() } else { Vec::new() }
+}
+
+/// Whether a row of the menu is this message: it shows its start, in a line.
+fn is_row_of(row: &str, text: &str) -> bool {
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut row = row.to_string();
+    while let Some(start) = row.find("[Image #")
+        && let Some(end) = row[start..].find(']')
+    {
+        row.replace_range(start..=start + end, "");
+    }
+    let (row, text) = (words(&row), words(text));
+    match row.strip_suffix('…') {
+        Some(start) => !start.is_empty() && text.starts_with(start.trim_end()),
+        None => row == text,
+    }
+}
+
+/// Whether the age the menu gives, as in «(3m ago)», can be this one, in milliseconds. One it
+/// writes in another way is not judged.
+fn is_age_of(menu: &str, age: u64) -> bool {
+    let Some((before, _)) = menu.split_once(" ago)") else {
+        return true;
+    };
+    let said = before.rsplit('(').next().unwrap_or_default();
+    let digits = said.chars().take_while(char::is_ascii_digit).count();
+    let unit = match said[digits..].trim() {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => return true,
+    };
+    let Ok(count) = said[..digits].parse::<u64>() else {
+        return true;
+    };
+    let age = age / 1000;
+    // It may be rounded, and time goes on meanwhile.
+    (count.saturating_sub(1) * unit..=(count + 2) * unit + 30).contains(&age)
 }
 
 /// Claude's prompt box, read from its screen.
@@ -871,7 +1249,8 @@ mod tests {
             size: SIZE,
             write_only: false,
             before: String::new(),
-            paste: false,
+            first: First::Listen,
+            back: None,
         }
     }
 
@@ -950,11 +1329,117 @@ mod tests {
         assert!(matches!(type_it("a draft", "p ''"), Some(Typed::Draft)));
     }
 
+    /// Claude's menu to go back, with three messages and two that say the same.
+    const REWIND: &str = r#"stty raw -echo; r=────────
+    p() { printf '\033[2J\033[H\r\n%s\r\n❯ %s\r\n%s\r\n' $r "$1" $r; }
+    key() { dd bs=1 count=1 2>/dev/null | od -An -tu1 | tr -d ' '; }
+    paste() { t=''; while :; do t="$t$(dd bs=1 count=1 2>/dev/null)"; case "$t" in
+      *200~*201~) t=${t#*200~}; t=${t%??????}; p "$t"; break;; esac; done; }
+    enter() { while [ "$(key)" != 13 ]; do :; done; }
+    list() { printf '\033[2J\033[H▔▔▔▔▔\r\nRewind\r\n'; i=0
+      for m in 'Fix the cart…' 'go on' 'Then the page' 'go on' '(current)'; do
+        [ $i = $at ] && printf ' ❯ ' || printf '   '; printf '%s\r\n' "$m"; i=$((i+1)); done; }
+    ways() { printf '\033[2J\033[H▔▔▔▔▔\r\nRewind\r\n  (AGE ago)\r\n'; i=0
+      for m in 'Restore code and conversation' 'Restore conversation: more' 'Never mind'; do
+        [ $i = $at ] && printf ' ❯ ' || printf '   '; i=$((i+1)); printf '%s. %s\r\n' $i "$m"; done; }
+    move() { while :; do k=$(key); case $k in 13) return 0;; 65) at=$((at>0?at-1:0)); $1;;
+      66) at=$((at+1)); $1;; 27) k=$(key); [ "$k" = 91 ] || return 1;; esac; done; }
+    "#;
+
+    fn message(text: &str, later: &[&str]) -> Back {
+        Back {
+            text: text.into(),
+            at: crate::sessions::unix_ms() - 130_000,
+            later: later.iter().map(ToString::to_string).collect(),
+            way: Way::Talk,
+        }
+    }
+
+    #[test]
+    fn goes_back_to_a_message_and_sends_it_corrected() {
+        let fake = REWIND.replace("AGE", "2m");
+        // It ends if it is taken anywhere but to the first one, without its files.
+        let mut place = place(&format!(
+            r#"{fake} clear() {{ while [ "$(key)" != 21 ]; do :; done; p ''; }}
+            p ''; paste; clear; paste; enter; at=4; list; move list; [ $at = 0 ] || exit
+            at=0; ways; move ways; [ $at = 1 ] || exit
+            p 'Fix the cart'; clear; paste; enter; p ''; sleep 9"#
+        ));
+        let original = "Fix the cart";
+        place.first = First::Text(original.into());
+        place.back = Some(message(original, &["go on", "Then the page", "go on"]));
+        let talk = Talk::start(place);
+        wait(&talk, Phase::Ready);
+        std::thread::sleep(SETTLED * 2);
+        talk.send();
+        assert_eq!(wait(&talk, Phase::Sent).text, original);
+    }
+
+    #[test]
+    fn nothing_changes_when_the_message_is_not_there() {
+        let fake = REWIND.replace("AGE", "2m");
+        // Esc answers with the prompt again, and says how far it got.
+        let place = place(&format!(
+            r#"{fake} p ''; paste; enter; at=4; list; move list
+            at=0; ways; move ways; p ''; sleep 9"#
+        ));
+        let gone = message("Another thing", &["go on"]);
+        assert_eq!(back(&place, &gone).ok(), Some(Went::Lost));
+    }
+
+    #[test]
+    fn keeps_the_lines_of_what_was_corrected() {
+        let original = "Fix the cart\n\nand the page";
+        let shown = "Fix the cart and the page";
+        let now = |now: &str| corrected(original, shown, now);
+        assert_eq!(now(shown), original);
+        let more = format!("{shown} please");
+        assert_eq!(now(&more), format!("{original} please"));
+        assert_eq!(now("Fix the cart and"), "Fix the cart\n\nand");
+        assert_eq!(now("Fix the cart and a blog"), "Fix the cart\n\nand a blog");
+        let mark = "[Pasted text #1 +20 lines]";
+        assert_eq!(corrected("long", mark, &format!("{mark} ok")), "long ok");
+        assert_eq!(corrected("long", mark, "other"), "other");
+    }
+
+    #[test]
+    fn tells_messages_apart() {
+        assert!(is_row_of("Fix the cart…", "Fix the cart\nand the page"));
+        assert!(is_row_of("[Image #1] look", "look"));
+        assert!(!is_row_of("go", "go on"));
+        assert!(!is_row_of("…", "go on"));
+        let minute = 60_000;
+        assert!(is_age_of("│ (2m ago)", 2 * minute));
+        assert!(!is_age_of("│ (2m ago)", 60 * minute));
+        assert!(is_age_of("│ (yesterday)", 60 * minute));
+    }
+
+    #[test]
+    fn takes_back_what_claude_has_not_read() {
+        let fake = |hint: &str| {
+            let mut place = place(&format!(
+                r#"stty raw -echo; r=────────
+                p() {{ printf '\033[2J\033[H\r\n%s\r\n❯ %s\r\n%s\r\n' $r "$1" $r; }}
+                p "$(printf '\033[2m{hint}\033[0m')"; dd bs=3 count=1 2>/dev/null >/dev/null
+                p 'the tests too'; sleep 9"#
+            ));
+            place.first = First::Queue;
+            Talk::start(place)
+        };
+        let talk = fake("Press up to edit queued messages");
+        wait(&talk, Phase::Ready);
+        std::thread::sleep(SETTLED);
+        assert_eq!(talk.view().text, "the tests too");
+        wait(&fake("Try something"), Phase::Taken);
+    }
+
     #[test]
     fn a_draft_is_never_mixed_with_a_command() {
         let mut place = typing("a draft", "p ''");
         place.before = "/compact ".into();
         wait(&Talk::start(place), Phase::Draft);
+        let lines = b"\x1b[200~a\x1b[201~\n\n\x1b[200~b\x1b[201~";
+        assert_eq!(written("a\n\nb"), lines);
         assert_eq!(pasted("a\x1b[201~\rb"), b"\x1b[200~a[201~b\x1b[201~");
     }
 
@@ -983,7 +1468,7 @@ mod tests {
         let before = crate::clipboard::text();
         crate::clipboard::copy("from another app");
         let mut place = typing("", "p ''");
-        place.paste = true;
+        place.first = First::Copied;
         let talk = Talk::start(place);
         assert_eq!(wait(&talk, Phase::Ready).text, "");
         std::thread::sleep(SETTLED);

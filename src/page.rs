@@ -86,6 +86,8 @@ pub struct Page {
     pub things: Vec<Thing>,
     /// What Claude is doing now, if it is working.
     pub now: Option<String>,
+    /// Your messages, to go back to one or to write it again.
+    pub sent: Vec<crate::history::Sent>,
 }
 
 /// How many running subagents are listed at the end of the conversation.
@@ -131,6 +133,7 @@ impl Page {
             messages,
             things,
             now,
+            sent: Vec::new(),
         }
     }
 
@@ -154,6 +157,7 @@ impl Page {
             messages: blocks.into_iter().map(message).collect(),
             things,
             now: None,
+            sent: Vec::new(),
         }
     }
 

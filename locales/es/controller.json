@@ -40,5 +40,8 @@
   "dictation_cut": "Se cortó: escribí lo que alcancé a oír",
   "dictation_silent": "No oí nada",
   "dictation_with_macos": "El dictado de Claude no respondió: sigue con el de macOS",
-  "preview_dictation": "Hola, te escribo para contarte que ya quedó lista la nueva versión y que mañana la revisamos juntos."
+  "preview_dictation": "Hola, te escribo para contarte que ya quedó lista la nueva versión y que mañana la revisamos juntos.",
+  "went_back": "Listo.",
+  "message_lost": "Claude no tiene ese mensaje en su lista. No cambié nada.",
+  "not_back": "No pude volver a ese mensaje. Prueba en su terminal."
 }
