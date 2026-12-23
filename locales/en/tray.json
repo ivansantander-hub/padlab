@@ -3,6 +3,8 @@
   "controller_mode": "Controller mode",
   "show_actions": "Show every action on screen",
   "claude_haptics": "Rumble when Claude finishes or needs you",
+  "games": "Treat as a game",
+  "status_game": "Paused · {name} has the pad",
   "open": "Open PadLab",
   "open_at_login": "Open at login",
   "quit": "Quit PadLab",

@@ -21,6 +21,8 @@
   "not_put_aside": "It could not be hidden or brought back: {error}",
   "remove_session": "Remove session (Ctrl+X)",
   "claude_waits": "{session} needs you: double LB to answer",
+  "claude_waits_game": "Hold them: {session} needs you",
+  "claude_done_game": "{session} finished",
   "speak_to_claude": "Speak. Y stops · A sends and goes back",
   "folder_closed": "Could not open the folder: {error}",
   "not_stopped": "Could not stop it. Try its terminal.",
