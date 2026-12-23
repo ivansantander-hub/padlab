@@ -69,7 +69,8 @@ impl Dictation {
             size: crate::talk::LONG,
             write_only: true,
             before: String::new(),
-            paste: false,
+            first: crate::talk::First::Listen,
+            back: None,
         };
         Some(Self::with(Talk::start(place)))
     }

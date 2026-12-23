@@ -54,7 +54,7 @@ switcher, jump-to-click and Claude Code voice.
 | **Right stick · RT** | Mouse · click and drag |
 | **Left stick** | Scroll, also sideways |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
-| **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, run commands, send screenshots, start and close agents, and go back to past ones, in all your accounts |
+| **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, run commands, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off. In a game, where PadLab leaves the pad alone, hold them to open the Claude panel |
