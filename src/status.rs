@@ -33,6 +33,7 @@ impl Mode {
     }
 
     /// Reads it under the prompt: «⏵⏵ accept edits on (shift+tab to cycle)».
+    #[cfg(any(unix, test))]
     pub fn read(line: &str) -> Option<Mode> {
         let line = line.trim();
         let rest = line
