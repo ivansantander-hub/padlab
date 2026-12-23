@@ -1,0 +1,8 @@
+{
+  "line": "línea {n}",
+  "new": "nuevo",
+  "deleted": "borrado",
+  "moved": "movido",
+  "not_text": "no es texto",
+  "no_repository": "Esta carpeta no usa Git."
+}

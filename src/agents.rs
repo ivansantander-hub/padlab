@@ -81,6 +81,18 @@ pub fn shell(command: &str) -> Command {
     shell
 }
 
+/// The background sessions copied from this one (`/fork`), by their short id.
+pub fn forks(config: &Path, session: &str) -> Vec<String> {
+    let jobs = std::fs::read_dir(config.join("jobs"));
+    let copied = |folder: PathBuf| {
+        let state = std::fs::read(folder.join("state.json")).ok()?;
+        let state: serde_json::Value = serde_json::from_slice(&state).ok()?;
+        (state["forkParentSessionId"] == session).then(|| file_name(&folder))
+    };
+    let jobs = jobs.into_iter().flatten().flatten();
+    jobs.filter_map(|j| copied(j.path())).collect()
+}
+
 /// What a new agent needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start {

@@ -1,0 +1,13 @@
+{
+  "git_status": "Qué falta por guardar",
+  "git_log": "Los últimos cambios guardados",
+  "git_fetch": "Traer lo nuevo sin tocar tus archivos",
+  "git_pull": "Traer lo nuevo y ponerte al día",
+  "git_push": "Subir tus cambios",
+  "tests": "Las pruebas",
+  "lint": "Revisar el código",
+  "build": "Compilar",
+  "told_failed": "Ejecuté `{command}` y falló (código {code}):",
+  "told_stopped": "Ejecuté `{command}` y lo detuve antes de que terminara:",
+  "told_passed": "Ejecuté `{command}` y terminó bien:"
+}

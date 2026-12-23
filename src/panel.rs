@@ -8,14 +8,18 @@ use std::time::{Duration, Instant};
 
 use crate::agents::{Account, Start};
 use crate::commands::Catalog;
+use crate::console::{End, Run};
 use crate::folders::{Choices, Folder};
 use crate::history::{Away, Line, Past, Sent};
 use crate::input::Control;
 use crate::letters::Letters;
 use crate::menu::Menu;
 use crate::page::{Page, Thing};
-use crate::sessions::{Board, Leave, Panel, Session, State};
+use crate::schedule::Scheduled;
+use crate::search::Found;
+use crate::sessions::{Board, HOLD, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
+use crate::status::{Checks, EFFORTS, Mode, Pull, Status};
 use crate::switcher::TerminalApp;
 use crate::talk::{Back, First, Phase, Place, Talk, Way};
 
@@ -98,6 +102,22 @@ pub enum Task {
     Agent(PathBuf),
     CopyAnswer(PathBuf),
     Paste,
+    /// What this session may do without asking.
+    Mode(String, Mode),
+    /// Read what changed in the repository of this folder.
+    Changes(PathBuf),
+    /// Run a command in this folder.
+    Run(String, PathBuf),
+    /// Copy this session's conversation into another one, and open it.
+    Fork(String),
+    /// Pin this background session of an account, or let it go.
+    Pin(PathBuf, String, bool),
+    /// Ask how the checks of these went.
+    Checks(Vec<Pull>),
+    /// List what is scheduled.
+    Scheduled,
+    /// Find the conversations where this was said.
+    Search(String),
 }
 
 /// Choosing a part of the screen, as with a mouse.
@@ -161,6 +181,52 @@ pub enum Kind {
     Messages,
     /// What to do with one of them.
     Ways,
+    /// Everything else about this conversation.
+    Options,
+    Modes,
+    Efforts,
+    Console,
+    Scheduled,
+}
+
+/// What can be done with a conversation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    Mode,
+    Model,
+    Effort,
+    Compact,
+    Changes,
+    Console,
+    /// One of its pull requests.
+    Pull(usize),
+    Aside,
+    Fork,
+    Rename,
+    Pin,
+    Scheduled,
+}
+
+/// How many of its pull requests are offered.
+const PULLS: usize = 3;
+
+/// Where Claude's scheduled tasks that run in the cloud are.
+const ROUTINES: &str = "https://claude.ai/code/routines";
+
+/// What a phrase is for, when it is not a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Search,
+    /// It goes after this command, in this session.
+    After(&'static str, String),
+}
+
+/// What is read over the conversation, when it is not a file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Steps,
+    Changes,
+    Run(Run),
 }
 
 /// One of your messages, in their list.
@@ -252,6 +318,7 @@ pub struct Chat {
     pub reader: Option<Box<Chat>>,
     /// The name of a subagent, if this is its conversation.
     pub agent: Option<String>,
+    pub about: Option<About>,
     /// A line, and where it ended before more was said: it stays there while you read above.
     anchor: Option<(usize, f32)>,
 }
@@ -269,6 +336,23 @@ impl Chat {
             agent: Some(name),
             page: Some(Arc::new(page)),
             ..Chat::default()
+        }
+    }
+
+    /// Something about the conversation, from its start.
+    pub fn about(about: About, page: Page) -> Self {
+        Chat {
+            about: Some(about),
+            page: Some(Arc::new(page)),
+            scroll: f32::MAX,
+            ..Chat::default()
+        }
+    }
+
+    pub fn run(&self) -> Option<&Run> {
+        match &self.about {
+            Some(About::Run(run)) => Some(run),
+            _ => None,
         }
     }
 
@@ -292,7 +376,7 @@ impl Chat {
         if let Some(old) = &self.page {
             self.focus = self
                 .thing()
-                .and_then(|thing| new.things.iter().rposition(|t| t == thing));
+                .and_then(|thing| new.things.iter().rposition(|t| is_same(t, thing)));
             let words = |l: &Line| matches!(l, Line::You(_) | Line::Claude(_));
             let line = old.lines.iter().rposition(words);
             let place = line.and_then(|line| {
@@ -362,6 +446,11 @@ impl Chat {
             Thing::Link(_) => Some(Task::Visit(thing)),
             Thing::File(file) => Some(Task::Look(file)),
             Thing::Agent(file) => Some(Task::Agent(file)),
+            Thing::Steps(steps) => {
+                let page = Page::of_steps(&steps);
+                self.reader = Some(Box::new(Chat::about(About::Steps, page)));
+                None
+            }
         }
     }
 
@@ -398,6 +487,16 @@ impl Chat {
     }
 }
 
+/// The same thing, though more was done in it.
+fn is_same(one: &Thing, other: &Thing) -> bool {
+    match (one, other) {
+        (Thing::Steps(a), Thing::Steps(b)) => {
+            a.first().map(|s| &s.call) == b.first().map(|s| &s.call)
+        }
+        _ => one == other,
+    }
+}
+
 fn side(keys: Keys) -> i32 {
     let on = |control: Control| i32::from(keys.pressed.contains(&control));
     on(Control::Right) - on(Control::Left)
@@ -416,6 +515,10 @@ fn copy(thing: &Thing) -> Task {
         Thing::File(file) => Task::Copy(file.to_string_lossy().into_owned()),
         Thing::Picture(file) => Task::CopyPicture(file.clone()),
         Thing::Agent(file) => Task::CopyAnswer(file.clone()),
+        Thing::Steps(steps) => {
+            let page = Page::of_steps(steps);
+            Task::Copy(page.answer().unwrap_or_default().to_string())
+        }
     }
 }
 
@@ -435,6 +538,7 @@ impl Viewer {
 enum To {
     Session,
     Agent(Start),
+    Words(Purpose),
 }
 
 #[derive(Clone, Debug)]
@@ -509,6 +613,29 @@ pub struct Screen {
     pub hidden: bool,
     /// Something is on its way to the session.
     pub sending: bool,
+    /// What can be done with the open conversation, and the session it was listed for.
+    pub options: Vec<Pick>,
+    pub session: Option<Session>,
+    /// The list in front was opened from the options.
+    from_options: bool,
+    /// Where the options were.
+    option: usize,
+    /// What each session may do, as it was left from here, and what its file said then: Claude
+    /// Code writes it down with the next message.
+    modes: Vec<(String, Mode, Option<Mode>)>,
+    pub console: Vec<crate::console::Choice>,
+    /// A is held on a command that needs it, since when.
+    pub firm: Option<Instant>,
+    /// `None` until it is read.
+    pub scheduled: Option<Vec<Scheduled>>,
+    /// How the checks of a pull request went, by its address.
+    pub checks: Vec<(String, Checks)>,
+    /// A search in the past conversations.
+    pub found: Option<Found>,
+    /// Something was pinned: the list is put in order when it is seen again.
+    reorder: bool,
+    /// What to tell Claude about a command that ended.
+    tell: Option<String>,
     /// Something to know, until the next press.
     pub note: Option<String>,
     tasks: Vec<Task>,
@@ -543,6 +670,13 @@ impl Screen {
 
     /// The past conversations to show: of the chosen account, without the ones that are open.
     pub fn shown_past(&self, board: &Board) -> Vec<&Past> {
+        if let Some(found) = &self.found {
+            let config = self.config();
+            let list = found.list.iter().flatten();
+            return list
+                .filter(|p| config.is_none_or(|c| *c == p.config))
+                .collect();
+        }
         let mut list = self.all_past(board);
         list.retain(|p| self.with_away || p.away.is_none());
         list
@@ -599,6 +733,14 @@ impl Screen {
         {
             self.leave_chat();
         }
+        if self.reorder && self.chat.is_none() {
+            self.reorder = false;
+            let at = self.list.order.get(self.list.selected).cloned();
+            self.list = Panel::open(board, self.config().cloned(), now);
+            let at = at.and_then(|id| self.list.order.iter().position(|o| *o == id));
+            self.list.selected = at.unwrap_or(0);
+            self.list.refresh(board, now);
+        }
         let past = self.shown_past(board).len();
         self.past_selected = self.past_selected.min(past.saturating_sub(1));
     }
@@ -640,6 +782,9 @@ impl Screen {
         self.list.stay = true;
         self.list.refresh(board, now);
         self.tasks.push(Task::Read);
+        if let Some(last) = session.pulls.first() {
+            self.tasks.push(Task::Checks(vec![last.clone()]));
+        }
     }
 
     fn leave_chat(&mut self) {
@@ -660,6 +805,11 @@ impl Screen {
         self.shot = None;
         self.zone = None;
         self.menu = None;
+        self.options = Vec::new();
+        self.session = None;
+        self.from_options = false;
+        self.firm = None;
+        self.scheduled = None;
         (self.looking, self.look_at, self.asked) = (false, None, None);
         self.sending = false;
         if let Some(chat) = &mut self.chat {
@@ -692,6 +842,7 @@ impl Screen {
         self.sure = None;
         self.list.hold = None;
         self.tap = None;
+        self.found = None;
         if matches!(view, View::History | View::New) {
             self.tasks.push(Task::History);
         }
@@ -730,6 +881,9 @@ impl Screen {
         }
         if self.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
             self.reader_input(keys, side(keys), now);
+            if let Some(told) = self.tell.take() {
+                return self.write(board, String::new(), First::Text(told), None);
+            }
             return None;
         }
         if let Some(menu) = self.menu.clone() {
@@ -760,6 +914,12 @@ impl Screen {
             self.sure = None;
         }
         let side = side(keys);
+        if on(Control::View) && !keys.layer && self.chat.is_none() {
+            if matches!(self.view, View::Open | View::History) {
+                self.ask_search();
+            }
+            return None;
+        }
         if self.sheet.is_some() {
             return self.sheet_input(board, keys, now);
         }
@@ -775,13 +935,19 @@ impl Screen {
                 self.go(View::History);
                 return None;
             }
-            if keys.rt && self.away(board) > 0 {
+            if keys.rt && self.found.is_none() && self.away(board) > 0 {
                 let at = self.shown_past(board).get(self.past_selected).map(|p| p.at);
                 self.with_away = !self.with_away;
                 // Stay on the same one, or on the one that takes its place.
                 let list = self.shown_past(board);
                 let same = list.iter().position(|p| at.is_none_or(|at| p.at <= at));
                 self.past_selected = same.unwrap_or(list.len().saturating_sub(1));
+                return None;
+            }
+            if on(Control::Menu) && keys.layer && self.view == View::Open {
+                let id = self.list.session(board).map(|s| s.id.clone())?;
+                self.show(&id, board, now);
+                self.open_options(board, &id);
                 return None;
             }
             if on(Control::Menu) {
@@ -971,6 +1137,10 @@ impl Screen {
         self.look(board, &id, now);
         self.list.move_option(board, side);
         let waits = board.get(&id).is_some_and(|s| s.state() == State::Waiting);
+        if keys.layer && on(Control::Menu) {
+            self.open_options(board, &id);
+            return None;
+        }
         if keys.layer && (on(Control::A) || on(Control::X)) {
             if waits || self.sending {
                 return None;
@@ -1094,6 +1264,18 @@ impl Screen {
             let whole = file.page.as_ref().and_then(|p| p.answer());
             let whole = whole.map(|t| Task::Copy(t.to_string()));
             self.tasks.extend(file.thing().map(copy).or(whole));
+        } else if on(Control::X) && file.run().is_some_and(|r| r.end() == End::Running) {
+            file.run().into_iter().for_each(Run::stop);
+        } else if on(Control::A)
+            && file.focus.is_none()
+            && let Some(run) = file.run().filter(|r| r.end() != End::Running)
+        {
+            // Only where a message can be sent.
+            if self.options.contains(&Pick::Aside) {
+                self.tell = Some(run.told());
+                chat.reader = None;
+                self.sheet = None;
+            }
         } else if on(Control::X) && file.agent.is_none() {
             let show = file.file.clone().map(Thing::File);
             self.tasks.extend(show.map(Task::Visit));
@@ -1310,6 +1492,12 @@ impl Screen {
             Some(Kind::Shots) => SHOTS.len(),
             Some(Kind::Messages) => self.written.len(),
             Some(Kind::Ways) => self.ways().len(),
+            Some(Kind::Options) => self.options.len(),
+            Some(Kind::Modes) => Mode::ALL.len(),
+            Some(Kind::Efforts) => EFFORTS.len(),
+            Some(Kind::Console) => self.console.len() + usize::from(self.last_run().is_some()),
+            // Then, another one and the ones in the cloud.
+            Some(Kind::Scheduled) => self.scheduled.as_ref().map_or(0, |l| l.len() + 2),
             None => 0,
         }
     }
@@ -1345,9 +1533,18 @@ impl Screen {
             .saturating_add_signed(keys.moved as isize)
             .min(last);
         let Sheet { kind, at, go, .. } = *sheet;
+        if keys.moved != 0 {
+            self.firm = None;
+        }
         if on(Control::B) {
             self.sheet = None;
-            if kind == Kind::Models {
+            self.firm = None;
+            if std::mem::take(&mut self.from_options) {
+                self.open_sheet(Kind::Options);
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.at = self.option;
+                }
+            } else if kind == Kind::Models {
                 self.open_sheet(Kind::Commands);
             } else if kind == Kind::Ways {
                 self.sure = None;
@@ -1361,6 +1558,21 @@ impl Screen {
         match kind {
             Kind::Messages => return self.messages_input(board, keys, at),
             Kind::Ways if on(Control::A) => return self.ways_input(board, at, now),
+            Kind::Options if on(Control::A) => self.pick(at),
+            Kind::Modes if on(Control::A) => {
+                let mode = *Mode::ALL.get(at)?;
+                let id = self.chat.as_ref()?.id.clone();
+                self.close_sheet();
+                self.sending = true;
+                self.tasks.push(Task::Mode(id, mode));
+            }
+            Kind::Efforts if on(Control::A) => {
+                let level = EFFORTS.get(at)?;
+                self.close_sheet();
+                self.type_in(format!("/effort {level}"));
+            }
+            Kind::Console => self.console_input(keys, at, now),
+            Kind::Scheduled if on(Control::A) => self.launch(at),
             Kind::Terminal if on(Control::A) => {
                 self.choices.terminal = self.places.get(at).copied();
                 self.tasks.push(Task::Save(self.choices.clone()));
@@ -1426,6 +1638,279 @@ impl Screen {
         None
     }
 
+    /// Lists what can be done with this conversation.
+    fn open_options(&mut self, board: &Board, id: &str) {
+        let Some(session) = board.get(id) else { return };
+        let mut list = Vec::new();
+        let asks = session.state() == State::Waiting;
+        let free = session.job.is_some() && !asks && !self.sending;
+        if free {
+            list.extend([Pick::Mode, Pick::Effort, Pick::Model, Pick::Compact]);
+        }
+        // Worth reading before approving something, too.
+        if !session.cwd.as_os_str().is_empty() {
+            list.extend([Pick::Changes, Pick::Console]);
+        }
+        list.extend((0..session.pulls.len().min(PULLS)).map(Pick::Pull));
+        if free {
+            list.extend([Pick::Aside, Pick::Fork, Pick::Rename]);
+        }
+        if session.job.is_some() {
+            list.push(Pick::Pin);
+        }
+        if free {
+            list.push(Pick::Scheduled);
+        }
+        self.options = list;
+        self.session = Some(session.clone());
+        self.from_options = false;
+        self.open_sheet(Kind::Options);
+        if !session.pulls.is_empty() {
+            let pulls = session.pulls.iter().take(PULLS).cloned().collect();
+            self.tasks.push(Task::Checks(pulls));
+        }
+    }
+
+    fn close_sheet(&mut self) {
+        self.sheet = None;
+        self.from_options = false;
+    }
+
+    /// Opens a list from the options, on this row.
+    fn go_into(&mut self, kind: Kind, at: usize) {
+        self.from_options = true;
+        self.open_sheet(kind);
+        if let Some(sheet) = &mut self.sheet {
+            sheet.at = at;
+        }
+    }
+
+    /// Does the option in this row.
+    fn pick(&mut self, at: usize) {
+        self.option = at;
+        let (Some(pick), Some(session)) = (self.options.get(at).copied(), self.session.clone())
+        else {
+            return;
+        };
+        let id = session.id.clone();
+        match pick {
+            Pick::Mode => {
+                let mode = self.mode();
+                let at = Mode::ALL.iter().position(|m| Some(*m) == mode);
+                self.go_into(Kind::Modes, at.unwrap_or(0));
+            }
+            Pick::Effort => {
+                let effort = self.status().map(|s| s.effort.clone()).unwrap_or_default();
+                let at = EFFORTS.iter().position(|e| **e == effort);
+                self.go_into(Kind::Efforts, at.unwrap_or(0));
+            }
+            Pick::Model => {
+                if let Some(job) = session.job.filter(|_| self.commands.is_none()) {
+                    self.tasks.push(Task::Commands(job.config, job.cwd.into()));
+                }
+                self.go_into(Kind::Models, 0);
+            }
+            Pick::Compact => {
+                self.close_sheet();
+                self.type_in("/compact".into());
+            }
+            Pick::Changes => self.tasks.push(Task::Changes(session.cwd)),
+            Pick::Console => {
+                let page = self.chat.as_ref().and_then(|c| c.page.clone());
+                let before = page.map(|p| p.commands()).unwrap_or_default();
+                self.console = crate::console::choices(&session.cwd, &before);
+                self.go_into(Kind::Console, 0);
+            }
+            Pick::Pull(at) => {
+                let link = session.pulls.get(at).map(|p| Thing::Link(p.url.clone()));
+                self.tasks.extend(link.map(Task::Visit));
+            }
+            Pick::Aside => self.ask(Purpose::After("/btw", id), session.job),
+            Pick::Rename => self.ask(Purpose::After("/rename", id), session.job),
+            Pick::Fork => {
+                self.close_sheet();
+                self.sending = true;
+                self.tasks.push(Task::Fork(id));
+            }
+            Pick::Pin => {
+                let Some(job) = session.job else { return };
+                let on = !session.pinned;
+                self.close_sheet();
+                self.reorder = true;
+                self.note = Some(
+                    if on {
+                        t!("panel.pinned")
+                    } else {
+                        t!("panel.unpinned")
+                    }
+                    .into(),
+                );
+                self.tasks.push(Task::Pin(job.config, job.id, on));
+            }
+            Pick::Scheduled => {
+                self.scheduled = None;
+                self.tasks.push(Task::Scheduled);
+                self.go_into(Kind::Scheduled, 0);
+            }
+        }
+    }
+
+    /// Listens to a phrase that goes with a command, in the session's folder.
+    fn ask(&mut self, purpose: Purpose, job: Option<crate::sessions::Job>) {
+        let Some(job) = job else { return };
+        self.close_sheet();
+        self.listen(To::Words(purpose), &job.config, Path::new(&job.cwd));
+    }
+
+    fn ask_search(&mut self) {
+        let config = self.accounts.first().map(|a| a.config.clone());
+        let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
+        if let (Some(config), Some(folder)) = (config, folder) {
+            // An empty folder of its own, as for dictating in any app.
+            let _ = std::fs::create_dir_all(&folder);
+            self.listen(To::Words(Purpose::Search), &config, &folder);
+        }
+    }
+
+    /// What was said is there: looks for it, or sends it after its command.
+    fn use_words(&mut self, purpose: Purpose, words: &str) {
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        match purpose {
+            Purpose::Search => {
+                self.go(View::History);
+                self.past_selected = 0;
+                self.found = Some(Found {
+                    words: words.clone(),
+                    list: None,
+                });
+                self.tasks.push(Task::Search(words));
+            }
+            Purpose::After(command, id) => {
+                // A name is not a sentence.
+                let words = match command {
+                    "/rename" => words.trim_end_matches('.'),
+                    _ => &words,
+                };
+                self.sending = true;
+                self.tasks
+                    .push(Task::Type(id, format!("{command} {words}")));
+            }
+        }
+    }
+
+    /// The search ended, unless another one began.
+    pub fn set_found(&mut self, words: &str, list: Vec<Past>) {
+        if let Some(found) = self.found.as_mut().filter(|f| f.words == words) {
+            found.list = Some(list);
+        }
+    }
+
+    /// The last command run here, if it was in this conversation's folder.
+    pub fn last_run(&self) -> Option<Run> {
+        let folder = &self.session.as_ref()?.cwd;
+        crate::console::last().filter(|r| r.folder == *folder)
+    }
+
+    fn console_input(&mut self, keys: Keys, at: usize, now: Instant) {
+        let last = self.last_run();
+        let press = keys.pressed.contains(&Control::A);
+        let Some(at) = at.checked_sub(usize::from(last.is_some())) else {
+            if press && let Some(run) = last {
+                self.show_run(&run);
+            }
+            return;
+        };
+        let Some(choice) = self.console.get(at).cloned() else {
+            return;
+        };
+        if press && choice.firm {
+            self.firm = Some(now);
+        }
+        let held = self.firm.is_some_and(|at| now.duration_since(at) >= HOLD);
+        if self.firm.is_some() && !keys.a_down && !press {
+            self.firm = None;
+        } else if held || (press && !choice.firm) {
+            self.firm = None;
+            if let Some(session) = &self.session {
+                let run = Task::Run(choice.command, session.cwd.clone());
+                self.tasks.push(run);
+            }
+            // Where it will be when you come back.
+            if let Some(sheet) = &mut self.sheet {
+                sheet.at = 0;
+            }
+        }
+    }
+
+    /// Shows a command and what it answers, from its end.
+    pub fn show_run(&mut self, run: &Run) {
+        let page = Page::of_run(&run.command, &run.text());
+        if let Some(chat) = &mut self.chat {
+            let mut reader = Chat::about(About::Run(run.clone()), page);
+            reader.scroll = 0.0;
+            chat.reader = Some(Box::new(reader));
+        }
+    }
+
+    /// Asks for a scheduled task now, in its conversation or in this one.
+    fn launch(&mut self, at: usize) {
+        let Some(list) = &self.scheduled else { return };
+        let Some(task) = list.get(at).cloned() else {
+            if at > list.len() {
+                self.tasks
+                    .push(Task::Visit(Thing::Link(ROUTINES.to_string())));
+            } else if let Some(session) = self.session.clone() {
+                self.ask(Purpose::After("/loop", session.id), session.job);
+            }
+            return;
+        };
+        let here = self.chat.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+        let (id, name) = task.from.unwrap_or_else(|| (here.clone(), String::new()));
+        self.close_sheet();
+        if id == here {
+            self.sending = true;
+        } else {
+            self.note = Some(t!("panel.asked_there", name = name));
+        }
+        self.tasks.push(Task::Type(id, task.prompt));
+    }
+
+    pub fn status(&self) -> Option<&Status> {
+        Some(&self.chat.as_ref()?.page.as_ref()?.status)
+    }
+
+    /// What the open conversation may do without asking.
+    pub fn mode(&self) -> Option<Mode> {
+        let id = &self.chat.as_ref()?.id;
+        let written = self.status()?.mode;
+        let mut left = self.modes.iter();
+        let left = left.find(|(of, _, then)| of == id && *then == written);
+        left.map(|(_, mode, _)| *mode).or(written)
+    }
+
+    /// It was changed from here.
+    pub fn set_mode(&mut self, id: &str, mode: Mode) {
+        self.modes.retain(|(of, ..)| of != id);
+        if self.chat.as_ref().is_some_and(|c| c.id == id) {
+            let written = self.status().and_then(|s| s.mode);
+            self.modes.push((id.into(), mode, written));
+        }
+    }
+
+    pub fn set_checks(&mut self, url: String, checks: Checks) {
+        self.checks.retain(|(of, _)| *of != url);
+        self.checks.push((url, checks));
+    }
+
+    /// A pull request as «#12 checks passed».
+    pub fn pull(&self, pull: &Pull) -> String {
+        let of = self.checks.iter().find(|(url, _)| *url == pull.url);
+        match of {
+            Some((_, checks)) => format!("{} {}", pull.number, checks.name()),
+            None => pull.number.clone(),
+        }
+    }
+
     fn shoot(&mut self, source: Source) {
         // Its own window is not in the picture of another one.
         self.hidden = source != Source::Window;
@@ -1472,14 +1957,23 @@ impl Screen {
         let past = list.get(at).map(|p| (*p).clone());
         self.past_selected = at;
         if on(Control::B) {
-            self.go(View::Open);
+            if self.found.take().is_some() {
+                self.past_selected = 0;
+            } else {
+                self.go(View::Open);
+            }
             return;
         }
         let Some(past) = past else { return };
+        if (on(Control::A) || on(Control::Y)) && board.get(&past.id).is_some() {
+            self.show(&past.id, board, now);
+            return;
+        }
         if on(Control::X) {
             let hide = past.away.is_none();
-            let mut list = self.past.iter_mut().flatten();
-            if let Some(p) = list.find(|p| p.file == past.file) {
+            let found = self.found.iter_mut().filter_map(|f| f.list.as_mut());
+            let list = self.past.iter_mut().chain(found).flatten();
+            for p in list.filter(|p| p.file == past.file) {
                 p.away = hide.then_some(Away::Archived);
             }
             self.tasks.push(Task::PutAside(past.file, hide));
@@ -1664,9 +2158,15 @@ impl Screen {
     }
 
     fn dictate(&mut self, start: Start) {
+        let (config, folder) = (start.config.clone(), start.folder.clone());
+        self.listen(To::Agent(start), &config, &folder);
+    }
+
+    /// Listens in an empty prompt, only to write down what you say.
+    fn listen(&mut self, to: To, config: &Path, folder: &Path) {
         self.sure = None;
         let place = Place {
-            command: crate::agents::prompt_in(&start.config, &start.folder),
+            command: crate::agents::prompt_in(config, folder),
             size: crate::talk::LONG,
             write_only: true,
             before: String::new(),
@@ -1675,7 +2175,7 @@ impl Screen {
         };
         self.voice = Some(Voice {
             talk: Talk::start(place),
-            to: To::Agent(start),
+            to,
             taken: false,
         });
     }
@@ -1697,13 +2197,16 @@ impl Screen {
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
-            if let To::Agent(start) = to.clone() {
-                self.starting = true;
-                self.tasks.push(Task::Start(start, view.text));
-            } else {
-                self.shot = None;
-            }
+            let to = to.clone();
             self.voice = None;
+            match to {
+                To::Agent(start) => {
+                    self.starting = true;
+                    self.tasks.push(Task::Start(start, view.text));
+                }
+                To::Words(purpose) => self.use_words(purpose, &view.text),
+                To::Session => self.shot = None,
+            }
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
         } else if b {
@@ -1729,6 +2232,19 @@ impl Screen {
             talk.paste();
         }
         None
+    }
+
+    /// Whether Claude can be told about the command on screen.
+    pub fn can_tell(&self) -> bool {
+        self.options.contains(&Pick::Aside)
+    }
+
+    /// What the phrase being said is for, when it is not a message.
+    pub fn purpose(&self) -> Option<&Purpose> {
+        match &self.voice.as_ref()?.to {
+            To::Words(purpose) => Some(purpose),
+            _ => None,
+        }
     }
 
     /// Whether the voice that failed can be tried in the session's own terminal.
@@ -1900,6 +2416,14 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     };
     match kind {
         "history" => screen.view = View::History,
+        "search" => {}
+        "found" => {
+            screen.view = View::History;
+            screen.found = Some(Found {
+                words: t!("panel.sample_words").into(),
+                list: screen.past.clone().map(|mut l| l.split_off(2)),
+            });
+        }
         "hidden" => {
             screen.view = View::History;
             screen.with_away = true;
@@ -1916,7 +2440,8 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         }
         "chat" | "talk" | "commands" | "letters" | "models" | "messages" | "ways" | "terminal"
         | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code"
-        | "picture" | "viewer" | "file" | "agents" => {
+        | "picture" | "viewer" | "file" | "agents" | "steps" | "step" | "changes" | "run"
+        | "options" | "modes" | "console" | "scheduled" | "aside" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -1955,12 +2480,20 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 call: a.call.clone(),
                 name: a.name.clone(),
             }));
-            Page::with_agents(lines, now_doing, &agents, true)
+            if matches!(kind, "steps" | "step") {
+                lines.insert(2, Line::Steps(crate::steps::samples()));
+                lines.remove(1);
+            }
+            Page {
+                status: Status::sample(),
+                ..Page::with_agents(lines, now_doing, &agents, true)
+            }
         };
         let find = |found: fn(&Thing) -> bool| page.things.iter().position(found);
         chat.focus = match kind {
             "link" => find(|t| matches!(t, Thing::Link(_))),
             "code" => find(|t| matches!(t, Thing::Code(_))),
+            "steps" => find(|t| matches!(t, Thing::Steps(_))),
             "picture" | "viewer" => find(|t| matches!(t, Thing::Picture(_))),
             _ => None,
         };
@@ -1970,6 +2503,17 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             let text = std::fs::read_to_string(file).unwrap_or_default();
             let page = Page::of_file(Path::new(file), &text);
             chat.reader = Some(Box::new(Chat::of_file(file.into(), page)));
+        }
+        match kind {
+            "step" => {
+                let page = Page::of_steps(&crate::steps::samples());
+                chat.reader = Some(Box::new(Chat::about(About::Steps, page)));
+            }
+            "changes" => {
+                let page = Page::of_changes(&crate::changes::sample_branch());
+                chat.reader = Some(Box::new(Chat::about(About::Changes, page)));
+            }
+            _ => {}
         }
         if let ("viewer", Some(Thing::Picture(file))) = (kind, chat.thing()) {
             chat.viewer = Some(Viewer::new(file.clone(), now));
@@ -2004,6 +2548,42 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             });
         }
         "terminal" => screen.open_sheet(Kind::Terminal),
+        "options" | "modes" | "console" | "scheduled" | "run" => {
+            let id = screen.list.order[3].clone();
+            let url = "https://github.com/shop/web/pull/12";
+            if let Some(session) = board.sessions.iter_mut().find(|s| s.id == id) {
+                session.cwd = "/work/shop".into();
+                session.pulls = vec![Pull {
+                    url: url.into(),
+                    number: "#12".into(),
+                    state: None,
+                }];
+            }
+            screen.set_checks(url.into(), Checks::Passed);
+            screen.open_options(board, &id);
+            let before = ["cargo test cart".to_string(), "cargo fmt".into()];
+            screen.console = crate::console::choices(Path::new("/work/shop"), &before);
+            let task = |title: &str, when: &str| Scheduled {
+                title: title.into(),
+                prompt: title.into(),
+                when: when.into(),
+                from: Some(("a".into(), t!("panel.sample_past_login").into())),
+            };
+            screen.scheduled = Some(vec![task(
+                t!("panel.sample_task"),
+                t!("panel.sample_task_when"),
+            )]);
+            match kind {
+                "modes" => screen.go_into(Kind::Modes, 1),
+                "console" => screen.go_into(Kind::Console, 1),
+                "scheduled" => screen.go_into(Kind::Scheduled, 0),
+                "run" => {
+                    let out = "running 12 tests\ntest cart::adds_shipping ... FAILED\n\ntest result: FAILED. 11 passed; 1 failed";
+                    screen.show_run(&Run::sample("cargo test cart", out, 101));
+                }
+                _ => {}
+            }
+        }
         "shots" => screen.open_sheet(Kind::Shots),
         "setup" => {
             screen.view = View::New;
@@ -2035,6 +2615,22 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     let said = t!("panel_view.sample_said");
     match kind {
         "talk" | "dictate" => screen.sample_voice(Talk::sample(Phase::Listening, said), None),
+        "search" | "aside" => {
+            let words = if kind == "search" {
+                Purpose::Search
+            } else {
+                Purpose::After("/btw", String::new())
+            };
+            let said = if kind == "search" {
+                t!("panel.sample_words")
+            } else {
+                t!("panel.sample_aside")
+            };
+            screen.sample_voice(Talk::sample(Phase::Listening, said), None);
+            if let Some(voice) = &mut screen.voice {
+                voice.to = To::Words(words);
+            }
+        }
         "trust" => screen.sample_voice(Talk::sample(Phase::Trust, ""), None),
         _ => {}
     }
@@ -2225,6 +2821,186 @@ mod tests {
         pad.wait(LATER);
         assert_eq!(behavior(&reply).as_deref(), Some("allow"));
         assert!(pad.screen.chat.is_some(), "and the conversation stays");
+    }
+
+    /// `a` open, with its folder and its list of options in front.
+    fn with_options() -> Pad {
+        let mut board = two();
+        board.sessions[0].cwd = std::env::temp_dir().join("padlab-nowhere");
+        board.sessions[0].pulls = vec![Pull {
+            url: "https://github.com/a/b/pull/7".into(),
+            number: "#7".into(),
+            state: None,
+        }];
+        let mut pad = Pad::new(board);
+        let layer = Keys {
+            pressed: &[Control::Menu],
+            layer: true,
+            ..Keys::default()
+        };
+        pad.keys(layer);
+        assert!(pad.screen.chat.is_some(), "from the list, it opens it too");
+        pad
+    }
+
+    impl Pad {
+        fn choose(&mut self, pick: Pick) {
+            let at = self.screen.options.iter().position(|p| *p == pick);
+            let now = self.screen.sheet.map_or(0, |s| s.at);
+            let at = at.unwrap_or_else(|| panic!("{pick:?} is not offered"));
+            self.down(at as i32 - now as i32);
+            self.screen.take_tasks();
+            self.tap(Control::A);
+        }
+    }
+
+    #[test]
+    fn changes_the_mode_from_the_options() {
+        let mut pad = with_options();
+        pad.choose(Pick::Mode);
+        pad.down(2);
+        pad.tap(Control::A);
+        let id = pad.board.sessions[0].id.clone();
+        assert_eq!(
+            pad.screen.take_tasks(),
+            [Task::Mode(id.clone(), Mode::Plan)]
+        );
+        assert!(pad.screen.sheet.is_none() && pad.screen.sending);
+        let with = |mode| Page {
+            status: Status {
+                mode,
+                ..Status::default()
+            },
+            ..Page::default()
+        };
+        let read = |pad: &mut Pad, mode| {
+            if let Some(chat) = &mut pad.screen.chat {
+                chat.set_page(with(mode));
+            }
+        };
+        read(&mut pad, Some(Mode::Auto));
+        pad.screen.set_mode(&id, Mode::Plan);
+        assert_eq!(pad.screen.mode(), Some(Mode::Plan), "before it is written");
+        read(&mut pad, Some(Mode::Manual));
+        assert_eq!(pad.screen.mode(), Some(Mode::Manual), "changed elsewhere");
+    }
+
+    #[test]
+    fn b_goes_back_to_the_options() {
+        let mut pad = with_options();
+        pad.choose(Pick::Effort);
+        assert_eq!(pad.screen.sheet.map(|s| s.kind), Some(Kind::Efforts));
+        pad.tap(Control::B);
+        let sheet = pad.screen.sheet.map(|s| (s.kind, pad.screen.options[s.at]));
+        assert_eq!(sheet, Some((Kind::Options, Pick::Effort)));
+        pad.tap(Control::B);
+        assert!(pad.screen.sheet.is_none() && pad.screen.chat.is_some());
+    }
+
+    #[test]
+    fn a_command_that_uploads_is_held() {
+        let mut pad = with_options();
+        pad.choose(Pick::Console);
+        let at = |pad: &Pad, text: &str| {
+            let found = pad.screen.console.iter().position(|c| c.command == text);
+            found.unwrap_or_else(|| panic!("no {text}")) as i32
+        };
+        let ran = |pad: &mut Pad| {
+            let tasks = pad.screen.take_tasks();
+            let commands = tasks.into_iter().filter_map(|t| match t {
+                Task::Run(command, _) => Some(command),
+                _ => None,
+            });
+            commands.collect::<Vec<_>>()
+        };
+        pad.down(at(&pad, "git status"));
+        pad.tap(Control::A);
+        assert_eq!(ran(&mut pad), ["git status"]);
+        pad.down(at(&pad, "git push"));
+        pad.tap(Control::A);
+        pad.wait(HOLD * 2);
+        assert_eq!(ran(&mut pad), [""; 0], "a tap is not enough");
+        let held = |pressed: &'static [Control]| Keys {
+            pressed,
+            a_down: true,
+            ..Keys::default()
+        };
+        pad.keys(held(&[Control::A]));
+        pad.now += HOLD;
+        pad.keys(held(&[]));
+        pad.keys(held(&[]));
+        assert_eq!(ran(&mut pad), ["git push"], "once");
+    }
+
+    #[test]
+    fn a_session_that_asks_offers_only_what_can_be_done() {
+        let mut pad = with_options();
+        let id = pad.board.sessions[0].id.clone();
+        asks(&mut pad.board, &id, "npm test");
+        pad.screen.open_options(&pad.board, &id);
+        let offered = [Pick::Changes, Pick::Console, Pick::Pull(0), Pick::Pin];
+        assert_eq!(pad.screen.options, offered);
+    }
+
+    #[test]
+    fn what_you_said_goes_after_its_command() {
+        let mut pad = with_options();
+        let after = |command| Purpose::After(command, "a".into());
+        pad.screen.use_words(after("/rename"), "Carrito  nuevo.");
+        pad.screen.use_words(after("/btw"), "¿Qué es un token?");
+        let typed = |text: &str| Task::Type("a".into(), text.into());
+        let tasks = pad.screen.take_tasks();
+        let tasks = &tasks[tasks.len() - 2..];
+        assert_eq!(
+            tasks,
+            [
+                typed("/rename Carrito nuevo"),
+                typed("/btw ¿Qué es un token?")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_shows_what_it_found_until_b() {
+        let mut pad = Pad::new(two());
+        pad.screen.use_words(Purpose::Search, "sales report");
+        let tasks = pad.screen.take_tasks();
+        assert!(tasks.contains(&Task::Search("sales report".into())));
+        assert!(pad.screen.shown_past(&pad.board).is_empty());
+        let past = Past {
+            id: "a".into(),
+            config: ".claude".into(),
+            file: PathBuf::new(),
+            folder: "/work/a".into(),
+            title: "Sales".into(),
+            you: String::new(),
+            claude: "the sales report".into(),
+            at: 1,
+            away: None,
+        };
+        pad.screen
+            .set_found("another", vec![past.clone(), past.clone()]);
+        pad.screen.set_found("sales report", vec![past]);
+        assert_eq!(pad.screen.shown_past(&pad.board).len(), 1);
+        // One that is open is not copied: it is shown.
+        pad.tap(Control::A);
+        let chat = pad.screen.chat.take();
+        assert!(chat.is_some_and(|c| c.id == "a" && c.past.is_none()));
+        pad.screen.view = View::History;
+        pad.tap(Control::B);
+        assert_eq!(
+            (pad.screen.view, pad.screen.found.is_none()),
+            (View::History, true)
+        );
+    }
+
+    #[test]
+    fn a_pinned_one_goes_first() {
+        let mut board = two();
+        board.on_message(&message("c", Event::Resumed), 1);
+        board.sessions[1].pinned = true;
+        let pad = Pad::new(board);
+        assert_eq!(pad.screen.list.order[0], pad.board.sessions[1].id);
     }
 
     #[test]

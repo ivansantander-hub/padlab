@@ -13,11 +13,13 @@ use eframe::egui::{
 use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
 use super::glass;
 use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
+use crate::console::{End, Part};
 use crate::history::Away;
 use crate::page::Thing;
-use crate::panel::{Chat, Day, Kind, Screen, View, Written};
+use crate::panel::{About, Chat, Day, Kind, Pick, Purpose, Screen, View, Written};
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
+use crate::status::{Checks, EFFORTS, Mode, effort_name};
 use crate::switcher::TerminalApp;
 use crate::talk::{Phase, Way};
 use crate::ui::symbols::symbol;
@@ -229,7 +231,20 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
     }
     let clipped = painter.with_clip_rect(list);
     if let Some(chat) = &screen.chat {
+        if chat.reader.is_none() && menu.is_none() {
+            draw_status(&painter, list, screen, board.get(&chat.id));
+            list.min.y += STATUS;
+        }
         draw_chat(ui, &painter, list, screen, chat, board);
+    } else if screen.purpose() == Some(&Purpose::Search) {
+        let blocks = voice_blocks(&painter, screen, list.width() - 28.0);
+        stack(
+            &painter,
+            &blocks,
+            list.min + Vec2::splat(14.0),
+            list.width() - 28.0,
+            &screen.list,
+        );
     } else if let Some(menu) = menu {
         draw_menu(&painter, list, &menu.view());
     } else {
@@ -245,6 +260,62 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         }
     }
     legend(&painter, footer, &buttons(screen, board));
+}
+
+/// How high the line about the conversation is.
+const STATUS: f32 = 24.0;
+
+/// What this conversation may do, its model, how full its context is, and where its work is.
+fn draw_status(painter: &Painter, list: Rect, screen: &Screen, session: Option<&Session>) {
+    let mut parts: Vec<(String, Color32)> = Vec::new();
+    if let Some(status) = screen.status() {
+        if let Some(mode) = screen.mode().filter(|_| session.is_some()) {
+            parts.push((mode.name().into(), TEXT));
+        }
+        if !status.model.is_empty() {
+            parts.push((status.model_name(), MUTED));
+        }
+        if !status.effort.is_empty() {
+            let level = effort_name(&status.effort);
+            parts.push((t!("panel_view.effort_is", level = level), MUTED));
+        }
+        if let Some(percent) = status.percent() {
+            let color = if percent >= 80 { AMBER } else { MUTED };
+            parts.push((t!("panel_view.context_is", percent = percent), color));
+        }
+        if !status.branch.is_empty() {
+            let branch = elide(&status.branch, 30);
+            parts.push((t!("panel_view.branch_is", branch = branch), MUTED));
+        }
+    }
+    if let Some(pull) = session.and_then(|s| s.pulls.first()) {
+        let checks = screen.checks.iter().find(|(url, _)| *url == pull.url);
+        let color = match checks.map(|(_, c)| c) {
+            Some(Checks::Passed | Checks::Merged) => GREEN,
+            Some(Checks::Failed) => RED,
+            _ => MUTED,
+        };
+        parts.push((screen.pull(pull), color));
+    }
+    let y = list.min.y + STATUS / 2.0 - 3.0;
+    let mut x = list.min.x + 14.0;
+    for (i, (text, color)) in parts.into_iter().enumerate() {
+        let font = theme::semibold(12.5);
+        if i > 0 {
+            let dot = Pos2::new(x, y);
+            x = painter
+                .text(dot, Align2::LEFT_CENTER, "·", font.clone(), FAINT)
+                .max
+                .x
+                + 7.0;
+        }
+        let at = Pos2::new(x, y);
+        x = painter
+            .text(at, Align2::LEFT_CENTER, text, font, color)
+            .max
+            .x
+            + 7.0;
+    }
 }
 
 pub(super) fn empty(painter: &Painter, list: Rect, title: &str, hint: &str) {
@@ -263,6 +334,32 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     let title =
         |text: &str| painter.text(left, Align2::LEFT_CENTER, text, theme::heavy(19.0), TEXT);
     if let Some(chat) = &screen.chat {
+        if let Some(about) = chat.reader.as_ref().and_then(|r| r.about.as_ref()) {
+            let (name, fact, color) = match about {
+                About::Steps => (t!("panel_view.steps_title"), None, MUTED),
+                About::Changes => (t!("panel_view.changes_title"), None, MUTED),
+                About::Run(run) => {
+                    let (fact, color) = match run.end() {
+                        End::Running => (t!("panel_view.run_running").into(), CYAN),
+                        End::Passed => (t!("panel_view.run_passed").into(), GREEN),
+                        End::Failed(code) => (t!("panel_view.run_failed", code = code), RED),
+                        End::Stopped => (t!("panel_view.run_stopped").into(), MUTED),
+                    };
+                    (t!("panel_view.run_title"), Some(fact), color)
+                }
+            };
+            title(name);
+            let session = board.get(&chat.id);
+            let folder = session.map(|s| s.folder.clone()).unwrap_or_default();
+            painter.text(
+                right,
+                Align2::RIGHT_CENTER,
+                fact.unwrap_or(folder),
+                theme::semibold(13.0),
+                color,
+            );
+            return;
+        }
         if let Some(file) = chat.reader.as_ref().and_then(|r| r.file.as_ref()) {
             let agent = chat.reader.as_ref().and_then(|r| r.agent.as_ref());
             let name = agent
@@ -537,15 +634,24 @@ fn scrolled(
     }
 }
 
+fn quoted(words: &str) -> String {
+    t!("panel_view.quoted", words = elide(words, 50))
+}
+
 fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, board: &Board) {
     let past = screen.shown_past(board);
     if past.is_empty() {
         let title = match screen.past {
+            _ if let Some(found) = &screen.found => match found.list {
+                None => t!("panel_view.searching"),
+                Some(_) => t!("panel_view.not_found"),
+            },
             None => t!("panel_view.loading"),
             Some(_) if screen.away(board) > 0 => t!("panel_view.all_hidden"),
             Some(_) => t!("panel_view.no_history"),
         };
-        empty(painter, list, title, "");
+        let words = screen.found.as_ref().map(|f| quoted(&f.words));
+        empty(painter, list, title, &words.unwrap_or_default());
         return;
     }
     let width = list.width() - 28.0;
@@ -578,7 +684,7 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
             )
         })
         .collect();
-    let hidden = if screen.with_away {
+    let hidden = if screen.with_away || screen.found.is_some() {
         0
     } else {
         screen.away(board)
@@ -608,11 +714,13 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
                     theme::semibold(12.5),
                     FAINT,
                 );
-                if i == 0 && hidden > 0 {
+                let found = screen.found.as_ref().map(|f| quoted(&f.words));
+                let hides = (hidden > 0).then(|| crate::i18n::plural("panel_view.hidden", hidden));
+                if let Some(text) = found.or(hides).filter(|_| i == 0) {
                     painter.text(
                         Pos2::new(row.max.x - 14.0, row.min.y - 11.0),
                         Align2::RIGHT_CENTER,
-                        crate::i18n::plural("panel_view.hidden", hidden),
+                        text,
                         theme::semibold(12.5),
                         FAINT,
                     );
@@ -887,7 +995,14 @@ fn draw_chat(
     let state = session.map(Session::state);
     if let Some(file) = &chat.reader {
         let steps = file.page.as_ref().is_some_and(|p| p.now.is_some());
-        draw_lines(ui, painter, list, file, file.agent.is_some() && steps);
+        let runs = file.run().is_some_and(|r| r.end() == End::Running);
+        draw_lines(
+            ui,
+            painter,
+            list,
+            file,
+            (file.agent.is_some() && steps) || runs,
+        );
         return;
     }
     if let Some(menu) = &screen.menu {
@@ -973,13 +1088,14 @@ fn help(chat: &Chat) -> String {
             format!("{} · {}", elide(&file, 62), t!("panel_view.copy_this"))
         }
         Some(Thing::Picture(_)) => t!("panel_view.copy_this").into(),
-        Some(Thing::Code(_)) => String::new(),
+        Some(Thing::Code(_) | Thing::Steps(_)) => String::new(),
         Some(Thing::Agent(_)) => t!("panel_view.copy_answer").into(),
         None => {
             let any = chat.page.as_ref().is_some_and(|p| !p.things.is_empty());
             let parts = [
                 any.then(|| t!("panel_view.choose_things")),
                 chat.past.is_none().then(|| t!("panel_view.copy_paste")),
+                chat.past.is_none().then(|| t!("panel_view.more")),
             ];
             parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
         }
@@ -1007,6 +1123,11 @@ fn sheet_title(kind: Kind) -> &'static str {
         Kind::Shots => t!("panel_view.sheet_shots"),
         Kind::Messages => t!("panel_view.sheet_messages"),
         Kind::Ways => t!("panel_view.sheet_ways"),
+        Kind::Options => t!("panel_view.sheet_options"),
+        Kind::Modes => t!("panel_view.option_mode"),
+        Kind::Efforts => t!("panel_view.option_effort"),
+        Kind::Console => t!("panel_view.option_console"),
+        Kind::Scheduled => t!("panel_view.option_scheduled"),
     }
 }
 
@@ -1015,6 +1136,77 @@ fn place_name(place: TerminalApp) -> &'static str {
         TerminalApp::Orca => "Orca",
         TerminalApp::Terminal => "Terminal",
     }
+}
+
+/// A row of the list of what can be done with a conversation, and how that is now.
+fn option_row(screen: &Screen, pick: Pick) -> (String, String) {
+    let status = screen.status();
+    let session = screen.session.as_ref();
+    let folder = session.map(|s| s.folder.clone()).unwrap_or_default();
+    let (title, note) = match pick {
+        Pick::Mode => {
+            let mode = screen.mode().map_or(t!("panel_view.unknown"), Mode::name);
+            (t!("panel_view.option_mode"), mode.to_string())
+        }
+        Pick::Model => {
+            let model = status.map(crate::status::Status::model_name);
+            (t!("panel_view.option_model"), model.unwrap_or_default())
+        }
+        Pick::Effort => {
+            let effort = status.map(|s| effort_name(&s.effort).to_string());
+            (t!("panel_view.option_effort"), effort.unwrap_or_default())
+        }
+        Pick::Compact => {
+            let full = status.and_then(|s| Some((s.percent()?, s.used, s.room)));
+            let note = full.map(|(percent, used, room)| {
+                let (used, room) = (used / 1000, room / 1000);
+                t!(
+                    "panel_view.context_note",
+                    percent = percent,
+                    used = used,
+                    room = room
+                )
+            });
+            (t!("panel_view.option_compact"), note.unwrap_or_default())
+        }
+        Pick::Changes => {
+            let branch = status.map(|s| s.branch.clone()).filter(|b| !b.is_empty());
+            (t!("panel_view.option_changes"), branch.unwrap_or(folder))
+        }
+        Pick::Console => (t!("panel_view.option_console"), folder),
+        Pick::Pull(at) => {
+            let pull = session.and_then(|s| s.pulls.get(at));
+            let title = pull.map(|p| t!("panel_view.option_pull", number = p.number));
+            let checks = pull.and_then(|p| screen.checks.iter().find(|(u, _)| *u == p.url));
+            let note = checks.map_or(t!("panel_view.pull_note"), |(_, c)| c.name());
+            return (title.unwrap_or_default(), note.into());
+        }
+        Pick::Aside => (
+            t!("panel_view.option_aside"),
+            t!("panel_view.aside_note").into(),
+        ),
+        Pick::Fork => (
+            t!("panel_view.option_fork"),
+            t!("panel_view.fork_note").into(),
+        ),
+        Pick::Rename => {
+            let name = session.map(Session::title).unwrap_or_default();
+            (t!("panel_view.option_rename"), elide(&name, 70))
+        }
+        Pick::Pin if session.is_some_and(|s| s.pinned) => (
+            t!("panel_view.option_unpin"),
+            t!("panel_view.unpin_note").into(),
+        ),
+        Pick::Pin => (
+            t!("panel_view.option_pin"),
+            t!("panel_view.pin_note").into(),
+        ),
+        Pick::Scheduled => {
+            let note = t!("panel_view.scheduled_note").to_string();
+            (t!("panel_view.option_scheduled"), note)
+        }
+    };
+    (title.into(), note)
 }
 
 fn sheet_rows(screen: &Screen) -> Vec<Row> {
@@ -1075,6 +1267,93 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
             Way::From => row(t!("panel_view.way_from"), t!("panel_view.way_from_note")),
             Way::UpTo => row(t!("panel_view.way_up_to"), t!("panel_view.way_up_to_note")),
         })),
+        Kind::Options => {
+            let part = |pick: Pick| match pick {
+                Pick::Mode | Pick::Model | Pick::Effort | Pick::Compact => {
+                    t!("panel_view.options_now")
+                }
+                Pick::Changes | Pick::Console | Pick::Pull(_) => t!("panel_view.options_work"),
+                _ => t!("panel_view.options_chat"),
+            };
+            for (i, pick) in screen.options.iter().enumerate() {
+                let (title, note) = option_row(screen, *pick);
+                let starts = i == 0 || part(screen.options[i - 1]) != part(*pick);
+                rows.push(Row {
+                    section: starts.then(|| part(*pick)),
+                    ..row(&title, &note)
+                });
+            }
+        }
+        Kind::Modes => rows.extend(Mode::ALL.iter().map(|m| row(m.name(), m.note()))),
+        Kind::Efforts => rows.extend(EFFORTS.iter().map(|level| {
+            let name = effort_name(level);
+            row(&t!("panel_view.effort_is", level = name), level)
+        })),
+        Kind::Console => {
+            if let Some(run) = screen.last_run() {
+                let note = match run.end() {
+                    End::Running => t!("panel_view.run_running").to_string(),
+                    End::Passed => t!("panel_view.run_passed").into(),
+                    End::Failed(code) => t!("panel_view.run_failed", code = code),
+                    End::Stopped => t!("panel_view.run_stopped").into(),
+                };
+                rows.push(Row {
+                    section: Some(t!("panel_view.console_last")),
+                    code: true,
+                    ..row(&elide(&run.command, 90), &note)
+                });
+            }
+            let mut before = None;
+            for choice in &screen.console {
+                let section = match choice.part {
+                    Part::Before => t!("panel_view.console_before"),
+                    Part::Project => t!("panel_view.console_project"),
+                    Part::Git => "Git",
+                };
+                let mut note = choice.note.clone();
+                if choice.firm {
+                    let join = if note.is_empty() { "" } else { " · " };
+                    note = format!("{note}{join}{}", t!("panel_view.console_firm"));
+                }
+                rows.push(Row {
+                    section: (before.replace(choice.part) != Some(choice.part)).then_some(section),
+                    code: true,
+                    ..row(&elide(&choice.command, 92), &note)
+                });
+            }
+        }
+        Kind::Scheduled => {
+            let Some(list) = &screen.scheduled else {
+                return rows;
+            };
+            for (i, task) in list.iter().enumerate() {
+                let from = match &task.from {
+                    Some((_, title)) => elide(title, 40),
+                    None => t!("panel_view.scheduled_desktop").into(),
+                };
+                let note = [task.when.as_str(), &from]
+                    .into_iter()
+                    .filter(|t| !t.is_empty());
+                rows.push(Row {
+                    section: (i == 0).then(|| t!("panel_view.scheduled_now")),
+                    ..row(
+                        &elide(&task.title, 84),
+                        &note.collect::<Vec<_>>().join(" · "),
+                    )
+                });
+            }
+            rows.push(Row {
+                section: Some(t!("panel_view.scheduled_more")),
+                ..row(
+                    t!("panel_view.scheduled_new"),
+                    t!("panel_view.scheduled_new_note"),
+                )
+            });
+            rows.push(row(
+                t!("panel_view.scheduled_cloud"),
+                t!("panel_view.scheduled_cloud_note"),
+            ));
+        }
         Kind::Models => {
             let models = screen.commands.iter().flat_map(|c| &c.models);
             rows.extend(models.map(|m| row(&m.name, &m.note)));
@@ -1120,6 +1399,7 @@ fn sheet_heights(rows: &[Row], at: usize) -> Vec<(f32, f32)> {
         let above = if row.section.is_some() { SECTION } else { 0.0 };
         let height = match (row.code, i == at) {
             (false, _) => 56.0,
+            (true, _) if row.note.is_empty() => 36.0,
             (true, true) if row.note.chars().count() > 85 => 78.0,
             (true, true) => 60.0,
             (true, false) => 36.0,
@@ -1300,6 +1580,17 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
         |i, rect| {
             let row = &rows[i];
             let x = rect.min.x + 14.0;
+            // Held A fills the row until it runs.
+            if let Some(since) = screen.firm.filter(|_| i == sheet.at) {
+                let part = Instant::now().duration_since(since).as_secs_f32() / HOLD.as_secs_f32();
+                let size = Vec2::new(rect.width() * part.min(1.0), rect.height());
+                let fill = GREEN.gamma_multiply(0.3);
+                painter.rect_filled(
+                    Rect::from_min_size(rect.min, size),
+                    CornerRadius::same(10),
+                    fill,
+                );
+            }
             if let Some(section) = row.section {
                 painter.text(
                     Pos2::new(x, rect.min.y - 11.0),
@@ -1420,6 +1711,12 @@ fn head(painter: &Painter, row: Rect, screen: &Screen, session: &Session) {
     facts.push(state_name(session.state()).to_string());
     if session.background && session.state() != State::Working {
         facts.push(t!("panel_view.background_task").to_string());
+    }
+    if let Some(pull) = session.pulls.first() {
+        facts.push(pull.number.clone());
+    }
+    if session.pinned {
+        facts.push(t!("panel_view.pinned").to_string());
     }
     facts.push(ago(crate::sessions::unix_ms().saturating_sub(session.since)));
     // Without a title yet, what was last said tells it apart.
@@ -1622,7 +1919,15 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
         Phase::Failed if screen.has_terminal() => (t!("panel_view.talk_failed"), AMBER),
         Phase::Failed => (t!("panel_view.talk_failed_new"), AMBER),
     };
-    let mut blocks = vec![text(label.into(), 14.5, color)];
+    let mut blocks = Vec::new();
+    let what = screen.purpose().map(|p| match p {
+        Purpose::Search => t!("panel_view.say_search"),
+        Purpose::After("/btw", _) => t!("panel_view.say_aside"),
+        Purpose::After("/rename", _) => t!("panel_view.say_name"),
+        Purpose::After(..) => t!("panel_view.say_task"),
+    });
+    blocks.extend(what.map(|w| text(w.into(), 14.5, TEXT)));
+    blocks.push(text(label.into(), 14.5, color));
     if !view.text.is_empty() {
         blocks.push(text(view.text, 16.0, TEXT));
     }
@@ -1712,6 +2017,7 @@ fn act(thing: &Thing) -> &'static str {
         Thing::Code(_) => t!("panel_view.copy"),
         Thing::Picture(_) => t!("panel_view.enlarge"),
         Thing::Agent(_) => t!("panel_view.see_agent"),
+        Thing::Steps(_) => t!("panel_view.see_steps"),
     }
 }
 
@@ -1721,7 +2027,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
     if let Some(voice) = &screen.voice {
         let phase = voice.talk.view().phase;
         match phase {
-            Phase::Listening | Phase::Ready => items.push(("A", GREEN, t!("panel_view.send"))),
+            Phase::Listening | Phase::Ready => {
+                let search = screen.purpose() == Some(&Purpose::Search);
+                let label = if search {
+                    t!("panel_view.search")
+                } else {
+                    t!("panel_view.send")
+                };
+                items.push(("A", GREEN, label));
+            }
             Phase::Trust => items.push(("A", GREEN, t!("panel_view.trust"))),
             Phase::Failed | Phase::Draft if screen.has_terminal() => {
                 items.push(("A", GREEN, t!("panel_view.open_terminal")));
@@ -1771,7 +2085,9 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             back,
         ];
     }
-    if screen.sheet.is_some() {
+    // What is read over the conversation covers its list.
+    let reads = screen.chat.as_ref().is_some_and(|c| c.reader.is_some());
+    if screen.sheet.is_some() && !reads {
         items = sheet_buttons(screen);
         items.push(back);
         return items;
@@ -1789,8 +2105,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             items.extend(act.map(|act| ("A", GREEN, act)));
             items.push(("L", MUTED, t!("panel_view.scroll")));
             items.push(("Y", AMBER, copy));
-            if file.agent.is_none() {
-                items.push(("X", BLUE, t!("panel_view.show_file")));
+            match file.run().map(crate::console::Run::end) {
+                Some(End::Running) => items.push(("X", BLUE, t!("panel_view.run_stop"))),
+                Some(_) if file.focus.is_none() && screen.can_tell() => {
+                    items.insert(0, ("A", GREEN, t!("panel_view.run_tell")));
+                }
+                _ if file.file.is_some() && file.agent.is_none() => {
+                    items.push(("X", BLUE, t!("panel_view.show_file")));
+                }
+                _ => {}
             }
             items.push(back);
             return items;
@@ -1858,6 +2181,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 items.push(("Y", AMBER, t!("panel_view.answer")));
                 items.push(("X", BLUE, t!("panel_view.close_agent")));
                 items.push(new);
+                items.push(("VIEW", MUTED, t!("panel_view.search")));
             }
             items.push(("B", RED, t!("panel_view.close")));
         }
@@ -1875,7 +2199,8 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 };
                 items.push(("X", BLUE, label));
             }
-            if screen.away(board) > 0 {
+            items.push(("VIEW", MUTED, t!("panel_view.search")));
+            if screen.found.is_none() && screen.away(board) > 0 {
                 items.push(("RT", MUTED, t!("panel_view.hidden_ones")));
             }
             items.extend([new, back]);
@@ -1911,7 +2236,26 @@ fn sheet_buttons(screen: &Screen) -> Vec<(&'static str, Color32, &'static str)> 
     let choose = |label| vec![("A", GREEN, label)];
     match sheet.kind {
         Kind::Terminal => choose(t!("panel_view.always_here")),
-        Kind::Models => choose(t!("panel_view.choose")),
+        Kind::Models | Kind::Options | Kind::Modes | Kind::Efforts => {
+            choose(t!("panel_view.choose"))
+        }
+        Kind::Scheduled => {
+            let tasks = screen.scheduled.as_ref().map_or(0, Vec::len);
+            choose(match sheet.at {
+                at if at < tasks => t!("panel_view.scheduled_run"),
+                at if at == tasks => t!("panel_view.say_it"),
+                _ => t!("panel_view.open_link"),
+            })
+        }
+        Kind::Console => {
+            let last = usize::from(screen.last_run().is_some());
+            let choice = sheet.at.checked_sub(last).map(|at| screen.console.get(at));
+            choose(match choice {
+                None => t!("panel_view.see_steps"),
+                Some(choice) if choice.is_some_and(|c| c.firm) => t!("panel_view.hold_run"),
+                Some(_) => t!("panel_view.run"),
+            })
+        }
         Kind::Shots => choose(t!("panel_view.capture")),
         Kind::Ways if screen.sure.is_some() => choose(t!("panel_view.way_code_sure")),
         Kind::Ways => choose(t!("panel_view.choose")),

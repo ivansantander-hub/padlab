@@ -1025,6 +1025,16 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
             for dy in [-3.5, 3.5] {
                 painter.line_segment([tip, tip + Vec2::new(-3.5 * way, dy)], ink);
             }
+        } else if *button == "VIEW" {
+            // The two windows on the button.
+            painter.circle_filled(center, 11.0, *color);
+            let ink = Stroke::new(1.6_f32, Color32::from_rgb(12, 14, 18));
+            for (dx, dy) in [(-1.8, -1.8), (1.8, 1.8)] {
+                let window =
+                    Rect::from_center_size(center + Vec2::new(dx, dy), Vec2::new(7.5, 6.5));
+                painter.rect_filled(window, CornerRadius::same(1), *color);
+                painter.rect_stroke(window, CornerRadius::same(1), ink, StrokeKind::Middle);
+            }
         } else if *button == "MENU" {
             painter.circle_filled(center, 11.0, *color);
             let ink = Stroke::new(1.6_f32, Color32::from_rgb(12, 14, 18));

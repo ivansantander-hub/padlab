@@ -1,0 +1,8 @@
+{
+  "line": "line {n}",
+  "new": "new",
+  "deleted": "deleted",
+  "moved": "moved",
+  "not_text": "not text",
+  "no_repository": "This folder does not use Git."
+}

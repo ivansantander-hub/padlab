@@ -3,7 +3,7 @@
 //! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1140,6 +1140,131 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 }
             });
         }
+        Task::Mode(id, wanted) => {
+            let job = session(&status, &id).and_then(|s| s.job);
+            let now = job.map(|j| crate::talk::set_mode(&j.place(), wanted));
+            with_panel(&status, |p| {
+                p.sending = false;
+                p.note = Some(match now {
+                    Some(Ok(mode)) if mode == wanted => {
+                        p.set_mode(&id, mode);
+                        t!("controller.mode_set", mode = mode.name())
+                    }
+                    Some(Ok(mode)) => {
+                        p.set_mode(&id, mode);
+                        t!("controller.mode_not_offered", mode = wanted.name())
+                    }
+                    _ => t!("controller.not_typed").into(),
+                });
+            });
+        }
+        Task::Changes(folder) => {
+            with_panel(&status, |p| {
+                p.note = Some(t!("controller.reading_changes").into());
+            });
+            let changes = crate::changes::of(&folder);
+            report(&status, |s| {
+                let Some(panel) = s.panel.as_mut() else {
+                    return;
+                };
+                panel.note = None;
+                match changes {
+                    Ok(changes) if changes.files.is_empty() => {
+                        panel.note = Some(t!("controller.no_changes").into());
+                    }
+                    Ok(changes) => {
+                        let page = crate::page::Page::of_changes(&changes);
+                        if let Some(chat) = &mut panel.chat {
+                            let about = crate::panel::About::Changes;
+                            chat.reader = Some(Box::new(crate::panel::Chat::about(about, page)));
+                        }
+                    }
+                    Err(error) => s.error = Some(error),
+                }
+            });
+        }
+        Task::Run(command, folder) => match crate::console::Run::start(&command, &folder) {
+            Ok(run) => {
+                crate::console::remember(&run);
+                with_panel(&status, |p| p.show_run(&run));
+                follow_run(&status, &run);
+            }
+            Err(error) => {
+                let error = t!("controller.not_run", error = error);
+                report(&status, |s| s.error = Some(error));
+            }
+        },
+        Task::Fork(id) => {
+            use crate::talk::Typed;
+            let job = session(&status, &id).and_then(|s| s.job);
+            let made = job.and_then(|j| {
+                let before = crate::agents::forks(&j.config, &id);
+                let typed = crate::talk::type_in(&j.place(), "/fork", j.shown_size());
+                if !matches!(typed, Ok(Typed::Sent | Typed::Menu(_))) {
+                    return None;
+                }
+                (0..60).find_map(|_| {
+                    thread::sleep(Duration::from_millis(250));
+                    let now = crate::agents::forks(&j.config, &id);
+                    now.into_iter().find(|f| !before.contains(f))
+                })
+            });
+            sync_sessions(&status);
+            with_panel(&status, |p| {
+                p.sending = false;
+                match made {
+                    Some(job) => {
+                        p.started = Some(job);
+                        p.note = Some(t!("controller.copied_chat").into());
+                    }
+                    None => p.note = Some(t!("controller.not_copied_chat").into()),
+                }
+            });
+            sync_sessions(&status);
+        }
+        Task::Pin(config, job, on) => {
+            if let Err(error) = crate::status::pin(&config, &job, on) {
+                let error = t!("controller.not_pinned", error = error);
+                report(&status, |s| s.error = Some(error));
+            }
+            sync_sessions(&status);
+        }
+        Task::Checks(pulls) => {
+            for pull in pulls {
+                if let Some(checks) = pull.look() {
+                    with_panel(&status, |p| p.set_checks(pull.url, checks));
+                }
+            }
+        }
+        Task::Scheduled => {
+            let open = status.lock().map(|s| {
+                let of = |s: &crate::sessions::Session| (s.id.clone(), s.title(), s.config.clone());
+                s.board.sessions.iter().map(of).collect::<Vec<_>>()
+            });
+            let find = |(id, title, config): (String, String, PathBuf)| {
+                let file = crate::history::find(&config, &id)?;
+                Some((id, title, file))
+            };
+            let open: Vec<_> = open
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(find)
+                .collect();
+            let configs = with_panel(&status, |p| {
+                p.accounts.iter().map(|a| a.config.clone()).collect()
+            });
+            let configs: Vec<PathBuf> = configs.unwrap_or_default();
+            let list = crate::schedule::list(&open, &configs, crate::sessions::unix_ms());
+            with_panel(&status, |p| p.scheduled = Some(list));
+        }
+        Task::Search(words) => {
+            let configs = with_panel(&status, |p| {
+                p.accounts.iter().map(|a| a.config.clone()).collect()
+            });
+            let configs: Vec<PathBuf> = configs.unwrap_or_default();
+            let found = crate::search::find(&configs, &words);
+            with_panel(&status, |p| p.set_found(&words, found));
+        }
         Task::Shoot(source) => {
             if source != crate::shot::Source::Window {
                 // Time for the panel to leave the screen.
@@ -1163,6 +1288,47 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
     });
 }
 
+/// Shows what a command answers while it runs, and says when it ends if the panel is closed.
+fn follow_run(status: &Mutex<Status>, run: &crate::console::Run) {
+    use crate::console::End;
+    let mut shown = String::new();
+    loop {
+        thread::sleep(Duration::from_millis(250));
+        let end = run.end();
+        let text = run.text();
+        let seen = with_panel(status, |p| {
+            let reader = p.chat.as_mut().and_then(|c| c.reader.as_mut());
+            let Some(reader) = reader.filter(|r| r.run() == Some(run)) else {
+                return false;
+            };
+            if text != shown {
+                reader.set_page(crate::page::Page::of_run(&run.command, &text));
+            }
+            true
+        });
+        shown = text;
+        if end == End::Running {
+            continue;
+        }
+        if seen != Some(true) {
+            let command = elided(&run.command);
+            let text = match end {
+                End::Passed => t!("controller.run_passed", command = command),
+                End::Failed(_) => t!("controller.run_failed", command = command),
+                _ => return,
+            };
+            report(status, |s| {
+                if s.panel.is_none() {
+                    s.notice = Some(("LB", text, Instant::now()));
+                } else if let Some(panel) = &mut s.panel {
+                    panel.note = Some(text);
+                }
+            });
+        }
+        return;
+    }
+}
+
 /// Opens something outside and closes the panel, which would cover it.
 fn leave_for(status: &Mutex<Status>, thing: &crate::page::Thing) {
     match visit(thing) {
@@ -1181,6 +1347,8 @@ fn visit(thing: &crate::page::Thing) -> Result<(), String> {
     let to: std::ffi::OsString = match thing {
         Thing::Link(to) | Thing::Code(to) => to.into(),
         Thing::File(file) | Thing::Picture(file) | Thing::Agent(file) => file.into(),
+        // Read in the panel.
+        Thing::Steps(_) => return Ok(()),
     };
     let link = matches!(thing, Thing::Link(_));
     let mut command = if cfg!(target_os = "macos") {
