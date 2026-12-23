@@ -772,6 +772,50 @@ fn sync_sessions(status: &Mutex<Status>) {
     });
 }
 
+/// How long a new agent has to show up.
+const STARTING: Duration = Duration::from_secs(30);
+
+/// Follows a new agent until its conversation shows up: if it asks something first, the panel
+/// shows it.
+fn see_it_start(status: &Arc<Mutex<Status>>, start: &crate::agents::Start, id: String) {
+    let job = crate::sessions::Job {
+        id,
+        config: start.config.clone(),
+        cwd: start.folder.to_string_lossy().into_owned(),
+    };
+    let mut end = Instant::now() + STARTING;
+    let mut asked = false;
+    loop {
+        thread::sleep(Duration::from_millis(300));
+        sync_sessions(status);
+        // It showed up, or you left it or the panel.
+        let waits = with_panel(status, |p| p.started.as_ref() == Some(&job.id));
+        if waits != Some(true) {
+            return;
+        }
+        if with_panel(status, |p| p.menu.is_some()) == Some(true) {
+            end = Instant::now() + STARTING;
+        } else if !asked && crate::agents::asks_first(&job) {
+            let place = crate::talk::Place {
+                size: crate::menu::SIZE,
+                ..job.place()
+            };
+            let menu = crate::talk::question(&place, None).ok().flatten();
+            asked = menu.is_some();
+            with_panel(status, |p| p.ask_first(&job.id, menu));
+        }
+        if Instant::now() > end {
+            report(status, |s| {
+                s.error = Some(t!("controller.never_started").into());
+                if let Some(panel) = s.panel.as_mut() {
+                    panel.forget_started();
+                }
+            });
+            return;
+        }
+    }
+}
+
 /// How long a menu stays open with the panel aside: enough to sign in somewhere.
 const ASIDE: Duration = Duration::from_secs(15 * 60);
 
@@ -904,6 +948,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
         Task::Save(choices) => choices.save(),
         Task::Start(start, prompt) => {
             let started = start.run(&prompt);
+            let id = started.as_ref().ok().cloned();
             report(&status, |s| {
                 let Some(panel) = s.panel.as_mut() else {
                     return;
@@ -920,6 +965,9 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 }
             });
             sync_sessions(&status);
+            if let Some(id) = id {
+                see_it_start(&status, &start, id);
+            }
         }
         Task::Close(id) => {
             let Some(session) = session(&status, &id) else {
@@ -2872,6 +2920,54 @@ mod tests {
         let remove = crate::agents::command(&config, &format!("rm {job}"));
         let _ = crate::agents::shell(&remove).output();
         let _ = std::fs::remove_file(&made);
+    }
+
+    /// A folder this account trusts, but not the program that runs its background sessions: it
+    /// happens when another app started that program with `CLAUDE_CONFIG_DIR` set to `~/.claude`.
+    #[test]
+    #[ignore = "needs that folder in PADLAB_TEST_FOLDER, and leaves it trusted"]
+    fn answers_what_a_real_new_agent_asks_first() {
+        use crate::panel::Task;
+
+        let folder = std::env::var("PADLAB_TEST_FOLDER").unwrap_or_default();
+        let start = crate::agents::Start {
+            config: crate::folders::home().join(".claude"),
+            folder: folder.into(),
+            resume: None,
+        };
+        let status = Arc::new(Mutex::new(Status::default()));
+        open_panel(&status);
+        with_panel(&status, |p| p.starting = true);
+        let ask = "Reply only with the word ONE".to_string();
+        run_task(&status, Task::Start(start, ask));
+        let wait = |what: &str, ready: &dyn Fn(&crate::panel::Screen) -> bool| {
+            let end = Instant::now() + Duration::from_secs(40);
+            while with_panel(&status, |p| ready(p)) != Some(true) {
+                let error = status.lock().ok().and_then(|s| s.error.clone());
+                assert!(error.is_none(), "{what}: {error:?}");
+                assert!(Instant::now() < end, "timed out: {what}");
+                thread::sleep(Duration::from_millis(100));
+            }
+            println!("{what}");
+        };
+        wait("asks", &|p| p.menu.is_some());
+        thread::sleep(Duration::from_secs(1));
+        for key in [&b"\x1b[B"[..], b"\r"] {
+            let rows = with_panel(&status, |p| p.menu.as_ref().map(|m| m.view().rows));
+            for row in rows.flatten().unwrap_or_default() {
+                println!(
+                    "| {}",
+                    row.iter()
+                        .map(|p| format!("{} ", p.text))
+                        .collect::<String>()
+                );
+            }
+            with_panel(&status, |p| p.menu.as_ref().map(|m| m.press(key)));
+            thread::sleep(Duration::from_millis(400));
+        }
+        wait("its conversation shows up", &|p| {
+            p.chat.is_some() && !p.starting
+        });
     }
 
     #[test]
