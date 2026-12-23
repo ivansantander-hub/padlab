@@ -129,6 +129,7 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "activity_view",
     "activity",
     "activity_mac",
+    "pad_view",
     "panel_view",
     "panel",
     "agents",
@@ -181,9 +182,11 @@ pub fn text(key: &'static str) -> &'static str {
 
 /// The text for `key` in `lang` (for tests and previews; screens use [`text`]).
 pub fn text_in(lang: Lang, key: &'static str) -> &'static str {
-    lookup(lang, key)
+    let text = lookup(lang, key)
         .or_else(|| lookup(Lang::Es, key))
-        .unwrap_or(key)
+        .unwrap_or(key);
+    // Its «{LT}» are said as the pad in the hand calls them.
+    crate::pads::text(text)
 }
 
 /// The text for `key` with each `{name}` replaced by its value.

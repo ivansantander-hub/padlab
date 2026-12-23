@@ -22,6 +22,7 @@ mod chat_view;
 mod controller_view;
 mod glass;
 mod guided;
+mod pad_view;
 mod panel_view;
 mod pictures;
 mod report;
@@ -39,6 +40,7 @@ enum Tab {
     Precision,
     Rumble,
     Guided,
+    Buttons,
     Controller,
     Usage,
 }
@@ -58,12 +60,13 @@ const SIDEBAR_FILL: Color32 = if cfg!(target_os = "macos") {
     theme::PANEL
 };
 
-/// The tabs, in sidebar order (keys 1–6 follow it).
-const TABS: [Tab; 6] = [
+/// The tabs, in sidebar order (keys 1–7 follow it).
+const TABS: [Tab; 7] = [
     Tab::Live,
     Tab::Precision,
     Tab::Rumble,
     Tab::Guided,
+    Tab::Buttons,
     Tab::Controller,
     Tab::Usage,
 ];
@@ -76,6 +79,7 @@ impl Tab {
             Self::Precision => t!("app.tab_precision"),
             Self::Rumble => t!("app.tab_rumble"),
             Self::Guided => t!("app.tab_guided"),
+            Self::Buttons => t!("app.tab_buttons"),
             Self::Controller => t!("app.tab_controller"),
             Self::Usage => t!("app.tab_usage"),
         }
@@ -88,6 +92,7 @@ impl Tab {
             Self::Precision => "scope",
             Self::Rumble => "waveform",
             Self::Guided => "stethoscope",
+            Self::Buttons => "button.programmable",
             Self::Controller => "keyboard",
             Self::Usage => "chart.bar",
         }
@@ -254,6 +259,7 @@ struct TesterApp {
     controller: crate::controller::Controller,
     /// The binding open in the map editor.
     map_edit: Option<controller_view::MapEdit>,
+    pad_edit: pad_view::PadEdit,
     /// The Usage tab's period: today, week, month.
     usage_period: usize,
     /// App names by bundle id, for the Usage tab.
@@ -279,7 +285,8 @@ enum Check {
 
 /// 0–1 score over what has been measured so far, plus the checklist (label, state, hint).
 fn health(state: &InputState) -> (f32, Vec<(&'static str, Check, &'static str)>) {
-    let buttons = state.seen.len() as f32 / Control::ALL.len() as f32;
+    let face = crate::pads::active();
+    let buttons = state.seen.len() as f32 / face.controls().len() as f32;
     let travel = |full: bool| if full { Check::Pass } else { Check::Pending };
     let rim = |weak: Option<usize>| match weak {
         None => Check::Pending,
@@ -291,7 +298,7 @@ fn health(state: &InputState) -> (f32, Vec<(&'static str, Check, &'static str)>)
         Some(o) if o < 0.12 => Check::Pass,
         Some(_) => Check::Fail,
     };
-    let checks = vec![
+    let mut checks = vec![
         (
             t!("app.check_all_buttons"),
             if buttons >= 1.0 {
@@ -332,6 +339,18 @@ fn health(state: &InputState) -> (f32, Vec<(&'static str, Check, &'static str)>)
             t!("app.hint_release_two_seconds"),
         ),
     ];
+    // What the pad does not have is not measured.
+    let measures = [
+        true,
+        face.has(Control::Lt),
+        face.has(Control::Rt),
+        face.sticks() > 0,
+        face.sticks() > 1,
+        face.sticks() > 0,
+        face.sticks() > 1,
+    ];
+    let mut kept = measures.into_iter();
+    checks.retain(|_| kept.next().unwrap_or(true));
     // Buttons always count (by share pressed); the rest only once measured.
     let weight = 0.56 / 6.0;
     let measured = checks[1..]
@@ -447,6 +466,7 @@ impl TesterApp {
                 controller
             },
             map_edit: None,
+            pad_edit: pad_view::PadEdit::default(),
             usage_period: 0,
             app_names: std::collections::HashMap::new(),
             hooks_checked: None,
@@ -480,6 +500,8 @@ impl TesterApp {
             None => poll_gilrs(&mut self.gilrs, &mut self.state),
         }
         self.state.tick(now);
+        let face = crate::pads::active();
+        self.state.seen.retain(|c| face.has(*c));
         if self.trigger_drive && self.demo.is_none() {
             self.rumble
                 .set_level(&mut self.gilrs, Motor::Left, self.state.lt.value);
@@ -547,6 +569,7 @@ impl TesterApp {
             Key::Num4,
             Key::Num5,
             Key::Num6,
+            Key::Num7,
         ]
         .into_iter()
         .zip(TABS)
@@ -586,7 +609,7 @@ impl TesterApp {
         for (i, tab) in TABS.into_iter().enumerate() {
             if let Some(heading) = match i {
                 0 => Some(t!("app.sidebar_pad")),
-                4 => Some(t!("app.sidebar_mac")),
+                5 => Some(t!("app.sidebar_mac")),
                 _ => None,
             } {
                 if i > 0 {
@@ -960,7 +983,8 @@ impl TesterApp {
         place(ui, buttons, |ui| {
             widgets::card(ui, buttons.size(), t!("app.card_button_test"), |ui| {
                 let seen = self.state.seen.len();
-                let total = Control::ALL.len();
+                let controls = crate::pads::active().controls();
+                let total = controls.len();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{seen}")).font(theme::heavy(30.0)));
                     ui.label(
@@ -981,7 +1005,7 @@ impl TesterApp {
                 egui::Grid::new("checklist")
                     .spacing([8.0, 7.0])
                     .show(ui, |ui| {
-                        for (i, control) in Control::ALL.iter().enumerate() {
+                        for (i, control) in controls.iter().enumerate() {
                             let (rect, _) =
                                 ui.allocate_exact_size(Vec2::new(chip_w, 31.0), Sense::hover());
                             let pressed = self.state.pressed.contains(control);
@@ -1005,7 +1029,7 @@ impl TesterApp {
                             ui.painter().text(
                                 rect.center(),
                                 Align2::CENTER_CENTER,
-                                control.label(),
+                                crate::pads::active().printed(*control),
                                 theme::semibold(12.5),
                                 text,
                             );
@@ -1033,7 +1057,14 @@ impl TesterApp {
         );
         place(ui, triggers, |ui| {
             widgets::card(ui, triggers.size(), t!("app.card_triggers"), |ui| {
-                for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
+                for (control, trigger) in
+                    [(Control::Lt, self.state.lt), (Control::Rt, self.state.rt)]
+                {
+                    let face = crate::pads::active();
+                    if !face.has(control) {
+                        continue;
+                    }
+                    let label = face.printed(control);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(label)
@@ -1229,7 +1260,14 @@ impl TesterApp {
         );
         place(ui, triggers, |ui| {
             widgets::card(ui, triggers.size(), t!("app.card_trigger_travel"), |ui| {
-                for (label, trigger) in [("LT", self.state.lt), ("RT", self.state.rt)] {
+                for (control, trigger) in
+                    [(Control::Lt, self.state.lt), (Control::Rt, self.state.rt)]
+                {
+                    let face = crate::pads::active();
+                    if !face.has(control) {
+                        continue;
+                    }
+                    let label = face.printed(control);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(label).font(theme::semibold(14.0)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1679,6 +1717,7 @@ impl eframe::App for TesterApp {
                     Tab::Precision => self.precision(ui, area),
                     Tab::Rumble => self.rumble_view(ui, area),
                     Tab::Guided => self.guided_view(ui, area),
+                    Tab::Buttons => self.pad_view(ui, area),
                     Tab::Controller => self.controller_view(ui, area),
                     Tab::Usage => self.activity_view(ui, area),
                 }
@@ -1832,6 +1871,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "precision" => Tab::Precision,
         "rumble" => Tab::Rumble,
         "guided" => Tab::Guided,
+        "buttons" => Tab::Buttons,
         // `mando` and `uso` are the old Spanish names, still accepted.
         "controller" | "mando" => Tab::Controller,
         "usage" | "uso" => Tab::Usage,

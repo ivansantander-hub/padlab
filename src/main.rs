@@ -31,6 +31,7 @@ mod keymap;
 mod letters;
 mod media;
 mod menu;
+mod pads;
 mod page;
 mod panel;
 mod rumble;
@@ -38,6 +39,7 @@ mod schedule;
 mod search;
 mod sessions;
 mod shot;
+mod standin;
 mod status;
 mod steps;
 mod subagents;
@@ -61,6 +63,7 @@ fn flag_value(name: &str) -> Option<String> {
 
 fn main() -> ExitCode {
     i18n::init();
+    pads::init(flag_value("--pad").as_deref());
     match std::env::args().nth(1).as_deref() {
         Some("wake") => match wake::wake_all() {
             Ok(0) => {

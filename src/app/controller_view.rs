@@ -773,6 +773,7 @@ impl TesterApp {
                                             if binding_row(
                                                 ui,
                                                 binding,
+                                                layer,
                                                 column_w,
                                                 active && pressed.contains(&binding.control),
                                             ) {
@@ -913,7 +914,7 @@ impl TesterApp {
 }
 
 /// One row of the map; returns whether it was clicked (to edit it).
-fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
+fn binding_row(ui: &mut Ui, binding: &Binding, layer: bool, width: f32, live: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
     let hovered = response.hovered();
     let fill = if live {
@@ -924,7 +925,19 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
         WELL
     };
     ui.painter().rect_filled(rect, 8.0, fill);
-    let key = Rect::from_min_size(rect.min + Vec2::new(5.0, 4.0), Vec2::new(58.0, 22.0));
+    // This pad has no way to press it, or it is the one that is being held.
+    let face = crate::pads::active();
+    let none = face.route(binding.control) == crate::pads::Route::None;
+    let taken = layer && face.layer == Some(binding.control);
+    let name = if none || taken {
+        "—"
+    } else {
+        binding.control.label()
+    };
+    // Two buttons for one need more room.
+    let wide = 14.0 + name.chars().count() as f32 * 7.5;
+    let size = Vec2::new(wide.clamp(58.0, width / 2.0), 22.0);
+    let key = Rect::from_min_size(rect.min + Vec2::new(5.0, 4.0), size);
     ui.painter()
         .rect_filled(key, 6.0, if live { accent() } else { PANEL_HI });
     ui.painter()
@@ -932,11 +945,11 @@ fn binding_row(ui: &mut Ui, binding: &Binding, width: f32, live: bool) -> bool {
     ui.painter().text(
         key.center(),
         Align2::CENTER_CENTER,
-        binding.control.label(),
+        name,
         theme::semibold(12.0),
         TEXT,
     );
-    let max_chars = ((width - 100.0) / 7.0) as usize;
+    let max_chars = ((width - 42.0 - key.width()) / 7.0) as usize;
     ui.painter().text(
         Pos2::new(key.right() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,

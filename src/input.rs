@@ -10,7 +10,9 @@ use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder};
 
 use crate::analysis::{RateMeter, StickAnalyzer, TriggerAnalyzer};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Control {
     A,
@@ -53,8 +55,21 @@ impl Control {
         Control::Right,
     ];
 
+    /// What the pad in the hand calls it: «LB», «L1», or «START + ↑» when it lacks it.
     pub fn label(self) -> &'static str {
+        crate::pads::label(self)
+    }
+
+    /// Its short name in the code and in the texts, the same on every pad.
+    pub const fn token(self) -> &'static str {
         match self {
+            Control::View => "VIEW",
+            Control::Menu => "MENU",
+            Control::Home => "HOME",
+            Control::Up => "UP",
+            Control::Down => "DOWN",
+            Control::Left => "LEFT",
+            Control::Right => "RIGHT",
             Control::A => "A",
             Control::B => "B",
             Control::X => "X",
@@ -65,13 +80,42 @@ impl Control {
             Control::Rt => "RT",
             Control::L3 => "L3",
             Control::R3 => "R3",
+        }
+    }
+
+    /// Its name on the pad PadLab is made for, in the language of the interface.
+    pub fn word(self) -> &'static str {
+        match self {
             Control::View => t!("input.control_view"),
             Control::Menu => t!("input.control_menu"),
-            Control::Home => "Home",
             Control::Up => t!("input.control_up"),
             Control::Down => t!("input.control_down"),
             Control::Left => t!("input.control_left"),
             Control::Right => t!("input.control_right"),
+            Control::Home => "Home",
+            other => other.token(),
+        }
+    }
+
+    fn button(self) -> Button {
+        match self {
+            Control::A => Button::South,
+            Control::B => Button::East,
+            Control::X => Button::West,
+            Control::Y => Button::North,
+            Control::Lb => Button::LeftTrigger,
+            Control::Rb => Button::RightTrigger,
+            Control::Lt => Button::LeftTrigger2,
+            Control::Rt => Button::RightTrigger2,
+            Control::L3 => Button::LeftThumb,
+            Control::R3 => Button::RightThumb,
+            Control::View => Button::Select,
+            Control::Menu => Button::Start,
+            Control::Home => Button::Mode,
+            Control::Up => Button::DPadUp,
+            Control::Down => Button::DPadDown,
+            Control::Left => Button::DPadLeft,
+            Control::Right => Button::DPadRight,
         }
     }
 
@@ -166,7 +210,8 @@ impl InputState {
             self.seen.insert(control);
             *self.presses.entry(control).or_default() += 1;
             self.pressed_at.insert(control, Instant::now());
-            self.push_log(EventKind::Button, format!("{}{detail}", control.label()));
+            let name = crate::pads::active().printed(control);
+            self.push_log(EventKind::Button, format!("{name}{detail}"));
         }
     }
 
@@ -230,10 +275,35 @@ pub fn raw_gilrs() -> Gilrs {
     }
 }
 
+/// The pad as PadLab looks it up: its name, its USB numbers and what its driver says it lacks.
+pub fn device(pad: &gilrs::Gamepad<'_>) -> crate::pads::Device {
+    // Only a pad of the database says it: the rest give whatever arrives.
+    let lacks = (pad.mapping_source() == gilrs::MappingSource::SdlMappings).then(|| {
+        let has = |control: Control| {
+            let axis = |a: Axis| pad.axis_code(a).is_some();
+            pad.button_code(control.button()).is_some()
+                || match control {
+                    Control::Lt => axis(Axis::LeftZ),
+                    Control::Rt => axis(Axis::RightZ),
+                    Control::Up | Control::Down => axis(Axis::DPadY),
+                    Control::Left | Control::Right => axis(Axis::DPadX),
+                    _ => false,
+                }
+        };
+        Control::ALL.into_iter().filter(|c| !has(*c)).collect()
+    });
+    crate::pads::Device {
+        name: pad.name().to_string(),
+        ids: pad.vendor_id().zip(pad.product_id()),
+        lacks,
+    }
+}
+
 /// Moves every pending gilrs event into `state`.
 pub fn poll_gilrs(gilrs: &mut Gilrs, state: &mut InputState) {
     let now = Instant::now();
     let wall = SystemTime::now();
+    let face = crate::pads::active();
     while let Some(raw) = gilrs.next_event() {
         // Keep only the filter that turns a hat/axis d-pad into d-pad buttons.
         let Some(event) = Some(raw).filter_ev(&axis_dpad_to_button, gilrs) else {
@@ -255,7 +325,10 @@ pub fn poll_gilrs(gilrs: &mut Gilrs, state: &mut InputState) {
             }
             EventType::ButtonPressed(button, code) => {
                 if let Some(control) = Control::from_button(button) {
-                    state.press(control, &t!("input.code_detail", code = code));
+                    // A simulated pad does not have it.
+                    if face.has(control) {
+                        state.press(control, &t!("input.code_detail", code = code));
+                    }
                 } else {
                     state.push_log(EventKind::Button, t!("input.unnamed_button", code = code));
                 }
@@ -326,14 +399,22 @@ impl Demo {
         state.trigger(true, ((t * 1.3).sin() * 0.5 + 0.5).powf(1.5), now);
         state.trigger(false, ((t * 0.9 + 1.0).sin() * 0.5 + 0.5).powf(1.2), now);
         if t > self.next_press {
-            let previous = Control::ALL[(self.step + Control::ALL.len() - 1) % Control::ALL.len()];
-            state.release(previous);
-            let control = Control::ALL[self.step % Control::ALL.len()];
+            state.pressed.clear();
+            let controls = crate::pads::active().controls();
+            let control = controls[self.step % controls.len()];
             state.press(control, t!("input.demo_detail"));
             self.step += 1;
             self.next_press = t + 0.45;
         }
     }
+}
+
+/// What a pad says it is and what PadLab takes it for, in one line.
+fn describe(pad: &gilrs::Gamepad<'_>) -> String {
+    let device = device(pad);
+    let (name, shown) = (&device.name, device.model().name);
+    let (ids, lacks) = (device.ids, &device.lacks);
+    format!("{name} · shown as {shown} · usb {ids:x?} · lacks {lacks:?}")
 }
 
 /// `probe`: prints raw axis ranges and the event rate for a few seconds (a CLI sanity check).
@@ -344,7 +425,7 @@ pub fn probe(duration: std::time::Duration) {
         crate::wake::declared_poll_hz()
     );
     for (_, pad) in gilrs.gamepads() {
-        println!("pad: {}", pad.name());
+        println!("pad: {}", describe(&pad));
     }
     let start = Instant::now();
     let mut samples: Vec<f32> = Vec::new();
@@ -356,7 +437,7 @@ pub fn probe(duration: std::time::Duration) {
                 EventType::AxisChanged(axis, value, _) => (format!("{axis:?}"), value),
                 EventType::ButtonChanged(button, value, _) => (format!("{button:?}"), value),
                 EventType::Connected => {
-                    println!("connected: {}", gilrs.gamepad(event.id).name());
+                    println!("connected: {}", describe(&gilrs.gamepad(event.id)));
                     continue;
                 }
                 _ => continue,
