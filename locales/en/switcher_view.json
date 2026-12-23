@@ -46,5 +46,6 @@
   "dictation_listening": "Listening",
   "dictation_opening": "Getting ready…",
   "dictation_writing": "Writing it down…",
-  "dictation_insert": "Write it here"
+  "dictation_insert": "Write it here",
+  "dictation_send": "Send"
 }

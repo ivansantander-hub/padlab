@@ -150,6 +150,8 @@ pub struct Status {
     pub capture: Option<crate::panel::Selection>,
     /// What Claude hears while you dictate in any app.
     pub dictation: Option<crate::talk::View>,
+    /// The button that started it, which also ends it.
+    pub dictation_button: &'static str,
     /// Claude voice is listening (Space is being held by the pad).
     pub voice: bool,
     /// Voice just started or stopped; the UI confirms it with a rumble.
@@ -317,7 +319,10 @@ impl Controller {
             phase: crate::talk::Phase::Listening,
             text: t!("controller.preview_dictation").into(),
         };
-        report(&self.status, |s| s.dictation = Some(view));
+        report(&self.status, |s| {
+            s.dictation = Some(view);
+            s.dictation_button = "Y";
+        });
     }
 
     /// Shows the choice of what to capture, or what LT does, without the pad (`--capture` and
@@ -564,6 +569,8 @@ fn modifier(m: Mod) -> Key {
     }
 }
 
+/// How long after writing what you said Enter follows: the app has to paste it first.
+const SENDING: Duration = Duration::from_millis(250);
 /// How long the first X waits for a second one in Orca.
 const DOUBLE_X: Duration = Duration::from_millis(350);
 
@@ -1899,8 +1906,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
     // The app in front (bundle id), read once a second.
     let mut front_bundle = String::new();
-    // In Orca, the first X waits a moment: a second X removes the session instead of dictating.
-    let mut x_pending: Option<Instant> = None;
+    // In Orca, two quick X remove the session.
+    let mut x_tap: Option<Instant> = None;
+    // A pressed while dictating: Enter goes after the text is written.
+    let (mut sends, mut send_at) = (false, None::<Instant>);
     // Over a game the pad is the game's: only holding View + Menu does something here.
     let mut game = false;
     let mut watch = crate::games::Watch::default();
@@ -2095,6 +2104,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if dictating.take().is_some() {
                 dictation_over(status, cfg.pause_media);
             }
+            send_at = None;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
                 picker_open = false;
@@ -2169,6 +2179,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             s.layer = layer;
         });
 
+        if send_at.is_some_and(|at| now >= at) {
+            send_at = None;
+            let sent = e.key(Key::Return, Direction::Click);
+            if let Err(error) = sent {
+                report(status, |s| s.error = Some(error.to_string()));
+            }
+        }
+
         // While Claude writes down what you say, its buttons are taken; the rest works as always.
         if let Some(d) = &mut dictating {
             use crate::dictation::{Outcome, Wish};
@@ -2178,16 +2196,27 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     let action = profile.action(*c, layer);
                     action.is_some_and(|b| b.act == Act::Dictation)
                 };
+                let enters = |c: &Control| {
+                    let action = profile.action(*c, layer);
+                    *c == Control::A
+                        && action.is_some_and(|b| {
+                            matches!(&b.act, Act::Key { key, mods } if key == "return" && mods.is_empty())
+                        })
+                };
                 if pressed.contains(&Control::B) {
                     wish = Wish::Cancel;
                 } else if pressed.iter().any(ends) {
                     wish = Wish::Finish;
+                } else if pressed.iter().any(enters) {
+                    // Like A in the panel: it ends and sends.
+                    wish = Wish::Finish;
+                    sends = true;
                 }
                 let speaks = |c: &Control| {
                     let action = profile.action(*c, layer);
                     action.is_some_and(|b| b.act == Act::VoiceToggle)
                 };
-                pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c));
+                pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c) && !enters(c));
             }
             let listened = d.listened();
             let outcome = d.step(wish);
@@ -2206,8 +2235,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 dictation_over(status, cfg.pause_media);
                 let said = match outcome {
                     Outcome::Write { text, cut } => match insert(e, &text) {
+                        // Half a message is not sent.
                         Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
-                        Ok(()) => None,
+                        Ok(()) => {
+                            send_at = sends.then(|| now + SENDING);
+                            None
+                        }
                         Err(error) => Some(error),
                     },
                     Outcome::Silent => Some(t!("controller.dictation_silent").into()),
@@ -2221,7 +2254,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     Outcome::Going | Outcome::Cancelled => None,
                 };
                 if let Some(text) = said {
-                    report(status, |s| s.notice = Some(("X", text, now)));
+                    report(status, |s| s.notice = Some((s.dictation_button, text, now)));
                 }
             }
         }
@@ -2502,11 +2535,17 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
 
         // Claude voice toggle: starts or stops "holding" Space, then keeps the auto-repeat going.
+        let mut ended = false;
         for control in pressed.iter().chain(voice_start.iter()) {
             if voice_start == Some(*control)
                 || profile
                     .action(*control, layer)
-                    .is_some_and(|b| b.act == Act::VoiceToggle)
+                    .is_some_and(|b| match b.act {
+                        Act::VoiceToggle => true,
+                        // Claude already listens in its terminal: the button that talks ends it.
+                        Act::Dictation => voice_next.is_some(),
+                        _ => false,
+                    })
             {
                 let on = voice_next.is_none();
                 let result = e.key(
@@ -2537,7 +2576,15 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     s.hud = Some((control.token(), label.to_string(), now));
                     s.error = result.err().map(|e| e.to_string());
                 });
+                ended = !on;
             }
+        }
+        if ended {
+            // That press is used: it does not start a dictation.
+            pressed.retain(|c| {
+                let action = profile.action(*c, layer);
+                !action.is_some_and(|b| b.act == Act::Dictation)
+            });
         }
         if let Some(next) = voice_next.filter(|next| now >= *next) {
             let _ = e.key(Key::Space, Direction::Press);
@@ -2677,7 +2724,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     && direction == Direction::Press
                     // The same button ends the one macOS is taking instead.
                     && !crate::activity::macos_dictates();
-                // Claude is already listening, with Y.
+                // Claude is already listening, in its terminal.
                 if claude && voice_next.is_some() {
                     return;
                 }
@@ -2686,6 +2733,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 let claude = claude && dictating.is_some();
                 if claude {
+                    sends = false;
+                    report(status, |s| s.dictation_button = control.token());
                     if cfg.pause_media {
                         crate::media::voice(true);
                     }
@@ -2722,33 +2771,23 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             lb_tap = None;
             run(Control::Lb, Direction::Press, None);
         }
-        // A single X in Orca dictates once the double-press window has passed.
-        if x_pending.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
-            x_pending = None;
-            run(Control::X, Direction::Press, None);
-        }
         for control in &pressed {
-            let dictates = profile
-                .action(*control, layer)
-                .is_some_and(|b| b.act == Act::Dictation);
-            if dictates && front_bundle == crate::switcher::ORCA {
-                if x_pending.take().is_some() {
+            let free = profile.action(*control, layer).is_none();
+            if *control == Control::X && free && front_bundle == crate::switcher::ORCA {
+                let twice = x_tap
+                    .take()
+                    .is_some_and(|at| now.duration_since(at) < DOUBLE_X);
+                if twice {
                     // Claude Code's session list removes the selected session with Ctrl+X.
                     let remove = Act::Key {
                         key: "x".into(),
                         mods: vec![crate::keymap::Mod::Ctrl],
                     };
-                    run(
-                        *control,
-                        Direction::Press,
-                        Some((
-                            remove,
-                            t!("controller.remove_session").into(),
-                            "remove_session".into(),
-                        )),
-                    );
+                    let label = t!("controller.remove_session").into();
+                    let custom = (remove, label, "remove_session".into());
+                    run(*control, Direction::Press, Some(custom));
                 } else {
-                    x_pending = Some(now);
+                    x_tap = Some(now);
                 }
                 continue;
             }

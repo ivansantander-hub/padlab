@@ -470,6 +470,22 @@ impl Profile {
         }
     }
 
+    /// Up to version 3, X dictated in any app and Y held Space for Claude's terminal. Shipped
+    /// profiles that kept both talk with Y everywhere, as the panel does.
+    fn join_voices(&mut self) {
+        let talks = |control, act: Act| {
+            let mut base = self.base.iter();
+            base.any(|b| b.control == control && b.act == act)
+        };
+        if self.is_preset()
+            && talks(Control::X, Act::Dictation)
+            && talks(Control::Y, Act::VoiceToggle)
+        {
+            self.base.retain(|b| b.control != Control::X);
+            self.set(false, bind(Control::Y, "voice_dictation", Act::Dictation));
+        }
+    }
+
     pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
         let in_layer = if layer {
             self.layer.iter().find(|b| b.control == control)
@@ -563,8 +579,7 @@ pub fn default_profiles() -> Vec<Profile> {
     let mut claude = vec![
         bind(Control::A, "enter_send", key("return", &[])),
         bind(Control::B, "esc_interrupt", key("escape", &[])),
-        bind(Control::X, "voice_dictation", Act::Dictation),
-        bind(Control::Y, "claude_voice", Act::VoiceToggle),
+        bind(Control::Y, "voice_dictation", Act::Dictation),
     ];
     claude.extend(arrows());
     claude.extend([
@@ -672,7 +687,7 @@ pub fn parse(text: &str) -> Option<Vec<Profile>> {
     read(text).map(|(profiles, _)| profiles)
 }
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The profiles in a file, and the version that wrote it.
 fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
@@ -684,6 +699,9 @@ fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
         }
         if saved.version < 3 {
             profile.add_screenshot();
+        }
+        if saved.version < 4 {
+            profile.join_voices();
         }
     }
     (!saved.profiles.is_empty()).then_some((saved.profiles, saved.version))
@@ -940,6 +958,27 @@ mod tests {
         let mine = parse(&old("dictation")).unwrap_or_default();
         assert_eq!(act(&mine[0], Control::X), Some(Act::Dictation));
         assert_eq!(act(&mine[0], Control::Y), Some(option_1()));
+    }
+
+    #[test]
+    fn old_files_talk_with_y_unless_you_changed_them() {
+        let old = |y: &str| {
+            format!(
+                r#"{{"version": 3, "profiles": [{{"preset": "claude_orca", "base": [
+                {{"control": "x", "act": {{"type": "dictation"}}}},
+                {{"control": "y", "act": {{"type": "{y}"}}}}]}}]}}"#
+            )
+        };
+        let act = |p: &Profile, c| p.action(c, false).map(|b| b.act.clone());
+        let new = parse(&old("voice_toggle")).unwrap_or_default();
+        assert_eq!(act(&new[0], Control::Y), Some(Act::Dictation));
+        assert_eq!(act(&new[0], Control::X), None);
+        let shipped = default_profiles();
+        assert_eq!(act(&shipped[0], Control::Y), Some(Act::Dictation));
+        assert_eq!(act(&shipped[0], Control::X), None);
+        let mine = parse(&old("jump_mode")).unwrap_or_default();
+        assert_eq!(act(&mine[0], Control::X), Some(Act::Dictation));
+        assert_eq!(act(&mine[0], Control::Y), Some(Act::JumpMode));
     }
 
     #[test]

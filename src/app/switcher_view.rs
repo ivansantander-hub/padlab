@@ -77,7 +77,7 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
 const DICTATED_LINES: f32 = 5.0;
 
 /// What Claude hears while you dictate in any app.
-pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
+pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View, button: &'static str) {
     use crate::talk::Phase;
 
     let (label, color) = match view.phase {
@@ -131,12 +131,13 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View) {
                         color,
                     );
                     let keys =
-                        Rect::from_min_max(Pos2::new(foot.max.x - 340.0, foot.min.y), foot.max);
+                        Rect::from_min_max(Pos2::new(foot.max.x - 460.0, foot.min.y), foot.max);
                     legend(
                         &painter,
                         keys,
                         &[
-                            ("X", BLUE, t!("switcher_view.dictation_insert")),
+                            ("A", GREEN, t!("switcher_view.dictation_send")),
+                            (button, AMBER, t!("switcher_view.dictation_insert")),
                             ("B", RED, t!("switcher_view.legend_cancel")),
                         ],
                     );
