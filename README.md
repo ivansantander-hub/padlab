@@ -14,7 +14,7 @@ switcher, jump-to-click and Claude Code voice.
 ![Rust](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
 ![macOS](https://img.shields.io/badge/macOS-only-black?logo=apple)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
-![Languages](https://img.shields.io/badge/UI-Español%20·%20English-8b5cf6)
+![Languages](https://img.shields.io/badge/UI-Español%20·%20English-007aff)
 
 <img src="docs/screenshots/live.png" width="860" alt="PadLab live view">
 
@@ -75,6 +75,7 @@ Run from source:
 ```bash
 cargo run --release                                  # the tester
 cargo run --release -- --demo --tab=precision        # simulated pad (live|precision|rumble|guided|controller|usage)
+cargo run --release -- --still --panel=agents       # look at the interface without using the pad
 cargo run --release -- probe                         # raw axis ranges and the declared USB rate
 cargo test                                           # unit tests, i18n checks included
 ```
@@ -93,13 +94,15 @@ mode, dictation, pausing media, the usage tab and the menu bar are macOS only. L
 
 </details>
 
-On a Mac PadLab looks like the system's own apps: panels of real Liquid Glass (macOS 26 or later;
-the older translucent material before), a sidebar with the system's material, San Francisco, SF
-Symbols and the accent color you chose. Reduce Transparency is respected. The colors are the dark
-ones for now, whatever the system's appearance is. On Windows and Linux it draws solid cards.
-
 Keyboard shortcuts in the app: `1`–`6` tabs · `R` reset · `Space` rumble · `D` demo · `E` export
 report · `L` language.
+
+## Design
+
+On a Mac PadLab looks like the system's own apps: panels of real Liquid Glass (macOS 26 or later;
+the older translucent material before), a translucent sidebar, San Francisco, SF Symbols and the
+accent color you chose. It is always dark for now. On Windows and Linux it draws solid cards.
+Materials, colors, type and controls: **[docs/design.md](docs/design.md)**.
 
 ## Languages
 
