@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
+use super::glyphs;
 use super::theme::{
     self, AMBER, BLUE, BODY, BODY_EDGE, BODY_HOLE, BODY_KEY, BORDER, CYAN, FAINT, GREEN, MUTED,
     RED, TEXT, WELL, accent,
@@ -12,6 +13,7 @@ use super::theme::{
 use super::widgets::lerp_color;
 use crate::analysis::{SECTORS, StickAnalyzer};
 use crate::input::{Control, InputState};
+use crate::pads::{Face, Faces, Layout};
 use crate::rumble::Segment;
 
 /// Maps the 600×380 design space onto `rect`, keeping proportions.
@@ -56,8 +58,17 @@ fn tested_ring(painter: &Painter, state: &InputState, control: Control, center: 
 }
 
 /// The whole pad, lit by what is pressed right now; tested controls keep a green rim.
+/// The centers of the d-pad and of the sticks in the 600×380 design space.
+fn places(face: &Face) -> [(f32, f32); 3] {
+    match face.model.layout {
+        Layout::Offset => [(240.0, 226.0), (190.0, 150.0), (362.0, 226.0)],
+        Layout::Level => [(182.0, 150.0), (238.0, 226.0), (362.0, 226.0)],
+    }
+}
+
 /// Center and radius of each control in the 600×380 design space.
-fn anchor(control: Control) -> (f32, f32, f32) {
+fn anchor(face: &Face, control: Control) -> (f32, f32, f32) {
+    let [cross, left, right] = places(face);
     match control {
         Control::A => (418.0, 178.0, 16.0),
         Control::B => (446.0, 150.0, 16.0),
@@ -67,15 +78,15 @@ fn anchor(control: Control) -> (f32, f32, f32) {
         Control::Rb => (412.0, 63.0, 30.0),
         Control::Lt => (190.0, 41.0, 28.0),
         Control::Rt => (410.0, 41.0, 28.0),
-        Control::L3 => (190.0, 150.0, 40.0),
-        Control::R3 => (362.0, 226.0, 40.0),
+        Control::L3 => (left.0, left.1, 40.0),
+        Control::R3 => (right.0, right.1, 40.0),
         Control::View => (262.0, 150.0, 14.0),
         Control::Menu => (338.0, 150.0, 14.0),
         Control::Home => (300.0, 112.0, 20.0),
-        Control::Up => (240.0, 206.5, 13.0),
-        Control::Down => (240.0, 245.5, 13.0),
-        Control::Left => (220.5, 226.0, 13.0),
-        Control::Right => (259.5, 226.0, 13.0),
+        Control::Up => (cross.0, cross.1 - 19.5, 13.0),
+        Control::Down => (cross.0, cross.1 + 19.5, 13.0),
+        Control::Left => (cross.0 - 19.5, cross.1, 13.0),
+        Control::Right => (cross.0 + 19.5, cross.1, 13.0),
     }
 }
 
@@ -89,6 +100,7 @@ pub fn controller(
     now: Instant,
 ) {
     let sp = Space::new(rect);
+    let face = &crate::pads::active();
     let shadow = Color32::from_black_alpha(110);
     let body_shapes = |painter: &Painter, offset: Vec2, fill: Color32| {
         painter.rect_filled(
@@ -106,38 +118,43 @@ pub fn controller(
     };
     // Triggers and bumpers sit behind the body.
     for (left, trigger) in [(true, &state.lt), (false, &state.rt)] {
-        let x = if left { 160.0 } else { 380.0 };
-        let r = sp.rect(x, 22.0, x + 60.0, 60.0);
-        painter.rect_filled(r, sp.s(12.0), WELL);
-        let fill_h = r.height() * trigger.value;
-        if fill_h > 0.5 {
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(r.left(), r.bottom() - fill_h), r.right_bottom()),
+        let control = if left { Control::Lt } else { Control::Rt };
+        if face.has(control) {
+            let x = if left { 160.0 } else { 380.0 };
+            let r = sp.rect(x, 22.0, x + 60.0, 60.0);
+            painter.rect_filled(r, sp.s(12.0), WELL);
+            let fill_h = r.height() * trigger.value;
+            if fill_h > 0.5 {
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(r.left(), r.bottom() - fill_h), r.right_bottom()),
+                    sp.s(12.0),
+                    lerp_color(accent(), CYAN, trigger.value),
+                );
+            }
+            painter.rect_stroke(
+                r,
                 sp.s(12.0),
-                lerp_color(accent(), CYAN, trigger.value),
+                Stroke::new(1.0_f32, BORDER),
+                StrokeKind::Inside,
+            );
+            let color = if state.seen.contains(&control) {
+                GREEN
+            } else {
+                MUTED
+            };
+            painter.text(
+                r.center_top() - Vec2::new(0.0, sp.s(10.0)),
+                Align2::CENTER_CENTER,
+                face.printed(control),
+                theme::semibold(sp.s(12.0)),
+                color,
             );
         }
-        painter.rect_stroke(
-            r,
-            sp.s(12.0),
-            Stroke::new(1.0_f32, BORDER),
-            StrokeKind::Inside,
-        );
-        let control = if left { Control::Lt } else { Control::Rt };
-        let color = if state.seen.contains(&control) {
-            GREEN
-        } else {
-            MUTED
-        };
-        painter.text(
-            r.center_top() - Vec2::new(0.0, sp.s(10.0)),
-            Align2::CENTER_CENTER,
-            control.label(),
-            theme::semibold(sp.s(12.0)),
-            color,
-        );
         let bx = if left { 138.0 } else { 362.0 };
         let bumper = if left { Control::Lb } else { Control::Rb };
+        if !face.has(bumper) {
+            continue;
+        }
         let br = sp.rect(bx, 50.0, bx + 100.0, 76.0);
         painter.rect_filled(
             br,
@@ -157,8 +174,10 @@ pub fn controller(
     body_shapes(painter, Vec2::ZERO, BODY_EDGE);
     body_shapes(painter, Vec2::new(0.0, sp.s(2.5)), BODY);
 
-    // Sticks: left upper, right lower (Xbox-style offset layout).
-    for (left, center) in [(true, (190.0, 150.0)), (false, (362.0, 226.0))] {
+    // The sticks this pad has, where it has them.
+    let [cross, left_at, right_at] = places(face);
+    let sticks = [(true, left_at), (false, right_at)];
+    for (left, center) in sticks.into_iter().take(usize::from(face.sticks())) {
         let c = sp.p(center.0, center.1);
         let analyzer = if left { &state.left } else { &state.right };
         let click = if left { Control::L3 } else { Control::R3 };
@@ -186,40 +205,42 @@ pub fn controller(
     }
 
     // D-pad.
-    let dc = sp.p(240.0, 226.0);
-    let arm = sp.s(17.0);
-    painter.circle_filled(dc, sp.s(44.0), Color32::from_black_alpha(40));
-    for (control, dir) in [
-        (Control::Up, Vec2::new(0.0, -1.0)),
-        (Control::Down, Vec2::new(0.0, 1.0)),
-        (Control::Left, Vec2::new(-1.0, 0.0)),
-        (Control::Right, Vec2::new(1.0, 0.0)),
-    ] {
-        let center = dc + dir * arm * 1.15;
-        let r = Rect::from_center_size(center, Vec2::splat(arm * 1.25));
-        painter.rect_filled(r, sp.s(5.0), state_fill(state, control, BODY_KEY, accent()));
-        if state.seen.contains(&control) && !state.pressed.contains(&control) {
-            painter.rect_stroke(
-                r,
-                sp.s(5.0),
-                Stroke::new(1.5_f32, GREEN.gamma_multiply(0.55)),
-                StrokeKind::Outside,
-            );
+    if face.has_arrows() {
+        let dc = sp.p(cross.0, cross.1);
+        let arm = sp.s(17.0);
+        painter.circle_filled(dc, sp.s(44.0), Color32::from_black_alpha(40));
+        for (control, dir) in [
+            (Control::Up, Vec2::new(0.0, -1.0)),
+            (Control::Down, Vec2::new(0.0, 1.0)),
+            (Control::Left, Vec2::new(-1.0, 0.0)),
+            (Control::Right, Vec2::new(1.0, 0.0)),
+        ] {
+            let center = dc + dir * arm * 1.15;
+            let r = Rect::from_center_size(center, Vec2::splat(arm * 1.25));
+            painter.rect_filled(r, sp.s(5.0), state_fill(state, control, BODY_KEY, accent()));
+            if state.seen.contains(&control) && !state.pressed.contains(&control) {
+                painter.rect_stroke(
+                    r,
+                    sp.s(5.0),
+                    Stroke::new(1.5_f32, GREEN.gamma_multiply(0.55)),
+                    StrokeKind::Outside,
+                );
+            }
+            let tip = center + dir * arm * 0.32;
+            let side = Vec2::new(-dir.y, dir.x) * arm * 0.26;
+            let base = center - dir * arm * 0.12;
+            painter.add(Shape::convex_polygon(
+                vec![tip, base + side, base - side],
+                Color32::from_white_alpha(70),
+                Stroke::NONE,
+            ));
         }
-        let tip = center + dir * arm * 0.32;
-        let side = Vec2::new(-dir.y, dir.x) * arm * 0.26;
-        let base = center - dir * arm * 0.12;
-        painter.add(Shape::convex_polygon(
-            vec![tip, base + side, base - side],
-            Color32::from_white_alpha(70),
-            Stroke::NONE,
-        ));
+        painter.rect_filled(
+            Rect::from_center_size(dc, Vec2::splat(arm * 1.25)),
+            sp.s(3.0),
+            BODY_KEY,
+        );
     }
-    painter.rect_filled(
-        Rect::from_center_size(dc, Vec2::splat(arm * 1.25)),
-        sp.s(3.0),
-        BODY_KEY,
-    );
 
     // Face buttons.
     let fc = (418.0, 150.0);
@@ -229,6 +250,10 @@ pub fn controller(
         (Control::X, -28.0, 0.0, BLUE),
         (Control::Y, 0.0, -28.0, AMBER),
     ] {
+        if !face.has(control) {
+            continue;
+        }
+        let color = glyphs::face_color(face, control, color);
         let c = sp.p(fc.0 + dx, fc.1 + dy);
         let pressed = state.pressed.contains(&control);
         painter.circle_filled(
@@ -244,19 +269,21 @@ pub fn controller(
                 Stroke::new(sp.s(3.0), color.gamma_multiply(0.35)),
             );
         }
-        let letter = if pressed { Color32::WHITE } else { color };
-        painter.text(
-            c,
-            Align2::CENTER_CENTER,
-            control.label(),
-            theme::heavy(sp.s(14.0)),
-            letter,
-        );
+        let light = face.model.faces != Faces::Own;
+        let letter = match (pressed, light) {
+            (true, true) => theme::INK,
+            (true, false) => Color32::WHITE,
+            (false, _) => color,
+        };
+        glyphs::mark(painter, face, c, sp.s(15.0), control, letter);
         tested_ring(painter, state, control, c, sp.s(18.5));
     }
 
     // View / Home / Menu.
     for (control, x) in [(Control::View, 262.0), (Control::Menu, 338.0)] {
+        if !face.has(control) {
+            continue;
+        }
         let r = Rect::from_center_size(sp.p(x, 150.0), Vec2::new(sp.s(22.0), sp.s(13.0)));
         painter.rect_filled(r, sp.s(6.0), state_fill(state, control, BODY_KEY, accent()));
         if state.seen.contains(&control) && !state.pressed.contains(&control) {
@@ -268,24 +295,26 @@ pub fn controller(
             );
         }
     }
-    let home = sp.p(300.0, 112.0);
-    let home_on = state.pressed.contains(&Control::Home);
-    if home_on {
-        painter.circle_filled(home, sp.s(28.0), accent().gamma_multiply(0.25));
+    if face.has(Control::Home) {
+        let home = sp.p(300.0, 112.0);
+        let home_on = state.pressed.contains(&Control::Home);
+        if home_on {
+            painter.circle_filled(home, sp.s(28.0), accent().gamma_multiply(0.25));
+        }
+        painter.circle_filled(home, sp.s(18.0), if home_on { accent() } else { BODY_HOLE });
+        painter.circle_stroke(
+            home,
+            sp.s(10.0),
+            Stroke::new(sp.s(2.0), if home_on { Color32::WHITE } else { FAINT }),
+        );
+        tested_ring(painter, state, Control::Home, home, sp.s(21.5));
     }
-    painter.circle_filled(home, sp.s(18.0), if home_on { accent() } else { BODY_HOLE });
-    painter.circle_stroke(
-        home,
-        sp.s(10.0),
-        Stroke::new(sp.s(2.0), if home_on { Color32::WHITE } else { FAINT }),
-    );
-    tested_ring(painter, state, Control::Home, home, sp.s(21.5));
 
     // Press ripples.
     for (control, at) in &state.pressed_at {
         let age = now.duration_since(*at).as_secs_f32();
         if age < 0.45 {
-            let (x, y, r) = anchor(*control);
+            let (x, y, r) = anchor(face, *control);
             let t = age / 0.45;
             painter.circle_stroke(
                 sp.p(x, y),
@@ -296,7 +325,7 @@ pub fn controller(
     }
     // Guided-test target: a breathing ring and a label.
     if let Some(control) = highlight {
-        let (x, y, r) = anchor(control);
+        let (x, y, r) = anchor(face, control);
         let breath = (now.duration_since(state.started).as_secs_f32() * 4.0).sin() * 0.5 + 0.5;
         let c = sp.p(x, y);
         painter.circle_filled(c, sp.s(r + 10.0), CYAN.gamma_multiply(0.08 + 0.1 * breath));
@@ -306,7 +335,8 @@ pub fn controller(
             Stroke::new(sp.s(3.0), CYAN.gamma_multiply(0.6 + 0.4 * breath)),
         );
         let label_pos = c + Vec2::new(0.0, -sp.s(r + 24.0));
-        let width = sp.s(18.0) + control.label().chars().count() as f32 * sp.s(8.0);
+        let name = face.printed(control);
+        let width = sp.s(18.0) + name.chars().count() as f32 * sp.s(8.0);
         painter.rect_filled(
             Rect::from_center_size(label_pos, Vec2::new(width, sp.s(22.0))),
             sp.s(11.0),
@@ -315,7 +345,7 @@ pub fn controller(
         painter.text(
             label_pos,
             Align2::CENTER_CENTER,
-            control.label(),
+            name,
             theme::semibold(sp.s(12.0)),
             Color32::from_rgb(8, 20, 28),
         );

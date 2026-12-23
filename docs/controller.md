@@ -5,6 +5,48 @@
 The pad drives the computer, even with another app in front. Turn it on in **Controller**, in the sidebar,
 or with **View + Menu** on the pad. macOS asks for the Accessibility permission.
 
+## Any pad
+
+PadLab works with 17 controls, named after an Xbox pad: A, B, X, Y, LB, RB, LT, RT, L3, R3, View,
+Menu, Home and the d-pad. Whatever pad you hold is turned into them, so everything in this guide
+works the same; the screen shows the buttons yours has. **Buttons**, in the sidebar, is where it is seen
+and changed.
+
+![Buttons](screenshots/buttons.png)
+
+**Which pad it is.** PadLab knows it by its USB numbers: PlayStation 3, 4 and 5, Switch Pro and
+Switch 2 Pro, each Joy-Con, the Super Nintendo, Nintendo 64 and GameCube pads, NES, Mega Drive,
+8BitDo SN30 Pro, Stadia and arcade sticks. Any other is shown as Xbox. Many generic pads say they
+are Xbox's: choose what yours looks like in «Shown as». `padlab probe` prints what a pad says it is.
+
+**Your own buttons.** Each button takes a name, a color and a picture (PNG, JPEG, WebP or GIF, or
+dropped on the window). They are kept for each pad in `pads.json`; Export saves them, with the
+pictures, in one file that Import reads.
+
+**Nintendo's letters.** Its A is where Xbox has B. By default the place counts, so your fingers do
+the same on every pad and the screen shows the letter that is there. «Follow the letter» changes it.
+
+**With fewer buttons.** What a pad lacks is done with one button held, and the screen says it that way:
+
+| Missing | Instead |
+|---|---|
+| LT | Hold View (Select). A tap is still View. |
+| LB, RB, RT, R3 | Hold Menu (Start) and press ↑, ↓, → or ← |
+| X, Y | Hold Menu (Start) and press A or B |
+| View, L3 | Hold Menu (Start) and press ↓ or ↑ (another arrow if that one is taken) |
+| D-pad | The left stick |
+| Sticks | The d-pad moves the lists and the part of the screen to capture. The mouse does not move: use jump mode. |
+
+So on a NES pad the Claude panel opens with Start held and ↑ twice. There L3 (right click) and
+LT + View (Voice Control) have no place: give them to another button in **Controller**.
+
+**Simulating.** «Simulate another controller» makes the pad in your hands behave like any of them:
+the buttons it lacks do nothing. `--pad=nes` does it for one run, without keeping it.
+
+The tests press every control on each of these pads, simulated from the entries of the
+[SDL database](https://github.com/mdqinc/SDL_GameControllerDB) that reads them. Only the Xbox 360
+pad has been tried for real.
+
 ## Profiles and buttons
 
 Two profiles ship with the app: **Claude Code + Orca** and **Mouse only**. In both, the right

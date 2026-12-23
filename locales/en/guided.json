@@ -20,7 +20,7 @@
   "instruction_rest": "Let go of the sticks and don't touch them",
   "instruction_rumble": "Feel the rumble",
   "instruction_sticks": "Rotate each stick along the edge",
-  "instruction_triggers": "Squeeze LT and RT all the way",
+  "instruction_triggers": "Squeeze {LT} and {RT} all the way",
   "measuring_rest": "measuring… don't touch it",
   "next": "Next",
   "passed": "passed",

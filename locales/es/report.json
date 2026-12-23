@@ -25,7 +25,7 @@
   "stick_left": "Stick izquierdo",
   "stick_right": "Stick derecho",
   "stick_section": "### {stick}\n\n| Medida | Valor |\n|---|---|\n| Borde | {rim} |\n| Forma de salida | {shape} |\n| Drift en reposo | {drift} |\n| Zona muerta sugerida | {deadzone} |\n| Resolución | {resolution} |\n",
-  "triggers": "\n## Gatillos\n\n| Gatillo | Máximo | Recorrido completo |\n|---|---|---|\n| LT | {lt_peak} % | {lt_full} |\n| RT | {rt_peak} % | {rt_full} |\n\n## Sticks\n\n",
+  "triggers": "\n## Gatillos\n\n| Gatillo | Máximo | Recorrido completo |\n|---|---|---|\n| {LT} | {lt_peak} % | {lt_full} |\n| {RT} | {rt_peak} % | {rt_full} |\n\n## Sticks\n\n",
   "untested": "sin probar",
   "yes": "sí"
 }

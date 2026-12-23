@@ -6,7 +6,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::guided::Felt;
 use super::{Check, TesterApp, health};
 use crate::analysis::StickAnalyzer;
-use crate::input::Control;
 
 /// UTC civil date and time from Unix seconds (Howard Hinnant's days-to-civil).
 fn utc(secs: u64) -> (i64, u32, u32, u32, u32) {
@@ -111,11 +110,12 @@ impl TesterApp {
             None => t!("report.untested"),
         };
         out.push_str(&t!("report.rumble_and_buttons", rumble = rumble));
-        for control in Control::ALL {
+        let face = crate::pads::active();
+        for control in face.controls() {
             let count = s.presses.get(&control).copied().unwrap_or(0);
             out.push_str(&format!(
                 "| {} | {} |\n",
-                control.label(),
+                face.printed(control),
                 if count == 0 {
                     t!("report.untested").to_string()
                 } else {

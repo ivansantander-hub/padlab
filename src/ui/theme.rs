@@ -38,6 +38,15 @@ pub const GREEN: Color32 = Color32::from_rgb(48, 209, 88);
 pub const RED: Color32 = Color32::from_rgb(255, 66, 69);
 pub const BLUE: Color32 = Color32::from_rgb(0, 145, 255);
 pub const AMBER: Color32 = Color32::from_rgb(255, 204, 0);
+/// What is written on a colored button.
+pub const INK: Color32 = Color32::from_rgb(12, 14, 18);
+/// ✕ ○ □ △, light enough to be read on a dark button.
+pub const PAD_FACES: [Color32; 4] = [
+    Color32::from_rgb(140, 178, 255),
+    Color32::from_rgb(255, 122, 122),
+    Color32::from_rgb(240, 160, 220),
+    Color32::from_rgb(96, 218, 180),
+];
 /// The drawing of the controller.
 pub const BODY: Color32 = Color32::from_rgb(58, 58, 61);
 pub const BODY_EDGE: Color32 = Color32::from_rgb(84, 84, 88);

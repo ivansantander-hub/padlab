@@ -20,7 +20,7 @@
   "instruction_rest": "Suelta los sticks y no los toques",
   "instruction_rumble": "Siente la vibración",
   "instruction_sticks": "Gira cada stick pegado al borde",
-  "instruction_triggers": "Aprieta LT y RT hasta el fondo",
+  "instruction_triggers": "Aprieta {LT} y {RT} hasta el fondo",
   "measuring_rest": "midiendo… no lo toques",
   "next": "Siguiente",
   "passed": "aprobado",
