@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::page::{Page, plain};
+use crate::status::Status;
+use crate::steps::{Did, Step};
 
 /// A piece of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum Line {
     Claude(String),
     /// What Claude did in between, in a few words.
     Work(String),
+    /// The same with its commands and edits, each with how it went.
+    Steps(Vec<Step>),
     /// Pictures you sent, or that Claude looked at.
     Pictures {
         yours: bool,
@@ -137,7 +141,7 @@ pub fn list(configs: &[PathBuf]) -> Vec<Past> {
     list
 }
 
-fn transcripts(config: &Path) -> Vec<PathBuf> {
+pub fn transcripts(config: &Path) -> Vec<PathBuf> {
     let folders = std::fs::read_dir(config.join("projects"));
     folders
         .into_iter()
@@ -349,6 +353,11 @@ fn written_in(history: &str, folder: &Path) -> Vec<Sent> {
     out
 }
 
+/// A saved conversation, whether or not it was put aside.
+pub fn past(file: &Path, config: &Path) -> Option<Past> {
+    glance(file, config, &Listed(None))
+}
+
 fn glance(file: &Path, config: &Path, listed: &Listed) -> Option<Past> {
     let id = file.file_stem()?.to_string_lossy().into_owned();
     for bytes in GLANCE {
@@ -433,7 +442,16 @@ pub fn read(file: &Path) -> Page {
         // Its own are in its text; the rest belong to the main conversation.
         !crate::subagents::is_one(file),
     );
-    Page { sent, ..page }
+    // <config>/projects/<folder>/<session>.jsonl
+    let config = file.ancestors().nth(3).unwrap_or(file);
+    let settings = std::fs::read(config.join("settings.json")).unwrap_or_default();
+    let settings = serde_json::from_slice(&settings).unwrap_or_default();
+    let status = Status::of(&last, &settings);
+    Page {
+        sent,
+        status,
+        ..page
+    }
 }
 
 /// The step a subagent is in, and whether the last thing it said was its answer.
@@ -567,10 +585,7 @@ fn from_base64(text: &str) -> Vec<u8> {
 /// What Claude did between two messages.
 #[derive(Default)]
 struct Work {
-    ran: usize,
-    edited: Vec<String>,
-    read: usize,
-    other: usize,
+    steps: Vec<Step>,
     /// The pictures it looked at.
     seen: Vec<PathBuf>,
 }
@@ -579,40 +594,13 @@ struct Work {
 const SEEN: usize = 5;
 
 impl Work {
-    fn add(&mut self, tool: &str, input: &Value) {
-        match tool {
-            "Bash" | "PowerShell" => self.ran += 1,
-            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
-                let path = input["file_path"]
-                    .as_str()
-                    .or(input["notebook_path"].as_str());
-                let path = path.unwrap_or_default().to_string();
-                if !self.edited.contains(&path) {
-                    self.edited.push(path);
-                }
-            }
-            "Read" | "Grep" | "Glob" => self.read += 1,
-            _ => self.other += 1,
-        }
-    }
-
     fn told(&mut self, out: &mut Vec<Line>) {
         let mut done = std::mem::take(self);
-        let parts: Vec<String> = [
-            ("history.edited", done.edited.len()),
-            ("history.ran", done.ran),
-            ("history.read", done.read),
-            ("history.used", done.other),
-        ]
-        .into_iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(key, n)| crate::i18n::plural(key, n))
-        .collect();
-        if !parts.is_empty() {
-            let text = parts.join(" · ");
-            let mut letters = text.chars();
-            let first = letters.next().into_iter().flat_map(char::to_uppercase);
-            out.push(Line::Work(first.chain(letters.clone()).collect()));
+        let shown = |s: &Step| matches!(s.did, Did::Ran | Did::Edited);
+        if done.steps.iter().any(shown) {
+            out.push(Line::Steps(done.steps));
+        } else if !done.steps.is_empty() {
+            out.push(Line::Work(crate::steps::summary(&done.steps)));
         }
         if !done.seen.is_empty() {
             let files = done.seen.split_off(done.seen.len().saturating_sub(SEEN));
@@ -622,7 +610,25 @@ impl Work {
     }
 }
 
-fn lines(entries: &[Value]) -> Vec<Line> {
+/// Gives a tool's answer to the step that asked for it, which may be some messages above.
+fn answered(entry: &Value, work: &mut Work, out: &mut [Line]) {
+    let blocks = entry["message"]["content"].as_array().into_iter().flatten();
+    for block in blocks.filter(|b| b["type"] == "tool_result") {
+        let Some(call) = block["tool_use_id"].as_str() else {
+            continue;
+        };
+        let told = out.iter_mut().rev().filter_map(|l| match l {
+            Line::Steps(steps) => Some(steps),
+            _ => None,
+        });
+        let mut steps = std::iter::once(&mut work.steps).chain(told).flatten();
+        if let Some(step) = steps.find(|s| s.call == call) {
+            step.answer(block, entry);
+        }
+    }
+}
+
+pub fn lines(entries: &[Value]) -> Vec<Line> {
     let mut out = Vec::new();
     let mut work = Work::default();
     for e in entries {
@@ -651,9 +657,7 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                             let call = text(&block["id"]);
                             out.push(Line::Agent { call, name });
                         }
-                        Some("tool_use") => {
-                            work.add(block["name"].as_str().unwrap_or_default(), &block["input"]);
-                        }
+                        Some("tool_use") => work.steps.push(Step::new(block)),
                         _ => {}
                     }
                 }
@@ -669,6 +673,7 @@ fn lines(entries: &[Value]) -> Vec<Line> {
                 let answers = content.as_array().into_iter().flatten();
                 if answers.into_iter().any(|b| b["type"] == "tool_result") {
                     work.seen.extend(files);
+                    answered(e, &mut work, &mut out);
                     continue;
                 }
                 if text.starts_with("[Request interrupted") {
@@ -724,23 +729,13 @@ fn command(entry: &Value) -> Option<Line> {
         return Some(Line::You(format!("{name} {arguments}").trim().to_string()));
     }
     // Without the drawing /context makes with these.
-    let answer = without_colors(part("local-command-stdout")?);
+    let answer = crate::console::plain(part("local-command-stdout")?);
     let answer: Vec<&str> = answer
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "⛁⛀⛶⛝".contains(c)))
         .filter(|l| !l.is_empty())
         .collect();
     (!answer.is_empty()).then(|| Line::Work(plain(&answer.join("\n"))))
-}
-
-/// Without the terminal's color codes.
-fn without_colors(text: &str) -> String {
-    let mut parts = text.split("\x1b[");
-    let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |out, part| {
-        let end = part.find(|c: char| c.is_ascii_alphabetic());
-        out + end.map_or("", |i| &part[i + 1..])
-    })
 }
 
 /// Text without its marks for pictures, or with a word in their place when they are not shown.
@@ -972,13 +967,18 @@ mod tests {
             claude(&json!([{"type": "thinking"}, {"type": "text",
                 "text": "## Done\n**Two** things in `a`:\n- one\n```\nlet **x**;\n```"}])),
         ];
+        let mut said = lines(&entries);
+        let Some(Line::Steps(steps)) = said.get(3).cloned() else {
+            panic!("{said:?}")
+        };
         let ran = crate::i18n::plural("history.ran", 1);
         let work = Line::Work(match crate::i18n::lang() {
             crate::i18n::Lang::Es => format!("Editó 1 archivo · {ran}"),
             crate::i18n::Lang::En => format!("Edited 1 file · {ran}"),
         });
+        said[3] = Line::Work(crate::steps::summary(&steps));
         assert_eq!(
-            lines(&entries),
+            said,
             [
                 Line::You("Fix it".into()),
                 Line::You("/model opus".into()),
@@ -988,6 +988,25 @@ mod tests {
                 Line::You("and hurry".into()),
                 Line::Claude("## Done\n**Two** things in `a`:\n- one\n```\nlet **x**;\n```".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn an_answer_finds_its_step_after_other_words() {
+        let entries = [
+            claude(&json!([{"type": "tool_use", "id": "a", "name": "Bash",
+                "input": {"command": "make"}}])),
+            claude(&json!([{"type": "text", "text": "Meanwhile"}])),
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "a", "content": "no", "is_error": true}]}}),
+        ];
+        let said = lines(&entries);
+        let Some(Line::Steps(steps)) = said.first() else {
+            panic!("{said:?}")
+        };
+        assert_eq!(
+            (steps[0].went, &*steps[0].out),
+            (crate::steps::Went::Failed, "no")
         );
     }
 

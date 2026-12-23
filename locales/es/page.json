@@ -1,0 +1,15 @@
+{
+  "command": "comando",
+  "answer": "respuesta",
+  "read": "Leyó {file}",
+  "used": "Usó {tool}",
+  "running": "En curso",
+  "failed": "Falló",
+  "edited": "Editado",
+  "ran": "Terminó bien",
+  "changes_from": "{branch}, comparada con {from}",
+  "changes_unsaved": "{branch}: lo que falta por guardar",
+  "files.one": "{count} archivo",
+  "files.other": "{count} archivos",
+  "changes_cut": "Hay más cambios de los que caben aquí: el resto se ve en la terminal."
+}

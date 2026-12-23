@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
+use crate::changes::{Changes, Row};
 use crate::history::Line;
+use crate::status::Status;
+use crate::steps::{Did, Step, Went};
 use crate::subagents::{Agent, State};
 
 /// Something in a conversation to open, enlarge or copy.
@@ -19,6 +22,8 @@ pub enum Thing {
     Picture(PathBuf),
     /// A subagent, by its conversation.
     Agent(PathBuf),
+    /// What Claude did between two messages.
+    Steps(Vec<Step>),
 }
 
 /// A piece of text in one style.
@@ -61,6 +66,17 @@ pub enum Block {
     Agent(Agent, Option<usize>),
     /// How many more subagents run than are shown.
     More(usize),
+    /// What Claude did between two messages, in short.
+    Steps(Vec<Step>, usize),
+    /// Rows of a file that changed. Only the first piece of a file can be in focus.
+    Diff(Vec<Row>, Option<usize>),
+    /// The name of a file with its added and removed rows, and something about it.
+    File {
+        path: String,
+        added: usize,
+        removed: usize,
+        note: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +104,8 @@ pub struct Page {
     pub now: Option<String>,
     /// Your messages, to go back to one or to write it again.
     pub sent: Vec<crate::history::Sent>,
+    /// How the conversation is set.
+    pub status: Status,
 }
 
 /// How many running subagents are listed at the end of the conversation.
@@ -134,6 +152,7 @@ impl Page {
             things,
             now,
             sent: Vec::new(),
+            status: Status::default(),
         }
     }
 
@@ -158,7 +177,133 @@ impl Page {
             things,
             now: None,
             sent: Vec::new(),
+            status: Status::default(),
         }
+    }
+
+    /// Each step whole: the command and what it answered, or the file and what changed in it.
+    pub fn of_steps(steps: &[Step]) -> Self {
+        let mut things = Vec::new();
+        let mut messages = Vec::new();
+        let mut words = Vec::new();
+        for step in steps {
+            let mut blocks = Vec::new();
+            match step.did {
+                Did::Edited => {
+                    let (added, removed) = crate::changes::count(&step.rows);
+                    messages.push(message_of(Block::File {
+                        path: step.what.clone(),
+                        added,
+                        removed,
+                        note: how(step).into(),
+                    }));
+                    messages.extend(diff(&step.rows, &mut things).into_iter().map(message_of));
+                }
+                Did::Ran => {
+                    let mark = Span {
+                        text: how(step).into(),
+                        bold: true,
+                        ..Span::default()
+                    };
+                    let note = Span {
+                        text: format!("  {}", step.note),
+                        ..Span::default()
+                    };
+                    blocks.push(Block::Text(vec![mark, note]));
+                    blocks.push(code(t!("page.command"), &step.what, &mut things));
+                }
+                Did::Read | Did::Used => {
+                    let key = match step.did {
+                        Did::Read => t!("page.read", file = step.title()),
+                        _ => t!("page.used", tool = step.title()),
+                    };
+                    blocks.push(Block::Text(vec![Span {
+                        text: key,
+                        ..Span::default()
+                    }]));
+                }
+            }
+            if !step.out.is_empty() {
+                blocks.push(code(t!("page.answer"), &step.out, &mut things));
+            }
+            words.push(match step.did {
+                Did::Edited => written(&step.what, &step.rows),
+                _ => format!("{}\n{}", step.what, step.out),
+            });
+            messages.extend(blocks.into_iter().map(message_of));
+        }
+        Page {
+            lines: vec![Line::Claude(words.join("\n\n"))],
+            messages,
+            things,
+            ..Page::default()
+        }
+    }
+
+    /// What a branch changes, file by file.
+    pub fn of_changes(changes: &Changes) -> Self {
+        let mut things = Vec::new();
+        let files = changes.files.len();
+        let sum = |of: fn(&crate::changes::File) -> usize| changes.files.iter().map(of).sum();
+        let (added, removed): (usize, usize) = (sum(|f| f.added), sum(|f| f.removed));
+        let about = match &changes.from {
+            Some(from) => t!("page.changes_from", branch = changes.branch, from = from),
+            None => t!("page.changes_unsaved", branch = changes.branch),
+        };
+        let mut messages = vec![message_of(Block::File {
+            path: about,
+            added,
+            removed,
+            note: crate::i18n::plural("page.files", files),
+        })];
+        let mut words = Vec::new();
+        for file in &changes.files {
+            messages.push(message_of(Block::File {
+                path: file.path.clone(),
+                added: file.added,
+                removed: file.removed,
+                note: file.note.unwrap_or_default().into(),
+            }));
+            messages.extend(diff(&file.rows, &mut things).into_iter().map(message_of));
+            words.push(written(&file.path, &file.rows));
+        }
+        if changes.cut {
+            messages.push(message_of(Block::Text(vec![Span {
+                text: t!("page.changes_cut").into(),
+                ..Span::default()
+            }])));
+        }
+        Page {
+            lines: vec![Line::Claude(words.join("\n\n"))],
+            messages,
+            things,
+            ..Page::default()
+        }
+    }
+
+    /// A command and what it has answered so far.
+    pub fn of_run(command: &str, text: &str) -> Self {
+        let mut things = Vec::new();
+        let mut messages = vec![message_of(code(t!("page.command"), command, &mut things))];
+        let lines: Vec<&str> = text.lines().collect();
+        let pieces = lines.chunks(40);
+        messages.extend(pieces.map(|p| message_of(Block::Lines(p.join("\n")))));
+        Page {
+            lines: vec![Line::Claude(text.to_string())],
+            messages,
+            things,
+            ..Page::default()
+        }
+    }
+
+    /// The commands Claude ran, the last one first.
+    pub fn commands(&self) -> Vec<String> {
+        let steps = self.lines.iter().rev().filter_map(|l| match l {
+            Line::Steps(steps) => Some(steps.iter().rev()),
+            _ => None,
+        });
+        let ran = steps.flatten().filter(|s| s.did == Did::Ran);
+        ran.map(|s| s.what.clone()).collect()
     }
 
     /// The last thing Claude said.
@@ -168,6 +313,49 @@ impl Page {
             _ => None,
         })
     }
+}
+
+fn message_of(block: Block) -> Message {
+    Message {
+        who: Who::Claude,
+        blocks: vec![block],
+    }
+}
+
+fn how(step: &Step) -> &'static str {
+    match (step.did, step.went) {
+        (_, Went::Running) => t!("page.running"),
+        (_, Went::Failed) => t!("page.failed"),
+        (Did::Edited, Went::Done) => t!("page.edited"),
+        (_, Went::Done) => t!("page.ran"),
+    }
+}
+
+fn code(name: &str, text: &str, things: &mut Vec<Thing>) -> Block {
+    things.push(Thing::Code(text.to_string()));
+    Block::Code {
+        language: name.into(),
+        text: text.into(),
+        thing: things.len() - 1,
+    }
+}
+
+/// A file and its rows, as text.
+fn written(path: &str, rows: &[Row]) -> String {
+    let rows: Vec<String> = rows.iter().map(Row::line).collect();
+    format!("{path}\n{}", rows.join("\n"))
+}
+
+/// Rows in pieces, so that only what is seen is drawn.
+fn diff(rows: &[Row], things: &mut Vec<Thing>) -> Vec<Block> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let lines: Vec<String> = rows.iter().map(Row::line).collect();
+    things.push(Thing::Code(lines.join("\n")));
+    let thing = things.len() - 1;
+    let piece = |(i, rows): (usize, &[Row])| Block::Diff(rows.into(), (i == 0).then_some(thing));
+    rows.chunks(40).enumerate().map(piece).collect()
 }
 
 fn card(agent: &Agent, things: &mut Vec<Thing>) -> Block {
@@ -187,6 +375,11 @@ fn message(line: &Line, things: &mut Vec<Thing>, agents: &[Agent]) -> Message {
         Line::You(text) => (Who::You, words(text, things)),
         Line::Claude(text) => (Who::Claude, markdown(text, things)),
         Line::Work(text) => (Who::Work, words(text, things)),
+        Line::Steps(steps) => {
+            things.push(Thing::Steps(steps.clone()));
+            let block = Block::Steps(steps.clone(), things.len() - 1);
+            (Who::Work, vec![block])
+        }
         Line::Agent { call, name } => {
             let block = match agents.iter().find(|a| a.call == *call) {
                 Some(agent) => card(agent, things),
@@ -250,7 +443,7 @@ pub fn plain(text: &str) -> String {
             let row = |r: &Vec<Text>| r.iter().map(words).collect::<Vec<_>>().join(" · ");
             Some(rows.iter().map(row).collect::<Vec<_>>().join("\n"))
         }
-        Block::Rule | Block::Pictures(_) | Block::Agent(..) | Block::More(_) => None,
+        _ => None,
     };
     let blocks = markdown(text, &mut Vec::new());
     let lines: Vec<String> = blocks.iter().filter_map(line).collect();

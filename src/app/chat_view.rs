@@ -12,9 +12,11 @@ use eframe::egui::{
 use super::panel_view::{ago, empty, state_mark};
 use super::pictures::{self, Picture};
 use super::switcher_view::{elide, glide, legend};
+use crate::changes::{Mark, Row};
 use crate::page::{Block, Message, Page, Span, Who};
 use crate::panel::{Chat, Viewer, page_id};
 use crate::sessions::State;
+use crate::steps::{Did, Step, Went};
 use crate::subagents::{self, Agent};
 use crate::ui::theme::{
     self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
@@ -138,6 +140,26 @@ impl Sheet {
                 self.inks.push(Ink::Text(Pos2::new(14.0, y), more, MUTED));
             }
             Block::Table(rows) => self.table(painter, rows, width),
+            Block::Steps(steps, thing) => self.steps(painter, steps, *thing, width),
+            Block::Diff(rows, thing) => self.diff(painter, rows, *thing, width),
+            Block::File {
+                path,
+                added,
+                removed,
+                note,
+            } => {
+                let mut x = 0.0;
+                let mut tall = 0.0_f32;
+                for (text, font, color) in counted(path, *added, *removed, note, 15.0) {
+                    let galley = painter.layout_no_wrap(text, font, color);
+                    let size = galley.size();
+                    tall = tall.max(size.y);
+                    self.inks.push(Ink::Text(Pos2::new(x, y), galley, color));
+                    x += size.x + 10.0;
+                }
+                self.width = self.width.max(x);
+                self.height += tall;
+            }
             Block::Rule => {
                 let rect = Rect::from_min_size(Pos2::new(0.0, y + 3.0), Vec2::new(width, 1.0));
                 self.inks
@@ -201,6 +223,104 @@ impl Sheet {
         self.height += rect.height();
     }
 
+    /// What Claude did in short, and its last commands and edits with how each one went.
+    fn steps(&mut self, painter: &Painter, steps: &[Step], thing: usize, width: f32) {
+        /// How many are shown: the rest is inside.
+        const LAST: usize = 3;
+        let top = self.height;
+        let line = |text: String, font, color| painter.layout_no_wrap(text, font, color);
+        let shown = |s: &&Step| matches!(s.did, Did::Ran | Did::Edited);
+        let shown: Vec<&Step> = steps.iter().filter(shown).collect();
+        let last = &shown[shown.len().saturating_sub(LAST)..];
+        let summary = crate::steps::summary(steps);
+        let title = line(elide(&summary, 90), theme::semibold(12.5), MUTED);
+        self.inks
+            .push(Ink::Text(Pos2::new(14.0, top + 9.0), title, MUTED));
+        let failed = shown.iter().filter(|s| s.went == Went::Failed).count();
+        let width = width.min(680.0);
+        if failed > 0 {
+            let text = crate::i18n::plural("panel_view.failed", failed);
+            let text = line(text, theme::semibold(12.5), RED);
+            let x = width - 14.0 - text.size().x;
+            self.inks
+                .push(Ink::Text(Pos2::new(x, top + 9.0), text, RED));
+        }
+        let mut y = top + 32.0;
+        for step in last {
+            let color = match step.went {
+                Went::Running => CYAN,
+                Went::Done => GREEN,
+                Went::Failed => RED,
+            };
+            let dot = Rect::from_center_size(Pos2::new(20.0, y + 8.5), Vec2::splat(7.0));
+            let round = CornerRadius::same(4);
+            self.inks
+                .push(Ink::Box(dot, round, color, Color32::TRANSPARENT));
+            let mut x = 34.0;
+            let (added, removed) = crate::changes::count(&step.rows);
+            let parts = match step.did {
+                Did::Edited => counted(&step.title(), added, removed, "", 13.0),
+                _ => vec![(elide(&step.title(), 76), theme::mono(12.5), TEXT)],
+            };
+            for (text, font, color) in parts {
+                let text = line(text, font, color);
+                let wide = text.size().x;
+                self.inks.push(Ink::Text(Pos2::new(x, y), text, color));
+                x += wide + 8.0;
+            }
+            y += 21.0;
+            // Why it failed is usually its last line.
+            let said = step.out.lines().rev().find(|l| !l.trim().is_empty());
+            if let Some(said) = said.filter(|_| step.went == Went::Failed) {
+                let said = line(elide(said.trim(), 84), theme::regular(12.0), MUTED);
+                self.inks.push(Ink::Text(Pos2::new(34.0, y), said, MUTED));
+                y += 19.0;
+            }
+        }
+        let rect = Rect::from_min_max(Pos2::new(0.0, top), Pos2::new(width, y + 6.0));
+        self.behind(rect);
+        self.things.push((thing, rect));
+        self.width = self.width.max(width);
+        self.height = rect.max.y;
+    }
+
+    /// A box behind what was just drawn over it.
+    fn behind(&mut self, rect: Rect) {
+        let over = |ink: &Ink| match ink {
+            Ink::Text(at, ..) | Ink::State(at, _) => at.y >= rect.min.y,
+            Ink::Box(other, ..) | Ink::Picture(other, _) => other.min.y >= rect.min.y,
+        };
+        let first = self.inks.iter().position(over).unwrap_or(self.inks.len());
+        self.inks.insert(first, Ink::Box(rect, ROUND, WELL, BORDER));
+    }
+
+    /// Rows of a file: what was added over green, and what was removed over red.
+    fn diff(&mut self, painter: &Painter, rows: &[Row], thing: Option<usize>, width: f32) {
+        let top = self.height;
+        let mut y = top + 6.0;
+        for same in rows.chunk_by(|a, b| a.mark == b.mark) {
+            let (color, back) = match same[0].mark {
+                Mark::Same => (MUTED, Color32::TRANSPARENT),
+                Mark::Added => (TEXT, GREEN.gamma_multiply(0.16)),
+                Mark::Removed => (TEXT, RED.gamma_multiply(0.18)),
+                Mark::Place => (FAINT, Color32::TRANSPARENT),
+            };
+            let text: Vec<String> = same.iter().map(Row::line).collect();
+            let text = painter.layout(text.join("\n"), theme::mono(12.5), color, width - 28.0);
+            let rect =
+                Rect::from_min_size(Pos2::new(1.0, y), Vec2::new(width - 2.0, text.size().y));
+            self.inks
+                .push(Ink::Box(rect, SQUARE, back, Color32::TRANSPARENT));
+            self.inks.push(Ink::Text(Pos2::new(14.0, y), text, color));
+            y = rect.max.y;
+        }
+        let rect = Rect::from_min_max(Pos2::new(0.0, top), Pos2::new(width, y + 6.0));
+        self.behind(rect);
+        self.things.extend(thing.map(|t| (t, rect)));
+        self.width = width;
+        self.height = rect.max.y;
+    }
+
     fn table(&mut self, painter: &Painter, rows: &[Vec<Vec<Span>>], width: f32) {
         const SIDE: f32 = 10.0;
         let count = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -261,6 +381,28 @@ impl Sheet {
             .push(Ink::Box(all, ROUND, Color32::TRANSPARENT, BORDER));
         self.width = self.width.max(whole);
     }
+}
+
+/// A file's name, what was added to it and removed, and a note.
+fn counted(
+    name: &str,
+    added: usize,
+    removed: usize,
+    note: &str,
+    size: f32,
+) -> Vec<(String, egui::FontId, Color32)> {
+    let small = theme::semibold(size - 1.5);
+    let mut parts = vec![(elide(name, 80), theme::semibold(size), TEXT)];
+    if added > 0 {
+        parts.push((format!("+{added}"), small.clone(), GREEN));
+    }
+    if removed > 0 {
+        parts.push((format!("−{removed}"), small.clone(), RED));
+    }
+    if !note.is_empty() {
+        parts.push((note.into(), small, MUTED));
+    }
+    parts
 }
 
 /// How wide each column is: the narrow ones as they are, the others share what is left.
@@ -402,14 +544,21 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
         .collect();
     let words = |m: &Message| !matches!(m.blocks[..], [Block::Pictures(_)]);
     let bubble = |m: &Message| m.who == Who::You && words(m);
-    // The pieces of a file go together.
-    let apart = match page.messages[0].blocks[..] {
-        [Block::Lines(_)] => 0.0,
-        _ => APART,
+    // Above each one. The pieces of a file go together, close to its name.
+    let apart = |i: usize| {
+        let before = i.checked_sub(1).map(|i| &page.messages[i].blocks[..]);
+        match (before, &page.messages[i].blocks[..]) {
+            (None | Some([Block::Lines(_)]), [Block::Lines(_)]) | (_, [Block::Diff(_, None)]) => {
+                0.0
+            }
+            (Some([Block::File { .. }]), [Block::Diff(..)]) => 8.0,
+            _ => APART,
+        }
     };
     let tall = |s: &Sheet, m: &Message| s.height + if bubble(m) { 20.0 } else { 0.0 };
     let foot = if working { 32.0 } else { 6.0 };
-    let total = sheets.iter().map(|(s, m)| tall(s, m) + apart).sum::<f32>() + foot;
+    let talls = sheets.iter().enumerate();
+    let total = talls.map(|(i, (s, m))| tall(s, m) + apart(i)).sum::<f32>() + foot;
     let reach = (total - view.height()).max(0.0);
 
     // Up from the end of the conversation.
@@ -425,7 +574,7 @@ pub(super) fn draw_lines(ui: &egui::Ui, painter: &Painter, view: Rect, chat: &Ch
             place.0 = place.0.min(top - pad - rect.max.y);
             place.1 = place.1.max(top - pad - rect.min.y);
         }
-        end = top + apart;
+        end = top + apart(i);
     }
     let scroll = chat.scrolled(&ends).clamp(0.0, reach);
     // It glides when you move, not when more is said.

@@ -107,6 +107,8 @@ does not change while the panel is open.
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
+| LT + Menu | Everything else about the conversation: its mode, model, effort and context, the code changes, running a command, a side question, a copy, its name, pinning it and its scheduled tasks |
+| View | Find a conversation by what was said in it |
 | B / LB | Close |
 
 **Conversation.** Shows what you and Claude said, with what it did in between, and follows it live.
@@ -128,6 +130,43 @@ A switches between whole and double, ← → go to the others and Y copies it. O
 closes the panel, which would cover it. ↑↓ also scroll while you talk. While Claude works, the
 last line says the step it is in, and what you are reading further up stays in place. Pictures are
 kept as screenshots are: in a folder only you can read, for a day.
+
+**What Claude did.** Between two messages, a card says how many files it edited and commands it ran,
+with the last three: green if it went well, red if it failed (with the last line of its error) and
+blue while it runs. A on it opens them all: each command with what it answered, and each edit with the
+lines added and removed. Long answers keep their end.
+
+**How it is set.** Under the title: what Claude may do without asking, its model and effort, how full
+its context is (in amber from 80%, close to being summed up), its branch, and its last pull request
+with how its checks went. Claude Code writes the model and the effort with each answer, so a change
+shows with the next one.
+
+**More about it.** LT + Menu lists what can be done with the conversation; B goes back a step.
+
+- *Permission mode*: manual, accept edits, plan or auto, as Shift+Tab does. The one that asks nothing
+  is not offered.
+- *Effort*, *model*, and *summing up* to free context (`/effort`, `/model`, `/compact`).
+- *Code changes*: what its branch has that the main one does not, committed or not; in the main
+  branch, what is not committed. Also while it asks for permission, to read before approving. ← →
+  go from file to file.
+- *Run a command*: the last ones Claude ran there, those of the project (`package.json`, Cargo, Go,
+  pytest, Makefile) and Git's. What it answers shows live: X stops it, B leaves it running (a notice
+  says when it ends), and once it ends A writes the end of the result in your message, and A sends it. The ones that upload, publish,
+  delete or change a database ask to hold A; it is a list of known words, not a guarantee. It runs
+  with your shell's `PATH`, without a keyboard: one that asks something fails.
+- *Its pull requests*, opened in the browser. The checks are asked to GitHub with `gh`, if you use
+  it; for GitLab only the number is shown.
+- *Side question*: asked by voice (`/btw`); Claude answers it without stopping or keeping it in the
+  conversation.
+- *Copy the conversation* (`/fork`) to try another way: the copy opens. Both work in the same folder.
+- *Rename* it, by voice, and *pin* it: it goes to the top of the list, after what waits for you, and
+  Claude Code keeps it running. The pins are Claude Code's own (Ctrl+T in `claude agents`).
+- *Scheduled tasks*: those of every open conversation, which last as long as it does, and those of
+  Claude's desktop app. A does one now; another is scheduled by saying what and how often (`/loop`).
+  The ones that run in the cloud are not kept on this computer: they open in claude.ai.
+
+A session that asks something, or runs in a terminal of its own, only offers what does not need to
+write in it.
 
 **What it asks.** Permissions and questions arrive through Claude Code's hooks. The few that do not
 (some safety checks, or a hook that was cut off) are read from the session itself, a moment after you
@@ -190,6 +229,11 @@ is archived there too, and on a hidden one it brings it back. RT, once in the hi
 hidden ones: the archived, and the background ones that are no longer in the list of `claude agents`
 (Ctrl+X twice). Going on with one brings it back. What was archived in claude.ai is not known here.
 
+**Search.** View, in the open sessions or the history, listens to a few words and lists the
+conversations, open or past, of every account where one message has them all, in any order and with
+or without accents, with that part of it. A opens one, Y goes on with it, and B lets the search go.
+Nothing leaves the computer except your voice, which Claude writes down.
+
 **New agent.** Choose a folder, say what you want and A starts it in the background
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
 account used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
@@ -228,7 +272,8 @@ a new one with `claude attach`.
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
-`rich|link|code|picture|viewer|file|agents`, or the path of a saved conversation) shows the panel with samples.
+`rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
+`aside|search|found`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in
 [design.md](design.md).
