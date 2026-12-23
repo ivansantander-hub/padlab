@@ -49,8 +49,8 @@ switcher, jump-to-click and Claude Code voice.
 | Pad | Does |
 |---|---|
 | **A / B** | Enter / Esc |
-| **X** | Dictation in any app with Claude's voice; macOS dictation without it (in Orca, a quick double X removes the selected Claude Code session) |
-| **Y** | Claude Code voice on/off, pausing your music meanwhile |
+| **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
+| **X twice** | In Orca, removes the selected Claude Code session |
 | **Right stick · RT** | Mouse · click and drag |
 | **Left stick** | Scroll, also sideways |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
