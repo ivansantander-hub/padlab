@@ -19,6 +19,8 @@ const PANEL: Duration = Duration::from_millis(100);
 const WINDOW: Duration = Duration::from_millis(250);
 /// With nothing on the screen. What must be seen at once wakes it up.
 const HIDDEN: Duration = Duration::from_millis(500);
+/// How long the hidden main window goes without being painted, at most.
+const PAINTED: Duration = Duration::from_secs(1);
 /// How often it gives back the memory it no longer uses, at a quiet moment.
 const GIVING: Duration = Duration::from_secs(30);
 /// How long after using the pad things may still be moving.
@@ -35,6 +37,9 @@ static HEARD: AtomicU64 = AtomicU64::new(0);
 static MEASURES: AtomicBool = AtomicBool::new(false);
 /// Someone asked for a frame that a hidden window would not draw by itself.
 static DUE: AtomicBool = AtomicBool::new(false);
+/// Something was given to the graphics card outside a frame. Only the main window's frame may have
+/// it, and it stays there until that window is painted, hidden or not.
+static LOADED: AtomicBool = AtomicBool::new(false);
 /// What is being drawn moves: the next frame, in milliseconds. `u64::MAX` when nothing does.
 static SOON: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -55,6 +60,12 @@ pub fn wake() {
     if let Some(ctx) = UI.get() {
         ctx.request_repaint();
     }
+}
+
+/// A picture was loaded in another thread.
+pub fn loaded() {
+    LOADED.store(true, Ordering::Relaxed);
+    wake();
 }
 
 /// The pad is being used.
@@ -117,6 +128,11 @@ fn wait(shown: Shown, touched: Option<u64>, heard: Option<u64>, soon: u64) -> Du
     calm.min(Duration::from_millis(soon)).max(SMOOTH)
 }
 
+/// Whether the main window, hidden, has to be painted.
+fn asks(panel: bool, loaded: bool, painted: Option<Duration>) -> bool {
+    !panel || loaded || painted.is_none_or(|ago| ago > PAINTED)
+}
+
 /// Gives the system back the memory that pictures and closed panels left free: macOS counts it as
 /// used until then.
 #[cfg(target_os = "macos")]
@@ -140,6 +156,8 @@ pub struct Pace {
     next: Option<Instant>,
     /// When something over the other apps was last drawn.
     panel: Option<Instant>,
+    /// When the main window was last painted, seen or not.
+    painted: Option<Instant>,
     /// When it last gave memory back.
     gave: Option<Instant>,
 }
@@ -152,10 +170,12 @@ impl Pace {
         let left = self.next.map_or(Duration::ZERO, |at| at - now.min(at));
         if DUE.swap(false, Ordering::Relaxed) || left.is_zero() {
             self.next = Some(now + HIDDEN);
+            let seen = ctx.input(|i| i.viewport().visible()) == Some(true);
             // With a panel on the screen egui draws by itself: asking too would draw it twice.
-            let draws = ctx.input(|i| i.viewport().visible()) == Some(true)
-                || self.panel.is_some_and(|at| at.elapsed() < HIDDEN);
-            if !draws {
+            let panel = self.panel.is_some_and(|at| at.elapsed() < HIDDEN);
+            let loaded = LOADED.swap(false, Ordering::Relaxed);
+            if !seen && asks(panel, loaded, self.painted.map(|at| now - at)) {
+                self.painted = Some(now);
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
         } else {
@@ -205,6 +225,15 @@ mod tests {
         assert_eq!(wait(window, None, None, 100), TURNING);
         // Never faster than the screen.
         assert_eq!(wait(window, None, None, 0), SMOOTH);
+    }
+
+    #[test]
+    fn a_picture_loaded_apart_reaches_the_screen_with_a_panel_open() {
+        let lately = Some(Duration::from_millis(100));
+        assert!(!asks(true, false, lately));
+        assert!(asks(true, true, lately));
+        assert!(asks(true, false, Some(Duration::from_secs(2))));
+        assert!(asks(false, false, lately));
     }
 
     #[test]

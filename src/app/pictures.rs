@@ -53,7 +53,7 @@ pub fn get(ctx: &Context, file: &Path, large: bool) -> Picture {
         {
             *place = picture;
         }
-        ctx.request_repaint();
+        crate::pace::loaded();
     });
     Picture::Loading
 }

@@ -2,9 +2,11 @@
 //! macOS Dictation does, so music or a video does not get into the microphone.
 //!
 //! Core Audio says which processes are sending sound out; only media apps count (browsers,
-//! Music, Spotify, QuickTime, VLC…), never calls. When one is playing, PadLab presses the media
-//! play/pause key. It presses it again when the voice stops only if it was the one that paused
-//! and the sound is still stopped, so it never starts something you did not have playing.
+//! Music, Spotify, QuickTime, VLC…), never calls. A page can send sound out without having
+//! anything to pause, and then macOS answers the play/pause key by opening Music: so the key is
+//! pressed only when the system has a player, and it plays. It is pressed again when the voice
+//! stops only if PadLab was the one that paused and that player is still there, stopped, so it
+//! never starts something you did not have playing.
 
 // Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -55,8 +57,11 @@ pub fn voice(on: bool) {
 
 /// What [`voice`] does, on the calling thread. Returns what it did.
 pub fn apply(on: bool) -> &'static str {
+    // Asking for the player takes a moment: a voice that is over at once waits for its pause.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock();
     if on {
-        if !mac::media_playing() {
+        if !mac::media_playing() || mac::player() != Some(true) {
             return "nothing playing";
         }
         mac::play_pause();
@@ -71,8 +76,23 @@ pub fn apply(on: bool) -> &'static str {
         if since.elapsed() > SETTLE && mac::media_playing() {
             return "already playing again";
         }
+        match mac::player() {
+            None => return "the player is gone",
+            // Right after pausing it may still say it plays.
+            Some(true) if since.elapsed() > SETTLE => return "already playing again",
+            Some(_) => {}
+        }
         mac::play_pause();
         "resumed"
+    }
+}
+
+/// What the system said about its player.
+fn answer(said: &str) -> Option<bool> {
+    match said.trim() {
+        "playing" => Some(true),
+        "paused" => Some(false),
+        _ => None,
     }
 }
 
@@ -232,6 +252,23 @@ mod mac {
             .any(|p| is_media(&bundle_id(p)))
     }
 
+    /// What the play/pause key would reach. Only Apple's own programs may ask since macOS 15.4, and
+    /// `osascript` is one.
+    const PLAYER: &str = r"ObjC.import('Foundation');
+        $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+        const now = $.NSClassFromString('MRNowPlayingRequest');
+        const path = now.localNowPlayingPlayerPath;
+        path.isNil() || path.client.isNil() ? 'none' : now.localIsPlaying ? 'playing' : 'paused'";
+
+    /// Whether the system has a player and it plays; `None` without one, or if it cannot be known.
+    pub fn player() -> Option<bool> {
+        let said = std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", PLAYER])
+            .output()
+            .ok()?;
+        super::answer(&String::from_utf8_lossy(&said.stdout))
+    }
+
     /// Presses and releases the media play/pause key (NX_KEYTYPE_PLAY).
     pub fn play_pause() {
         const PLAY: isize = 16;
@@ -278,11 +315,22 @@ mod mac {
         false
     }
     pub fn play_pause() {}
+    pub fn player() -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_media;
+    use super::{answer, is_media};
+
+    #[test]
+    fn presses_nothing_without_a_player() {
+        assert_eq!(answer("playing\n"), Some(true));
+        assert_eq!(answer("paused\n"), Some(false));
+        assert_eq!(answer("none\n"), None);
+        assert_eq!(answer(""), None);
+    }
 
     #[test]
     fn media_apps_and_their_helpers_but_not_calls() {
