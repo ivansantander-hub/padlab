@@ -31,6 +31,7 @@ mod keymap;
 mod letters;
 mod media;
 mod menu;
+mod pace;
 mod pads;
 mod page;
 mod panel;

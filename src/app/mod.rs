@@ -274,6 +274,7 @@ struct TesterApp {
     #[cfg(target_os = "macos")]
     _no_app_nap:
         objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+    pace: crate::pace::Pace,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -464,6 +465,10 @@ impl TesterApp {
                     controller.preview_jump();
                 }
                 controller
+            },
+            pace: {
+                crate::pace::start(&cc.egui_ctx);
+                crate::pace::Pace::default()
             },
             map_edit: None,
             pad_edit: pad_view::PadEdit::default(),
@@ -1600,11 +1605,14 @@ impl eframe::App for TesterApp {
     /// With its window closed the app lives on in the menu bar, and its panels are drawn from the
     /// main window's frame: egui skips that frame while the window is hidden unless asked.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-        ctx.request_repaint_after(Duration::from_millis(16));
+        self.pace.before(ctx);
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        // Closed: it lives in the menu bar, with nothing in the window to draw.
+        let window = frame
+            .winit_window()
+            .is_none_or(|w| w.is_visible() != Some(false));
         let ctx = &ui.ctx().clone();
         #[cfg(target_os = "macos")]
         self.menu_bar(ctx);
@@ -1694,6 +1702,39 @@ impl eframe::App for TesterApp {
             };
             self.toast(text.into(), true);
         }
+        if window {
+            self.sections(ui);
+        }
+        #[cfg(target_os = "macos")]
+        let panel = {
+            let ready = self.spaces.ready();
+            let shows = ready && {
+                glass::forget();
+                self.draw_panels(ctx)
+            };
+            self.spaces.follow();
+            // While it waits to be ready there is one about to open.
+            shows || !ready
+        };
+        #[cfg(not(target_os = "macos"))]
+        let panel = self.draw_panels(ctx);
+        let shown = crate::pace::Shown {
+            window: window && ctx.input(|i| i.viewport().visible()) != Some(false),
+            panel,
+            measures: matches!(self.tab, Tab::Live | Tab::Precision | Tab::Guided),
+            moving: self.demo.is_some()
+                || self.playing.is_some()
+                || self.trigger_drive
+                || !self.toasts.is_empty(),
+        };
+        self.pace.after(ctx, shown);
+    }
+}
+
+impl TesterApp {
+    /// What is in the main window.
+    fn sections(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         egui::Panel::left("sidebar")
             .exact_size(SIDEBAR)
             .resizable(false)
@@ -1723,23 +1764,13 @@ impl eframe::App for TesterApp {
                 }
             });
         self.draw_toasts(ctx);
-        #[cfg(target_os = "macos")]
-        {
-            if self.spaces.ready() {
-                glass::forget();
-                self.draw_panels(ctx);
-            }
-            self.spaces.follow();
-        }
-        #[cfg(not(target_os = "macos"))]
-        self.draw_panels(ctx);
-        ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
 
 impl TesterApp {
-    /// What shows over the other apps: the switcher, the Claude panel, labels and cues.
-    fn draw_panels(&self, ctx: &egui::Context) {
+    /// What shows over the other apps: the switcher, the Claude panel, labels and cues. Whether
+    /// there is anything.
+    fn draw_panels(&self, ctx: &egui::Context) -> bool {
         let (picker, jump, jump_target, hud, claude) = self
             .controller
             .status
@@ -1777,6 +1808,8 @@ impl TesterApp {
         let dictation = status
             .ok()
             .and_then(|s| Some((s.dictation.clone()?, s.dictation_button)));
+        let anything =
+            panel.is_some() || picker.is_some() || jump || capture.is_some() || dictation.is_some();
         if let Some((view, button)) = dictation.filter(|_| panel.is_none()) {
             switcher_view::show_dictation(ctx, &view, button);
         }
@@ -1803,6 +1836,7 @@ impl TesterApp {
             let profile = profiles.get(at).or_else(|| profiles.first());
             switcher_view::show_layer(ctx, layer_since.filter(|_| on), profile);
         }
+        anything
     }
 }
 

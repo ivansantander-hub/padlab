@@ -232,6 +232,9 @@ fn label(
     if age > time {
         return;
     }
+    // It fades out in time.
+    let left = (time - HUD_FADE - age).max(0.0);
+    crate::pace::soon(std::time::Duration::from_secs_f32(left));
     let alpha = ((time - age) / HUD_FADE).clamp(0.0, 1.0);
     let monitor = ctx
         .input(|i| i.viewport().monitor_size)
@@ -1063,6 +1066,7 @@ fn pill_right(painter: &egui::Painter, right_center: Pos2, text: &str, color: Co
 }
 
 fn spinner(painter: &egui::Painter, ui: &egui::Ui, center: Pos2) {
+    crate::pace::soon(crate::pace::TURNING);
     let t = ui.input(|i| i.time) as f32;
     let start = t * 5.0;
     let points: Vec<Pos2> = (0..=20)
