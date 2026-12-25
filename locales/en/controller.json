@@ -6,8 +6,6 @@
   "aside_done": "twice: Claude can go on",
   "claude_voice_listening": "Claude voice: listening",
   "claude_voice_stopped": "Claude voice: stopped",
-  "mouse_position_failed": "couldn't read the mouse position",
-  "mouse_move_failed": "couldn't move the mouse",
   "unknown_key": "Unknown key: {name}",
   "app_asks_before_closing": "The app asks for confirmation before closing",
   "closed": "Closed",

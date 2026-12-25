@@ -25,8 +25,10 @@ const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
 pub struct Config {
     pub enabled: bool,
     pub profile: usize,
-    /// Pixels per second at full stick.
+    /// Points per second when the stick gets to its edge; held there it goes faster.
     pub mouse_speed: f32,
+    /// The buttons nearby pull the cursor.
+    pub magnet: bool,
     /// Scroll lines per second at full stick.
     pub scroll_speed: f32,
     /// Show what each button did in a small label at the top right of the screen.
@@ -47,6 +49,7 @@ impl Default for Config {
             enabled: false,
             profile: 0,
             mouse_speed: 1400.0,
+            magnet: true,
             scroll_speed: 18.0,
             hud: true,
             pause_media: true,
@@ -93,6 +96,9 @@ impl Config {
             if let Some(profile) = v["profile"].as_u64().and_then(|p| usize::try_from(p).ok()) {
                 config.profile = profile;
             }
+            if let Some(on) = v["magnet"].as_bool() {
+                config.magnet = on;
+            }
             if let Some(on) = v["hud"].as_bool() {
                 config.hud = on;
             }
@@ -128,6 +134,7 @@ impl Config {
             "enabled": self.enabled,
             "profile": self.profile,
             "mouse_speed": self.mouse_speed,
+            "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
             "hud": self.hud,
             "pause_media": self.pause_media,
@@ -391,26 +398,71 @@ fn profiles_mtime() -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
-/// Moves the mouse with the right stick; what does not reach a whole point is kept in `carry`.
-fn aim(e: &mut Enigo, carry: &mut (f32, f32), stick: (f32, f32), speed: f32, dragging: bool) {
-    carry.0 += curve(stick.0, 0.14) * speed;
-    carry.1 -= curve(stick.1, 0.14) * speed;
-    let (x, y) = (carry.0.trunc(), carry.1.trunc());
-    if x != 0.0 || y != 0.0 {
-        let _ = move_cursor(e, x as i32, y as i32, dragging);
-        carry.0 -= x;
-        carry.1 -= y;
+/// Moves the mouse with the right stick. `buttons` pull the cursor, when there are any.
+#[cfg(target_os = "macos")]
+fn aim(
+    _e: &mut Enigo,
+    hand: &mut Hand,
+    stick: (f32, f32),
+    chosen: f32,
+    buttons: Option<&crate::pointer::Buttons>,
+    dragging: bool,
+) {
+    let speed = hand.pointer.speed(stick, chosen, hand.dt);
+    let targets = buttons
+        .filter(|_| speed != (0.0, 0.0) || hand.moving)
+        .map(crate::pointer::Buttons::now)
+        .unwrap_or_default();
+    let goes = hand
+        .pointer
+        .step(speed, hand.dt, hand.now, crate::jump::cursor, &targets);
+    hand.moving = goes.is_some();
+    if let Some(to) = goes
+        && let Some(at) = place_cursor(to, dragging)
+    {
+        hand.pointer.stopped_at(at);
     }
 }
 
-/// Moves the cursor by a relative amount. On macOS it reads and writes the position in the same
-/// coordinate space (Quartz global, top-left origin): enigo converts from AppKit's bottom-left space
+/// Moves the mouse with the right stick; what does not reach a whole point is kept.
+#[cfg(not(target_os = "macos"))]
+fn aim(
+    e: &mut Enigo,
+    hand: &mut Hand,
+    stick: (f32, f32),
+    chosen: f32,
+    _buttons: Option<&crate::pointer::Buttons>,
+    _dragging: bool,
+) {
+    let speed = hand.pointer.speed(stick, chosen, hand.dt);
+    hand.carry.0 += speed.0 * hand.dt;
+    hand.carry.1 += speed.1 * hand.dt;
+    let (x, y) = (hand.carry.0.trunc(), hand.carry.1.trunc());
+    if x != 0.0 || y != 0.0 {
+        let _ = e.move_mouse(x as i32, y as i32, enigo::Coordinate::Rel);
+        hand.carry.0 -= x;
+        hand.carry.1 -= y;
+    }
+}
+
+/// The right stick from one look at the pad to the next.
+struct Hand {
+    pointer: crate::pointer::Pointer,
+    now: Instant,
+    dt: f32,
+    #[cfg(target_os = "macos")]
+    moving: bool,
+    #[cfg(not(target_os = "macos"))]
+    carry: (f32, f32),
+}
+
+/// Puts the cursor somewhere, or at the nearest point on a screen, and says where. It uses one
+/// coordinate space for all (Quartz global, top-left origin): enigo converts from AppKit's bottom-left space
 /// with the display's height, and after a full-screen game changed the display mode that height and
 /// the cursor's space disagreed, which pinned the cursor to the top edge (it only moved sideways).
-fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputResult<()> {
-    #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+fn place_cursor(to: (f64, f64), dragging: bool) -> Option<(f64, f64)> {
     {
-        let _ = e;
         #[repr(C)]
         #[derive(Clone, Copy)]
         struct CGPoint {
@@ -464,16 +516,11 @@ fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputR
         unsafe {
             let probe = CGEventCreate(std::ptr::null());
             if probe.is_null() {
-                return Err(enigo::InputError::Simulate(t!(
-                    "controller.mouse_position_failed"
-                )));
+                return None;
             }
             let here = CGEventGetLocation(probe);
             CFRelease(probe);
-            let target = CGPoint {
-                x: here.x + f64::from(dx),
-                y: here.y + f64::from(dy),
-            };
+            let target = CGPoint { x: to.0, y: to.1 };
             // Keep the cursor on a screen: the one under the target, else the one it is on.
             let (mut display, mut count) = (0_u32, 0_u32);
             CGGetDisplaysWithPoint(target, 1, &mut display, &mut count);
@@ -491,21 +538,14 @@ fn move_cursor(e: &mut Enigo, dx: i32, dy: i32, dragging: bool) -> enigo::InputR
             let kind = if dragging { LEFT_DRAGGED } else { MOUSE_MOVED };
             let event = CGEventCreateMouseEvent(std::ptr::null(), kind, dest, 0);
             if event.is_null() {
-                return Err(enigo::InputError::Simulate(t!(
-                    "controller.mouse_move_failed"
-                )));
+                return None;
             }
-            CGEventSetIntegerValueField(event, DELTA_X, i64::from(dx));
-            CGEventSetIntegerValueField(event, DELTA_Y, i64::from(dy));
+            CGEventSetIntegerValueField(event, DELTA_X, (dest.x - here.x).round() as i64);
+            CGEventSetIntegerValueField(event, DELTA_Y, (dest.y - here.y).round() as i64);
             CGEventPost(HID_TAP, event);
             CFRelease(event);
+            Some((dest.x, dest.y))
         }
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = dragging;
-        e.move_mouse(dx, dy, enigo::Coordinate::Rel)
     }
 }
 
@@ -1900,7 +1940,17 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut rt_click: Option<Act> = None; // the click it holds
     let mut right;
     let (mut left_x, mut left_y);
-    let (mut carry, mut carry_scroll) = ((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32));
+    let mut carry_scroll = (0.0_f32, 0.0_f32);
+    let mut hand = Hand {
+        pointer: crate::pointer::Pointer::default(),
+        now: Instant::now(),
+        dt: 0.0,
+        #[cfg(target_os = "macos")]
+        moving: false,
+        #[cfg(not(target_os = "macos"))]
+        carry: (0.0, 0.0),
+    };
+    let buttons = crate::pointer::Buttons::new();
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
@@ -1943,6 +1993,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f32().min(0.05);
         last = now;
+        (hand.now, hand.dt) = (now, dt);
         let cfg = config.lock().map(|c| c.clone()).unwrap_or_default();
 
         // Talking to a session from the panel: the same cues as the voice in its terminal.
@@ -2327,7 +2378,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             // Neither uses the right stick, but to choose a part of the screen.
             let zone = with_panel(status, |p| p.zone.is_some()).unwrap_or_default();
             if !zone {
-                aim(e, &mut carry, right, cfg.mouse_speed * dt, false);
+                aim(e, &mut hand, right, cfg.mouse_speed, None, false);
             }
             // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
             let stick = (left_x, left_y);
@@ -2687,6 +2738,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if let Some(target) = found {
                     let (x, y) = target.center();
                     crate::jump::warp(x, y);
+                    hand.pointer.forget();
                 }
                 report(status, |s| {
                     s.jump_target = found;
@@ -2845,6 +2897,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
         // RT is analog: it fires when pressed past half (and a click is held, so it can drag).
         let rt_now = rt > 0.5;
+        let rt_was = rt_held;
         if rt_now != rt_held {
             let is_click = profile
                 .action(Control::Rt, layer)
@@ -2862,8 +2915,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             rt_held = rt_now;
         }
         // Right stick moves the mouse, left stick scrolls.
-        aim(e, &mut carry, right, cfg.mouse_speed * dt, rt_down);
         let (across, down) = scrolls(left_x, left_y);
+        if !pressed.is_empty() || rt_held != rt_was || across != 0.0 || down != 0.0 {
+            buttons.changed();
+        }
+        // Not while dragging: that chooses text, or puts something in its place.
+        let pulls = (cfg.magnet && !rt_down).then_some(&buttons);
+        aim(e, &mut hand, right, cfg.mouse_speed, pulls, rt_down);
         carry_scroll.0 += across * cfg.scroll_speed * dt;
         carry_scroll.1 += down * cfg.scroll_speed * dt;
         for (carry, axis) in [

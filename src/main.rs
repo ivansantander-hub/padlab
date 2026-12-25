@@ -34,6 +34,7 @@ mod menu;
 mod pads;
 mod page;
 mod panel;
+mod pointer;
 mod rumble;
 mod schedule;
 mod search;
@@ -130,6 +131,8 @@ fn main() -> ExitCode {
             let t = std::time::Instant::now();
             let list = jump::targets();
             println!("{} targets in {:?}", list.len(), t.elapsed());
+            let t = std::time::Instant::now();
+            println!("{} in sight in {:?}", jump::in_sight().len(), t.elapsed());
             for target in list.iter().take(5) {
                 println!("    {target:?}");
             }
