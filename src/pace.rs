@@ -1,0 +1,232 @@
+//! When PadLab draws. Nothing on the screen changes most of the time, so it draws at the speed of
+//! the screen only while something moves or the pad is in use, and looks now and then otherwise.
+//! Other threads say here that there is something new.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, OnceLock};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+
+const SMOOTH: Duration = Duration::from_millis(16);
+/// The pad is in use with nothing on the screen: it may open something.
+const READY: Duration = Duration::from_millis(50);
+/// The mark of something at work turns in steps, as the system's own.
+pub const TURNING: Duration = Duration::from_millis(100);
+/// With a panel over the other apps: its sessions and conversations change by themselves.
+const PANEL: Duration = Duration::from_millis(100);
+/// With only the main window.
+const WINDOW: Duration = Duration::from_millis(250);
+/// With nothing on the screen. What must be seen at once wakes it up.
+const HIDDEN: Duration = Duration::from_millis(500);
+/// How often it gives back the memory it no longer uses, at a quiet moment.
+const GIVING: Duration = Duration::from_secs(30);
+/// How long after using the pad things may still be moving.
+const AFTERWARDS: u64 = 1500;
+/// How long after the pad last said anything its measures still change.
+const MEASURING: u64 = 500;
+
+static UI: OnceLock<egui::Context> = OnceLock::new();
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+/// Milliseconds since `START`; 0 is never.
+static TOUCHED: AtomicU64 = AtomicU64::new(0);
+static HEARD: AtomicU64 = AtomicU64::new(0);
+/// The window that measures the pad is on the screen, so every reading matters.
+static MEASURES: AtomicBool = AtomicBool::new(false);
+/// Someone asked for a frame that a hidden window would not draw by itself.
+static DUE: AtomicBool = AtomicBool::new(false);
+/// What is being drawn moves: the next frame, in milliseconds. `u64::MAX` when nothing does.
+static SOON: AtomicU64 = AtomicU64::new(u64::MAX);
+
+fn millis() -> u64 {
+    u64::try_from(START.elapsed().as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1)
+}
+
+/// The window to wake up.
+pub fn start(ctx: &egui::Context) {
+    let _ = UI.set(ctx.clone());
+}
+
+/// Something changed that has to be seen now.
+pub fn wake() {
+    DUE.store(true, Ordering::Relaxed);
+    if let Some(ctx) = UI.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// The pad is being used.
+pub fn touched() {
+    let now = millis();
+    let before = TOUCHED.swap(now, Ordering::Relaxed);
+    // While it is in use the window already draws one frame after another.
+    if before == 0 || now - before.min(now) > AFTERWARDS / 2 {
+        wake();
+    }
+}
+
+/// The pad said something, even if only that a stick at rest trembles.
+pub fn heard() {
+    let now = millis();
+    let before = HEARD.swap(now, Ordering::Relaxed);
+    let quiet = before == 0 || now - before.min(now) > MEASURING / 2;
+    if quiet && MEASURES.load(Ordering::Relaxed) {
+        wake();
+    }
+}
+
+/// What is being drawn moves: draw again after `wait` at most.
+pub fn soon(wait: Duration) {
+    let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    SOON.fetch_min(wait, Ordering::Relaxed);
+}
+
+/// What is on the screen after drawing a frame.
+#[derive(Clone, Copy, Default)]
+pub struct Shown {
+    pub window: bool,
+    /// Something over the other apps.
+    pub panel: bool,
+    /// The section in the window shows what the pad says as it says it.
+    pub measures: bool,
+    /// A demo, a vibration or a notice on its way.
+    pub moving: bool,
+}
+
+/// How long until the next frame.
+fn wait(shown: Shown, touched: Option<u64>, heard: Option<u64>, soon: u64) -> Duration {
+    let recent = |ago: Option<u64>, limit: u64| ago.is_some_and(|ago| ago < limit);
+    let seen = shown.window || shown.panel;
+    if shown.moving
+        || seen && recent(touched, AFTERWARDS)
+        || shown.window && shown.measures && recent(heard, MEASURING)
+    {
+        return SMOOTH;
+    }
+    let calm = if recent(touched, AFTERWARDS) {
+        READY
+    } else if shown.panel {
+        PANEL
+    } else if shown.window {
+        WINDOW
+    } else {
+        HIDDEN
+    };
+    calm.min(Duration::from_millis(soon)).max(SMOOTH)
+}
+
+/// Gives the system back the memory that pictures and closed panels left free: macOS counts it as
+/// used until then.
+#[cfg(target_os = "macos")]
+fn give_back() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a documented libc call, safe from any thread; no zone means all of them, and no goal,
+    // as much as there is.
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn give_back() {}
+
+/// Decides when the next frame is.
+#[derive(Default)]
+pub struct Pace {
+    next: Option<Instant>,
+    /// When something over the other apps was last drawn.
+    panel: Option<Instant>,
+    /// When it last gave memory back.
+    gave: Option<Instant>,
+}
+
+impl Pace {
+    /// Before each frame. egui draws no hidden window unless it is asked to, each time, and
+    /// asking brings another frame at once: so only when its time has come.
+    pub fn before(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let left = self.next.map_or(Duration::ZERO, |at| at - now.min(at));
+        if DUE.swap(false, Ordering::Relaxed) || left.is_zero() {
+            self.next = Some(now + HIDDEN);
+            // With a panel on the screen egui draws by itself: asking too would draw it twice.
+            let draws = ctx.input(|i| i.viewport().visible()) == Some(true)
+                || self.panel.is_some_and(|at| at.elapsed() < HIDDEN);
+            if !draws {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            }
+        } else {
+            ctx.request_repaint_after(left);
+        }
+    }
+
+    /// After each frame.
+    pub fn after(&mut self, ctx: &egui::Context, shown: Shown) {
+        MEASURES.store(shown.window && shown.measures, Ordering::Relaxed);
+        let ago = |at: &AtomicU64| {
+            let at = at.load(Ordering::Relaxed);
+            (at > 0).then(|| millis().saturating_sub(at))
+        };
+        let soon = SOON.swap(u64::MAX, Ordering::Relaxed);
+        let wait = wait(shown, ago(&TOUCHED), ago(&HEARD), soon);
+        if wait >= PANEL && self.gave.is_none_or(|at| at.elapsed() > GIVING) {
+            give_back();
+            self.gave = Some(Instant::now());
+        }
+        self.panel = shown.panel.then(Instant::now);
+        self.next = Some(Instant::now() + wait);
+        ctx.request_repaint_after(wait);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOTHING: u64 = u64::MAX;
+
+    #[test]
+    fn draws_little_when_nothing_happens() {
+        let hidden = Shown::default();
+        let window = Shown {
+            window: true,
+            ..hidden
+        };
+        let panel = Shown {
+            panel: true,
+            ..hidden
+        };
+        assert_eq!(wait(hidden, None, None, NOTHING), HIDDEN);
+        assert_eq!(wait(window, Some(9000), None, NOTHING), WINDOW);
+        assert_eq!(wait(panel, Some(9000), Some(10), NOTHING), PANEL);
+        assert_eq!(wait(window, None, None, 100), TURNING);
+        // Never faster than the screen.
+        assert_eq!(wait(window, None, None, 0), SMOOTH);
+    }
+
+    #[test]
+    fn follows_the_pad_smoothly_while_it_is_used() {
+        let window = Shown {
+            window: true,
+            ..Shown::default()
+        };
+        assert_eq!(wait(window, Some(20), None, NOTHING), SMOOTH);
+        // With nothing on the screen it only gets ready.
+        assert_eq!(wait(Shown::default(), Some(20), None, NOTHING), READY);
+        // A stick that trembles counts only where it is measured.
+        assert_eq!(wait(window, None, Some(20), NOTHING), WINDOW);
+        let measures = Shown {
+            measures: true,
+            ..window
+        };
+        assert_eq!(wait(measures, None, Some(20), NOTHING), SMOOTH);
+        let moving = Shown {
+            moving: true,
+            ..Shown::default()
+        };
+        assert_eq!(wait(moving, None, None, NOTHING), SMOOTH);
+    }
+}

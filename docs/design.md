@@ -61,6 +61,16 @@ light mode.
 - Controls come from `src/ui/widgets.rs`: `card`, `pill`, `segmented`, `primary_button`,
   `ghost_button`, `slider`, `toggle`.
 
+## When it draws
+
+PadLab is open all day, so it draws only when something can have changed (`src/pace.rs`):
+
+- At the speed of the screen while the pad is in use or something moves (a demo, a vibration, a
+  notice), and in the sections that measure the pad, while it says anything.
+- A few times a second otherwise, and twice a second with nothing on the screen.
+- What draws something that moves by itself says so with `pace::soon`, and another thread with
+  something to show at once calls `pace::wake`. Never ask for a frame every 16 ms «just in case».
+
 ## Checking a change
 
 `--still` opens a PadLab that leaves the pad, the keyboard and Claude alone and does not take the
