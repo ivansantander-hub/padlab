@@ -98,7 +98,8 @@ on Anthropic's servers. It listens in the first language of the computer; to use
 it has. If it is cut off, it writes what it heard.
 
 Like macOS Dictation it pauses what is playing — only media apps (browsers, Music, Spotify,
-QuickTime, VLC…) that Core Audio reports as sounding, never calls — with the play/pause key, and
+QuickTime, VLC…) that Core Audio reports as sounding, never calls — with the play/pause key, only
+when macOS has something to pause (without it, that key would open Music), and
 resumes it when you stop unless you pressed play yourself meanwhile (switch «Pause music while you
 talk with Y»; `padlab media [on]` checks it).
 
