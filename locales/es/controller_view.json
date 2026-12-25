@@ -40,6 +40,7 @@
   "restart_padlab": "Reiniciar PadLab",
   "profile": "Perfil",
   "mouse": "Mouse",
+  "magnet": "Pegar el cursor a los botones cercanos",
   "pixels_per_second": "{value} px/s",
   "scroll": "Scroll",
   "lines_per_second": "{value} líneas/s",

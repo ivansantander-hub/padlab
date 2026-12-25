@@ -6,8 +6,6 @@
   "aside_done": "dos veces: Claude ya puede seguir",
   "claude_voice_listening": "Voz de Claude: escuchando",
   "claude_voice_stopped": "Voz de Claude: detenida",
-  "mouse_position_failed": "no se pudo leer la posición del mouse",
-  "mouse_move_failed": "no se pudo mover el mouse",
   "unknown_key": "Tecla desconocida: {name}",
   "app_asks_before_closing": "La app pide confirmación antes de cerrarse",
   "closed": "Cerrado",

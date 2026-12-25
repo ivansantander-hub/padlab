@@ -151,7 +151,7 @@ impl StickAnalyzer {
         };
         let axes = [0.0, 90.0, 180.0, 270.0].map(around).iter().sum::<f32>() / 4.0;
         let diagonals = [45.0, 135.0, 225.0, 315.0].map(around).iter().sum::<f32>() / 4.0;
-        (axes > 0.0).then(|| diagonals / axes)
+        (axes > 0.0).then_some(diagonals / axes)
     }
 
     /// Deadzone that hides the measured resting drift, with a small margin.
@@ -236,7 +236,7 @@ impl RateMeter {
         }
         gaps.sort_by(f32::total_cmp);
         let median = gaps[gaps.len() / 2];
-        (median > 0.0).then(|| 1.0 / median)
+        (median > 0.0).then_some(1.0 / median)
     }
 
     pub fn tick(&mut self, now: Instant) {
