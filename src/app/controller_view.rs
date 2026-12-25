@@ -625,6 +625,9 @@ impl TesterApp {
                         });
                     });
                     ui.add_space(6.0);
+                    if cfg!(target_os = "macos") {
+                        widgets::toggle(ui, &mut config.magnet, t!("controller_view.magnet"));
+                    }
                     widgets::toggle(
                         ui,
                         &mut config.hud,
@@ -893,6 +896,7 @@ impl TesterApp {
             || config.hud != before.hud
             || config.pause_media != before.pause_media
             || config.claude_haptics != before.claude_haptics
+            || config.magnet != before.magnet
             || config.claude_dictation != before.claude_dictation
             || (config.mouse_speed - before.mouse_speed).abs() > f32::EPSILON
             || (config.scroll_speed - before.scroll_speed).abs() > f32::EPSILON
