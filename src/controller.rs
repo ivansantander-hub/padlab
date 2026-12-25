@@ -1518,6 +1518,7 @@ fn watch_claude(status: &Arc<Mutex<Status>>) {
     crate::claude_hooks::listen(
         move |message| {
             let mut s = hooks_status.lock().ok()?;
+            crate::pace::wake();
             on_claude(&mut s, message)
         },
         move |request| {
@@ -2014,6 +2015,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         let mut released: Vec<Control> = Vec::new();
         let mut changes: Vec<crate::standin::Change> = Vec::new();
         while let Some(raw) = gilrs.next_event() {
+            crate::pace::heard();
             // A d-pad that is an axis gives its buttons.
             let Some(event) = Some(raw).filter_ev(&axis_dpad_to_button, &mut gilrs) else {
                 continue;
@@ -2070,6 +2072,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 held_since.insert(control, now);
                 pressed.push(control);
             }
+        }
+        let leans = [right.0, right.1, left_x, left_y]
+            .iter()
+            .any(|v| v.abs() > 0.2);
+        if !held.is_empty() || !released.is_empty() || leans || lt > 0.2 || rt > 0.2 {
+            crate::pace::touched();
         }
         // Without sticks the d-pad moves what is captured.
         let steer = if face.sticks() > 0 {
@@ -2210,11 +2218,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
         let Some(e) = enigo.as_mut() else { continue };
-        let moving = [right.0, right.1, left_x, left_y]
-            .iter()
-            .any(|v| v.abs() > 0.2)
-            || lt > 0.2
-            || rt > 0.2;
+        let moving = leans || lt > 0.2 || rt > 0.2;
         if !pressed.is_empty() || !released.is_empty() || moving {
             crate::activity::hit(crate::activity::Device::Pad);
         }
