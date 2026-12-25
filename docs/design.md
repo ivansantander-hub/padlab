@@ -69,7 +69,8 @@ PadLab is open all day, so it draws only when something can have changed (`src/p
   notice), and in the sections that measure the pad, while it says anything.
 - A few times a second otherwise, and twice a second with nothing on the screen.
 - What draws something that moves by itself says so with `pace::soon`, and another thread with
-  something to show at once calls `pace::wake`. Never ask for a frame every 16 ms «just in case».
+  something to show at once calls `pace::wake`, or `pace::loaded` if it loaded a picture. Never ask
+  for a frame every 16 ms «just in case».
 
 ## Checking a change
 
