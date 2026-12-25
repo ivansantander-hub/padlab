@@ -51,7 +51,7 @@ switcher, jump-to-click and Claude Code voice.
 | **A / B** | Enter / Esc |
 | **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
 | **X twice** | In Orca, removes the selected Claude Code session |
-| **Right stick · RT** | Mouse · click and drag |
+| **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |

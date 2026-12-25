@@ -16,6 +16,12 @@ impl Target {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
 
+    /// Whether `other` is whole inside.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn covers(&self, other: &Target) -> bool {
+        self.contains((other.x, other.y)) && self.contains((other.x + other.w, other.y + other.h))
+    }
+
     fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
@@ -61,10 +67,15 @@ pub fn next(targets: &[Target], from: (f64, f64), dir: Dir) -> Option<Target> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{cursor, targets, warp};
+pub use mac::{cursor, in_sight, targets, warp};
 
 #[cfg(not(target_os = "macos"))]
 pub fn targets() -> Vec<Target> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn in_sight() -> Vec<Target> {
     Vec::new()
 }
 
@@ -103,6 +114,13 @@ mod mac {
         height: f64,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
         fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
@@ -128,6 +146,8 @@ mod mac {
         fn AXValueGetTypeID() -> usize;
         fn CGEventCreate(source: *const c_void) -> *mut c_void;
         fn CGEventGetLocation(event: *mut c_void) -> CGPoint;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+        fn CGRectMakeWithDictionaryRepresentation(dict: CFTypeRef, rect: *mut CGRect) -> bool;
         fn CGWarpMouseCursorPosition(point: CGPoint) -> i32;
         fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
     }
@@ -139,6 +159,8 @@ mod mac {
         fn CFArrayGetTypeID() -> usize;
         fn CFArrayGetCount(array: CFTypeRef) -> isize;
         fn CFArrayGetValueAtIndex(array: CFTypeRef, index: isize) -> CFTypeRef;
+        fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFNumberGetValue(number: CFTypeRef, kind: isize, out: *mut c_void) -> bool;
     }
 
     const AX_POINT: u32 = 1;
@@ -372,9 +394,84 @@ mod mac {
 
     /// Clickable elements of the front app's focused window (and its menu bar), on screen.
     pub fn targets() -> Vec<Target> {
+        frontmost_pid().map(|pid| scan(pid).0).unwrap_or_default()
+    }
+
+    /// The same without those under another window, an open menu too.
+    pub fn in_sight() -> Vec<Target> {
         let Some(pid) = frontmost_pid() else {
             return Vec::new();
         };
+        let (mut targets, window) = scan(pid);
+        let over = window.map(|w| over(pid, &w)).unwrap_or_default();
+        targets.retain(|t| !over.iter().any(|o| o.contains(t.center())));
+        targets
+    }
+
+    /// What is in front of the window of `pid` that takes up `window`.
+    fn over(pid: i32, window: &Target) -> Vec<Target> {
+        const ON_SCREEN_ONLY: u32 = 1;
+        const EXCLUDE_DESKTOP: u32 = 16;
+        const SINT64: isize = 4;
+        let mut found: Vec<(i64, Target)> = Vec::new();
+        let mut reached = false;
+        autoreleasepool(|_| {
+            // SAFETY: the list is +1 and released by `Cf`; its dictionaries and their values are
+            // borrowed while it lives, and checked for null before being read.
+            unsafe {
+                let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+                if list.is_null() {
+                    return;
+                }
+                let list = Cf(list);
+                let (owner, level) = (cfstr("kCGWindowOwnerPID"), cfstr("kCGWindowLayer"));
+                let place = cfstr("kCGWindowBounds");
+                for i in 0..CFArrayGetCount(list.0) {
+                    let dict = CFArrayGetValueAtIndex(list.0, i);
+                    let value = |key: &Retained<NSString>| {
+                        CFDictionaryGetValue(dict, Retained::as_ptr(key).cast())
+                    };
+                    let number = |key: &Retained<NSString>| {
+                        let (n, mut out) = (value(key), 0_i64);
+                        let out_ptr = std::ptr::from_mut(&mut out).cast();
+                        (!n.is_null() && CFNumberGetValue(n, SINT64, out_ptr)).then_some(out)
+                    };
+                    let (bounds, mut rect) = (value(&place), CGRect::default());
+                    if bounds.is_null()
+                        || !CGRectMakeWithDictionaryRepresentation(bounds, &mut rect)
+                    {
+                        continue;
+                    }
+                    let frame = Target {
+                        x: rect.origin.x,
+                        y: rect.origin.y,
+                        w: rect.size.width,
+                        h: rect.size.height,
+                    };
+                    let (owner, level) = (number(&owner), number(&level).unwrap_or(0));
+                    if owner == Some(i64::from(pid)) && level == 0 && same_spot(&frame, window) {
+                        reached = true;
+                        break;
+                    }
+                    // PadLab's own labels let the mouse through, and so do the clear sheets over
+                    // the whole screen of the Dock and others.
+                    let mine = owner == Some(i64::from(std::process::id()));
+                    if !mine && !(level != 0 && frame.covers(window)) {
+                        found.push((level, frame));
+                    }
+                }
+            }
+        });
+        // Not in the list as such (a sheet, a dialog): only menus are surely over it.
+        found
+            .into_iter()
+            .filter(|(level, _)| reached || *level > 0)
+            .map(|(_, frame)| frame)
+            .collect()
+    }
+
+    /// The clickable elements of an app's focused window, and where that window is.
+    fn scan(pid: i32) -> (Vec<Target>, Option<Target>) {
         autoreleasepool(|_| {
             // SAFETY: creates the app element (+1, released by `Cf`).
             let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
@@ -405,16 +502,15 @@ mod mac {
             let mut out = Vec::new();
             let mut visited = 0;
             let Some(window) = attribute(app.0, "AXFocusedWindow") else {
-                return out;
+                return (out, None);
             };
-            let bounds = read(window.0, &names_cf)
-                .and_then(|n| n.frame)
-                .unwrap_or(Target {
-                    x: -1e5,
-                    y: -1e5,
-                    w: 2e5,
-                    h: 2e5,
-                });
+            let frame = read(window.0, &names_cf).and_then(|n| n.frame);
+            let bounds = frame.unwrap_or(Target {
+                x: -1e5,
+                y: -1e5,
+                w: 2e5,
+                h: 2e5,
+            });
             walk(
                 window.0,
                 &names_cf,
@@ -424,7 +520,7 @@ mod mac {
                 &mut out,
                 None,
             );
-            out
+            (out, frame)
         })
     }
 

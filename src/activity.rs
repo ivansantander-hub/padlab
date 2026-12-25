@@ -131,7 +131,7 @@ impl Day {
     /// Hand switches per active hour.
     pub fn switches_per_hour(&self) -> Option<f64> {
         let hours = self.total() / 3600.0;
-        (hours > 0.05).then(|| self.switches as f64 / hours)
+        (hours > 0.05).then_some(self.switches as f64 / hours)
     }
 }
 
