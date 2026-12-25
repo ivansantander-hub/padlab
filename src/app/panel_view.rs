@@ -1763,6 +1763,7 @@ pub(super) fn state_mark(painter: &Painter, center: Pos2, state: State) {
             painter.add(Shape::line(tick, Stroke::new(2.0_f32, ink)));
         }
         State::Working => {
+            crate::pace::soon(crate::pace::TURNING);
             let start = painter.ctx().input(|i| i.time) as f32 * 4.0;
             let arc: Vec<Pos2> = (0..=16)
                 .map(|i| {
