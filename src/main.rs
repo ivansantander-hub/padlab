@@ -14,6 +14,7 @@ mod agents;
 mod analysis;
 mod app;
 mod arrange;
+mod assistant;
 mod changes;
 mod claude_hooks;
 mod clipboard;
@@ -30,8 +31,10 @@ mod input;
 mod jump;
 mod keymap;
 mod letters;
+mod measure;
 mod media;
 mod menu;
+mod orders;
 mod pace;
 mod pads;
 mod page;
@@ -47,7 +50,10 @@ mod status;
 mod steps;
 mod subagents;
 mod switcher;
+mod system;
+mod tabs;
 mod talk;
+mod touch;
 mod tv;
 mod ui;
 mod usage;
@@ -84,6 +90,24 @@ fn main() -> ExitCode {
             }
         },
         Some("daemon") => wake::daemon(),
+        Some("orders") => match std::env::args().nth(2).as_deref() {
+            Some("clear") => match measure::erase() {
+                Ok(()) => {
+                    println!("{}", t!("measure.erased"));
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("{why}");
+                    ExitCode::FAILURE
+                }
+            },
+            days => {
+                const WEEK: i64 = 7;
+                let days = days.and_then(|d| d.parse().ok()).unwrap_or(WEEK);
+                println!("{}", measure::report(days));
+                ExitCode::SUCCESS
+            }
+        },
         #[cfg(target_os = "macos")]
         Some("dictate") => {
             std::thread::sleep(std::time::Duration::from_secs(1));

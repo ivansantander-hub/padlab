@@ -47,5 +47,11 @@
   "dictation_opening": "Preparando…",
   "dictation_writing": "Escribiendo…",
   "dictation_insert": "Escribir aquí",
-  "dictation_send": "Enviar"
+  "dictation_send": "Enviar",
+  "order_do": "Hacerlo",
+  "order_doing": "Haciéndolo…",
+  "order_sure": "¿Seguro?",
+  "order_yes": "Sí",
+  "order_done": "Listo",
+  "order_failed": "No se hizo"
 }

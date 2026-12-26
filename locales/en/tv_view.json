@@ -63,14 +63,10 @@
   "how": "How to use it",
   "how_1": "Double {LB} opens the panel and {LT} goes to the TV.",
   "how_2": "← and → turn the volume down and up; on the Mac's screen, they change the mode.",
-  "how_3": "{Y} to say what to watch on YouTube or, on the Mac's screen, which window goes on each screen.",
+  "how_3": "{Y} to say what to watch on YouTube.",
   "how_4": "{A} opens and closes apps, pauses or sends a file.",
   "limits": "What the TV does not allow over the network",
   "limits_text": "Turning it on or off, moving through its menus, changing HDMI and muting it. Its own remote is still needed for that.",
   "b_down": "Down",
-  "b_up": "Up",
-  "windows": "Move windows by voice",
-  "b_say": "Say it",
-  "b_windows": "Move windows",
-  "moving": "Moving the windows…"
+  "b_up": "Up"
 }

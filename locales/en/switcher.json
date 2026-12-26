@@ -21,5 +21,8 @@
   "worktrees_not_closed": "worktrees aren't closed from here",
   "app_not_open": "that app isn't open",
   "app_no_longer_open": "the app is no longer open",
-  "session_without_window": "that session has no open window"
+  "session_without_window": "that session has no open window",
+  "one_window": "{app} has only one window in this desktop.",
+  "no_merge": "{app} does not let its windows be merged.",
+  "merge_left": "{app}: merged, but for {count} private or of another profile."
 }

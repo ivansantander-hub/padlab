@@ -71,7 +71,7 @@ and how long that takes.
 |---|---|
 | A / B | Enter / Esc |
 | Y | Talk, in any app and in Claude Code (see below). Y is also the button that talks in the Claude panel. |
-| X | Nothing by itself. In Orca, two quick X send Ctrl+X, which removes the selected session in Claude Code's session list. |
+| X | Say what the Mac has to do, and X again does it: [Voice orders](voice.md). In Orca, two quick X send Ctrl+X, which removes the selected session in Claude Code's session list. |
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
@@ -84,6 +84,9 @@ and how long that takes.
 
 Hold LT for a moment and its buttons are listed at the bottom of the screen. LT + Y, A, X and RT do
 the same in **Mouse only**.
+
+**X · Orders.** Y writes what you say; X does it: «open Spotify, minimize Edge and turn the volume up».
+All that can be said is in [Voice orders](voice.md) and in the «Voice» tab.
 
 **Y · Talk.** The same everywhere: Y starts and Y ends. PadLab opens `claude` in a terminal nobody
 sees (in its own empty folder, with nothing sent to it), holds Space there so Claude's own voice
@@ -333,7 +336,7 @@ a new one with `claude attach`.
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
-`aside|search|found|windows|tv|tv-screen|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
+`aside|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in
 [design.md](design.md).

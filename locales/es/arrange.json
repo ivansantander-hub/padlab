@@ -1,11 +1,8 @@
 {
-  "unclear": "No entendí qué mover: «{said}»",
   "no_tv": "No hay otra pantalla. Muestra primero la del Mac en la tele.",
-  "no_permission": "Falta el permiso de Accesibilidad para mover ventanas.",
   "no_window": "{app} no tiene ventanas abiertas.",
   "no_front": "No hay ninguna ventana al frente.",
   "stuck": "No se dejó mover: {app}",
-  "only_mac": "Mover ventanas solo funciona en Mac.",
   "swapped": "Ventanas intercambiadas",
   "everything": "Todo",
   "rest": "Lo demás",

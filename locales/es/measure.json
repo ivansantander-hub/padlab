@@ -1,0 +1,10 @@
+{
+  "title": "{count} órdenes en {days} días",
+  "all": "Todas",
+  "row": "{count} órdenes · {percent} % bien · la mitad en menos de {half} · 9 de 10 en menos de {most}",
+  "parts": "En promedio: transcribir {write} · entender {understand} · Claude {claude} · leer y hacer {does}",
+  "slow": "Las más lentas:",
+  "failed": "Las que fallaron:",
+  "erased": "Registro borrado.",
+  "stopped": "Detenidas por ti: {count}"
+}

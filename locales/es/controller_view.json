@@ -77,5 +77,6 @@
   "controller_mode_off": "Modo mando apagado",
   "edit": "Editar",
   "hint_screenshot": "Eliges una parte de la pantalla (o la ventana, o toda) y queda copiada para pegarla donde quieras.",
-  "dictate_with_claude": "Dictar con la voz de Claude (si no, con macOS)"
+  "dictate_with_claude": "Dictar con la voz de Claude (si no, con macOS)",
+  "hint_order": "Presiona, di qué debe hacer el Mac y presiona otra vez. Las frases están en la pestaña Voz."
 }

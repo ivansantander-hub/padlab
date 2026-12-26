@@ -1,0 +1,10 @@
+{
+  "title": "{count} orders in {days} days",
+  "all": "All",
+  "row": "{count} orders · {percent}% worked · half in under {half} · 9 in 10 in under {most}",
+  "parts": "On average: writing down {write} · understanding {understand} · Claude {claude} · reading and doing {does}",
+  "slow": "The slowest:",
+  "failed": "The ones that failed:",
+  "erased": "Log erased.",
+  "stopped": "Stopped by you: {count}"
+}

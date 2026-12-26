@@ -1,5 +1,5 @@
-//! Moving windows between this computer's screen and the TV with a phrase: «Edge on the TV and Brave
-//! on the Mac». The phrase is understood here, in Spanish and in English, without asking Claude.
+//! Where windows go, said with a phrase: «Edge on the TV and Brave on the Mac», «full screen». It is
+//! the part of [`crate::orders`] that places windows, on this computer's screen or on the TV.
 
 // Most of this feeds the macOS backend; elsewhere it only builds.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -86,7 +86,7 @@ impl Frame {
 }
 
 /// The words of a text, without capitals, accents or marks.
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     let plain: String = text
         .to_lowercase()
         .chars()
@@ -104,15 +104,33 @@ fn words(text: &str) -> Vec<String> {
     plain.split_whitespace().map(str::to_string).collect()
 }
 
+/// The names of the apps, in words, and whether each one is open.
+pub type Names = [(Vec<String>, bool)];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+pub enum Item {
     Who(Who),
     /// «Send it»: only counts when nothing else was named.
     It,
-    Side(Side),
+    /// `from` when it says where something is: «what is on the TV».
+    Side {
+        to: Side,
+        from: bool,
+    },
     How(How),
     Swap,
+    /// The word at this place says nothing known.
+    Unknown(usize),
 }
+
+const TV: Item = Item::Side {
+    to: Side::Tv,
+    from: false,
+};
+const COMPUTER: Item = Item::Side {
+    to: Side::Computer,
+    from: false,
+};
 
 /// Longer ones before the shorter ones that begin the same.
 const PHRASES: &[(&str, Item)] = &[
@@ -128,27 +146,27 @@ const PHRASES: &[(&str, Item)] = &[
     ("maximizado", Item::How(How::Fill)),
     ("maximize", Item::How(How::Fill)),
     ("maximized", Item::How(How::Fill)),
-    ("televisor", Item::Side(Side::Tv)),
-    ("television", Item::Side(Side::Tv)),
-    ("tele", Item::Side(Side::Tv)),
-    ("tv", Item::Side(Side::Tv)),
-    ("telly", Item::Side(Side::Tv)),
-    ("otra pantalla", Item::Side(Side::Tv)),
-    ("segunda pantalla", Item::Side(Side::Tv)),
-    ("pantalla grande", Item::Side(Side::Tv)),
-    ("pantalla externa", Item::Side(Side::Tv)),
-    ("pantalla extendida", Item::Side(Side::Tv)),
-    ("other screen", Item::Side(Side::Tv)),
-    ("second screen", Item::Side(Side::Tv)),
-    ("big screen", Item::Side(Side::Tv)),
-    ("monitor", Item::Side(Side::Tv)),
-    ("mac", Item::Side(Side::Computer)),
-    ("macbook", Item::Side(Side::Computer)),
-    ("computador", Item::Side(Side::Computer)),
-    ("computadora", Item::Side(Side::Computer)),
-    ("portatil", Item::Side(Side::Computer)),
-    ("computer", Item::Side(Side::Computer)),
-    ("laptop", Item::Side(Side::Computer)),
+    ("televisor", TV),
+    ("television", TV),
+    ("tele", TV),
+    ("tv", TV),
+    ("telly", TV),
+    ("otra pantalla", TV),
+    ("segunda pantalla", TV),
+    ("pantalla grande", TV),
+    ("pantalla externa", TV),
+    ("pantalla extendida", TV),
+    ("other screen", TV),
+    ("second screen", TV),
+    ("big screen", TV),
+    ("monitor", TV),
+    ("mac", COMPUTER),
+    ("macbook", COMPUTER),
+    ("computador", COMPUTER),
+    ("computadora", COMPUTER),
+    ("portatil", COMPUTER),
+    ("computer", COMPUTER),
+    ("laptop", COMPUTER),
     ("todo lo demas", Item::Who(Who::Rest)),
     ("todos los demas", Item::Who(Who::Rest)),
     ("todas las demas", Item::Who(Who::Rest)),
@@ -182,10 +200,59 @@ const PHRASES: &[(&str, Item)] = &[
     ("swap", Item::Swap),
 ];
 
-/// «Pásala», «envíalo»: verbs that carry what they move.
-const VERBS: &[&str] = &[
-    "pasa", "manda", "envia", "pon", "mueve", "trae", "lleva", "deja", "saca", "coloca",
-];
+/// The verbs that place windows.
+const VERBS: &str = "\
+    dejando manten conserva conservar pasa pase pasar pases manda mande mandar mandes envia \
+    envie enviar envies pon ponga \
+    poner pongas mueve mueva mover muevas trae traiga traer traigas lleva lleve llevar \
+    lleves deja deje dejar dejes saca saque sacar saques quita quite quitar quites coloca \
+    coloque colocar sal salir put move send bring take keep leave exit";
+
+/// Words that go with an order and change nothing.
+const FILLER: &str = "\
+    a al ante con de del desde e el en entre es esa ese eso esta este la las le les lo los \
+    me mi mis nos o para por que se si su sus te tu un una unos unas y ya ahi aqui aca alla \
+    ahora ahorita entonces luego despues tambien ademas solo solamente bien mejor favor \
+    gracias porfa porfavor quiero quisiera necesito puedes podrias puede haz hazme hacer ok \
+    okay vale listo dale bueno oye eh mmm lado parte mitad pantalla ventanas app apps \
+    aplicacion aplicaciones programa programas abierto abierta abiertos abiertas modo hacia \
+    sobre queda quede queden quedar sea vaya vayan actual frente adelante the an and to on \
+    in of at my please can could you i want would like windows application applications \
+    program programs screen now also then too for from with just thanks so that s hey side \
+    half mode make current front into is be out one them padlab turn toma tome tomar sola unica single";
+
+/// Whether a list written as one text has a word.
+pub fn has(list: &str, word: &str) -> bool {
+    list.split(' ').any(|w| w == word)
+}
+
+pub fn is_filler(word: &str) -> bool {
+    has(FILLER, word)
+}
+
+/// The verb of a word that also carries what it acts on: «ciérralo», «pásamela».
+pub fn verb(word: &str) -> (&str, bool) {
+    const IT: &[&str] = &["melos", "melas", "melo", "mela", "los", "las", "lo", "la"];
+    let carried = IT.iter().find_map(|end| word.strip_suffix(end));
+    match carried.filter(|v| v.len() > 2) {
+        Some(verb) => (verb, true),
+        None => {
+            let bare = ["me", "le", "les"]
+                .iter()
+                .find_map(|e| word.strip_suffix(e));
+            (bare.filter(|v| v.len() > 2).unwrap_or(word), false)
+        }
+    }
+}
+
+/// Whether a word places windows, and whether it carries which one.
+pub fn places(word: &str) -> Option<bool> {
+    let (bare, it) = verb(word);
+    if has(VERBS, word) {
+        return Some(false);
+    }
+    has(VERBS, bare).then_some(it)
+}
 
 /// How a dictation may write the names it does not know.
 const HEARD: &[(&str, &[&str])] = &[
@@ -237,7 +304,7 @@ const COMMON: &[&str] = &[
     "window",
 ];
 
-fn one_apart(a: &str, b: &str) -> bool {
+pub fn one_apart(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[same..], &b[same..]);
@@ -249,11 +316,13 @@ fn one_apart(a: &str, b: &str) -> bool {
 }
 
 /// The app named at the start of `said`, and how many words it takes.
-fn app_at(said: &[String], apps: &[(Vec<String>, bool)]) -> Option<(usize, usize)> {
-    // As it is; also split or joined by the dictation («whats app»).
-    for count in (1..=said.len().min(4)).rev() {
-        let joined = said[..count].concat();
-        if let Some(at) = apps.iter().position(|(name, _)| name.concat() == joined) {
+fn app_at(said: &[String], apps: &Names) -> Option<(usize, usize)> {
+    if let Some(found) = whole_app_at(said, apps) {
+        return Some(found);
+    }
+    // Part of a long name: «Visual Studio».
+    for count in (2..=said.len().min(4)).rev() {
+        if let Some(at) = apps.iter().position(|(n, _)| n.starts_with(&said[..count])) {
             return Some((at, count));
         }
     }
@@ -271,23 +340,38 @@ fn app_at(said: &[String], apps: &[(Vec<String>, bool)]) -> Option<(usize, usize
         let sounds = HEARD.iter().find(|(of, _)| *of == name);
         sounds.is_some_and(|(_, list)| list.contains(&word.as_str()))
     };
-    let near = |name: &str| word.len() > 4 && name.len() > 4 && one_apart(name, word);
+    let known = is_filler(word) || places(word).is_some();
+    let near = |name: &str| !known && word.len() > 4 && name.len() > 4 && one_apart(name, word);
     by(&|name| name == word, true)
         .or_else(|| by(&alike, true))
         .or_else(|| by(&near, false))
         .map(|at| (at, 1))
 }
 
-fn items(said: &[String], apps: &[(Vec<String>, bool)]) -> Vec<Item> {
+/// Its whole name; also split or joined by the dictation («whats app»).
+pub fn whole_app_at(said: &[String], apps: &Names) -> Option<(usize, usize)> {
+    (1..=said.len().min(4)).rev().find_map(|count| {
+        let joined = said[..count].concat();
+        let at = apps.iter().position(|(name, _)| name.concat() == joined);
+        at.map(|at| (at, count))
+    })
+}
+
+/// What the words name, in order.
+pub fn items(said: &[String], apps: &Names) -> Vec<Item> {
+    let spots = spots(said, apps).into_iter();
+    spots.map(|(item, _, _)| item).collect()
+}
+
+/// The same, with the word each one begins at and how many it takes.
+pub fn spots(said: &[String], apps: &Names) -> Vec<(Item, usize, usize)> {
     const OUT: &[&str] = &[
         "quita", "quitar", "quitale", "sal", "salir", "saca", "sacar", "sin", "exit", "leave",
         "out",
     ];
     const FROM: &[&str] = &["de", "del", "desde", "from"];
-    let mut items: Vec<Item> = Vec::new();
+    let mut items: Vec<(Item, usize, usize)> = Vec::new();
     let mut at = 0;
-    // Where the last side came from: «from the Mac to the TV».
-    let mut origin = false;
     while at < said.len() {
         let rest = &said[at..];
         let phrase = PHRASES.iter().find_map(|(text, item)| {
@@ -299,61 +383,75 @@ fn items(said: &[String], apps: &[(Vec<String>, bool)]) -> Vec<Item> {
             let from = at.saturating_sub(near);
             said[from..at].iter().any(|w| list.contains(&w.as_str()))
         };
-        let found = match phrase {
+        let (item, count) = match phrase {
             Some((Item::How(How::Full), count)) if before(4, OUT) => {
-                Some((Item::How(How::Fill), count))
+                (Some(Item::How(How::Fill)), count)
             }
-            Some((Item::Side(side), count)) => {
-                if origin && matches!(items.last(), Some(Item::Side(_))) {
-                    items.pop();
-                }
-                origin = before(2, FROM);
-                Some((Item::Side(side), count))
+            Some((Item::Side { to, .. }, count)) => {
+                let from = before(2, FROM);
+                (Some(Item::Side { to, from }), count)
             }
-            Some(found) => Some(found),
-            None => app_at(rest, apps).map(|(app, count)| {
-                // «All the windows of Edge».
-                let all = items.last() == Some(&Item::Who(Who::Everything));
-                if all {
-                    items.pop();
-                }
-                (Item::Who(Who::App { at: app, all }), count)
-            }),
-        };
-        let carries = |ending| {
-            let verb = rest[0].strip_suffix(ending);
-            verb.is_some_and(|v: &str| VERBS.contains(&v))
-        };
-        let (item, count) = match found {
             Some((item, count)) => (Some(item), count),
-            None if ["la", "lo", "las", "los"].into_iter().any(carries) => (Some(Item::It), 1),
-            None => (None, 1),
+            None => match app_at(rest, apps) {
+                Some((app, count)) => {
+                    // «All the windows of Edge».
+                    let all = items
+                        .last()
+                        .is_some_and(|i| i.0 == Item::Who(Who::Everything));
+                    if all {
+                        items.pop();
+                    }
+                    (Some(Item::Who(Who::App { at: app, all })), count)
+                }
+                None => match places(&rest[0]) {
+                    Some(it) => (it.then_some(Item::It), 1),
+                    None if is_filler(&rest[0]) => (None, 1),
+                    None => (Some(Item::Unknown(at)), 1),
+                },
+            },
         };
-        items.extend(item);
+        items.extend(item.map(|item| (item, at, count)));
         at += count;
     }
     items
 }
 
-/// What a phrase asks for. `apps` are the names, and whether each one is open.
-pub fn understand(text: &str, apps: &[(&str, bool)]) -> Option<Wish> {
-    let apps: Vec<_> = apps.iter().map(|(name, on)| (words(name), *on)).collect();
-    let mut items = items(&words(text), &apps);
+/// Where a phrase puts the windows. When it says nothing clear, the word that is not known.
+pub fn understand(said: &[String], apps: &Names) -> Result<Wish, Option<String>> {
+    let items = items(said, apps);
+    if let Some(Item::Unknown(at)) = items.iter().find(|i| matches!(i, Item::Unknown(_))) {
+        return Err(said.get(*at).cloned());
+    }
+    place(items).ok_or(None)
+}
+
+pub fn place(mut items: Vec<Item>) -> Option<Wish> {
     if items.contains(&Item::Swap) {
         return Some(Wish::Swap);
     }
-    if items.iter().any(|i| matches!(i, Item::Who(_))) {
-        items.retain(|i| *i != Item::It);
-    } else {
-        // «Send this window»: once.
-        let first = items.iter().position(|i| *i == Item::It)?;
-        items[first] = Item::Who(Who::Front);
-        items.retain(|i| *i != Item::It);
+    // «From the Mac to the TV»: only the second one is where it goes.
+    let mut at = 0;
+    while at + 1 < items.len() {
+        let next = matches!(items[at + 1], Item::Side { .. });
+        if next && matches!(items[at], Item::Side { from: true, .. }) {
+            items.remove(at);
+        } else {
+            at += 1;
+        }
     }
+    if !items.iter().any(|i| matches!(i, Item::Who(_))) {
+        // «Send it to the TV», «full screen»: the one in front.
+        let says = |i: &Item| matches!(i, Item::It | Item::How(_));
+        if !items.iter().any(says) {
+            return None;
+        }
+        items.insert(0, Item::Who(Who::Front));
+    }
+    items.retain(|i| *i != Item::It);
 
     // «On the TV Edge and on the Mac Brave», or «Edge on the TV and Brave on the Mac».
     let ahead = items.iter().find(|i| !matches!(i, Item::How(_)));
-    let side_first = matches!(ahead, Some(Item::Side(_)));
+    let side_first = matches!(ahead, Some(Item::Side { .. }));
     let mut steps: Vec<Step> = Vec::new();
     let mut side = None;
     // The first step still without a side, and a how said before any window.
@@ -366,7 +464,7 @@ pub fn understand(text: &str, apps: &[(&str, bool)]) -> Option<Wish> {
                 to: side.filter(|_| side_first),
                 how: early.take(),
             }),
-            Item::Side(to) => {
+            Item::Side { to, .. } => {
                 side = Some(to);
                 if !side_first {
                     steps[open..].iter_mut().for_each(|s| s.to = side);
@@ -380,7 +478,7 @@ pub fn understand(text: &str, apps: &[(&str, bool)]) -> Option<Wish> {
                 Some(step) => step.how = Some(how),
                 None => early = Some(how),
             },
-            Item::It | Item::Swap => {}
+            Item::It | Item::Swap | Item::Unknown(_) => {}
         }
     }
     // «Edge on the TV and Brave too».
@@ -420,35 +518,27 @@ fn share(steps: &mut [Step]) {
     }
 }
 
-/// Does what a phrase says. Returns what was done, or why not.
 #[cfg(target_os = "macos")]
-pub fn run(text: &str) -> Result<String, String> {
-    mac::run(text)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn run(_text: &str) -> Result<String, String> {
-    Err(t!("arrange.only_mac").into())
-}
+pub use mac::{do_it, leave_full, seen, side_of};
 
 #[cfg(target_os = "macos")]
 mod mac {
     use std::thread::sleep;
     use std::time::{Duration, Instant};
 
-    use super::{Frame, How, Side, Step, Who, Wish, understand};
+    use super::{Frame, How, Side, Step, Who, Wish};
     use crate::switcher::mac::Window;
     use crate::switcher::{self, AppInfo};
     use crate::tv::screens::{self, Shared};
 
-    struct Desk {
+    struct Desk<'a> {
         computer: Frame,
         /// Only when it is one more screen.
         tv: Option<Frame>,
-        apps: Vec<AppInfo>,
+        apps: &'a [AppInfo],
     }
 
-    impl Desk {
+    impl Desk<'_> {
         fn frame(&self, side: Side) -> Result<Frame, String> {
             match side {
                 Side::Computer => Ok(self.computer),
@@ -525,7 +615,7 @@ mod mac {
         }
     }
 
-    fn leave_full(window: &Window) {
+    pub fn leave_full(window: &Window) {
         window.set_full(false);
         let limit = Instant::now() + Duration::from_secs(4);
         while window.is_full() && Instant::now() < limit {
@@ -562,27 +652,28 @@ mod mac {
         Err(gone())
     }
 
-    fn seen(app: &AppInfo) -> Vec<Window> {
+    /// Its windows that are not in the Dock.
+    pub fn seen(app: &AppInfo) -> Vec<Window> {
         let mut list = Window::of(app.pid);
         list.retain(|w| !w.is_minimized());
         list
     }
 
-    pub fn run(text: &str) -> Result<String, String> {
-        if !crate::controller::accessibility_granted() {
-            return Err(t!("arrange.no_permission").into());
+    /// The screen a window is on.
+    pub fn side_of(window: &Window) -> Side {
+        let there = |now| {
+            let (_, tv) = screens::frames()?;
+            Some(tv?.holds_middle_of(&now))
+        };
+        match window.frame().and_then(there) {
+            Some(true) => Side::Tv,
+            _ => Side::Computer,
         }
-        let mut apps = switcher::apps();
-        let open = apps.len();
-        for app in switcher::installed() {
-            if !apps.iter().any(|a| a.bundle == app.bundle) {
-                apps.push(app);
-            }
-        }
-        let names: Vec<(&str, bool)> = apps.iter().map(|a| (&*a.name, !a.is_closed())).collect();
-        let wish = understand(text, &names).ok_or_else(|| t!("arrange.unclear", said = text))?;
+    }
 
-        let needs_tv = match &wish {
+    /// Places the windows. The first `open` apps are the ones open. Returns what was done.
+    pub fn do_it(wish: &Wish, apps: &[AppInfo], open: usize) -> Result<String, String> {
+        let needs_tv = match wish {
             Wish::Swap => true,
             Wish::Steps(steps) => steps.iter().any(|s| s.to == Some(Side::Tv)),
         };
@@ -591,6 +682,7 @@ mod mac {
             if !screens::share(Shared::More) {
                 return Err(crate::tv::Error::Unshared.text().into());
             }
+            crate::tv::look_shared();
             sleep(Duration::from_millis(1500));
         }
         let (computer, tv) = screens::frames().ok_or_else(|| t!("arrange.no_tv").to_string())?;
@@ -614,7 +706,7 @@ mod mac {
                 }
                 Ok(t!("arrange.swapped").into())
             }
-            Wish::Steps(steps) => follow(&desk, &steps, open),
+            Wish::Steps(steps) => follow(&desk, steps, open),
         }
     }
 
@@ -725,9 +817,14 @@ mod tests {
         }
     }
 
+    fn hear(text: &str) -> Result<Wish, Option<String>> {
+        let names: Vec<_> = APPS.iter().map(|(n, on)| (words(n), *on)).collect();
+        understand(&words(text), &names)
+    }
+
     fn steps(text: &str) -> Vec<Step> {
-        match understand(text, APPS) {
-            Some(Wish::Steps(steps)) => steps,
+        match hear(text) {
+            Ok(Wish::Steps(steps)) => steps,
             other => panic!("{text}: {other:?}"),
         }
     }
@@ -809,10 +906,7 @@ mod tests {
             steps("Todas las ventanas de Edge a la tele"),
             [whole(all, Side::Tv)]
         );
-        assert_eq!(
-            understand("Intercambia las ventanas", APPS),
-            Some(Wish::Swap)
-        );
+        assert_eq!(hear("Intercambia las ventanas"), Ok(Wish::Swap));
     }
 
     #[test]
@@ -827,14 +921,34 @@ mod tests {
 
     #[test]
     fn what_is_not_clear_moves_nothing() {
-        for text in [
-            "Firefox a la tele",
-            "Hola, ¿cómo estás?",
-            "Edge",
-            "",
-            "la tele",
+        for (text, word) in [
+            ("Firefox a la tele", Some("firefox")),
+            ("Edge y Firefox a la tele", Some("firefox")),
+            ("Google a la tele", Some("google")),
+            ("Hola, ¿cómo estás?", Some("hola")),
+            ("Edge", None),
+            ("", None),
+            ("la tele", None),
         ] {
-            assert_eq!(understand(text, APPS), None, "{text}");
+            assert_eq!(hear(text), Err(word.map(str::to_string)), "{text}");
+        }
+    }
+
+    #[test]
+    fn without_a_name_it_is_the_one_in_front() {
+        for (text, how) in [
+            ("Ponla en pantalla completa", How::Full),
+            ("Pantalla completa", How::Full),
+            ("Sal de pantalla completa", How::Fill),
+            ("Maximiza", How::Fill),
+            ("a la izquierda", How::Left),
+        ] {
+            let front = Step {
+                who: Who::Front,
+                to: None,
+                how: Some(how),
+            };
+            assert_eq!(steps(text), [front], "{text}");
         }
     }
 
@@ -857,15 +971,5 @@ mod tests {
         assert_eq!(half.moved(&mac, &tv), tv.placed(How::Right));
         assert!(tv.holds_middle_of(&tv.placed(How::Left)));
         assert!(!mac.holds_middle_of(&tv));
-    }
-
-    /// `PADLAB_SAY="Notes on the TV" cargo test -- --ignored moves_real_windows --nocapture`
-    #[test]
-    #[ignore = "moves real windows"]
-    fn moves_real_windows() {
-        let said = std::env::var("PADLAB_SAY").expect("PADLAB_SAY says what to move");
-        for phrase in said.split('|') {
-            println!("{phrase}: {:?}", run(phrase));
-        }
     }
 }

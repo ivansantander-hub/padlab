@@ -67,7 +67,7 @@ pub fn next(targets: &[Target], from: (f64, f64), dir: Dir) -> Option<Target> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{cursor, in_sight, targets, warp};
+pub use mac::{cursor, drag, in_sight, targets, warp};
 
 #[cfg(not(target_os = "macos"))]
 pub fn targets() -> Vec<Target> {
@@ -88,15 +88,16 @@ pub fn cursor() -> (f64, f64) {
 pub fn warp(_x: f64, _y: f64) {}
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::ffi::c_void;
 
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSNumber, NSString};
+    use objc2_foundation::{NSNumber, NSPoint, NSString};
 
     use super::Target;
+    use crate::touch::{Kind, Thing};
 
     type CFTypeRef = *const c_void;
 
@@ -140,6 +141,7 @@ mod mac {
             attribute: CFTypeRef,
             value: CFTypeRef,
         ) -> i32;
+        fn AXUIElementPerformAction(element: CFTypeRef, action: CFTypeRef) -> i32;
         fn AXUIElementCopyActionNames(element: CFTypeRef, names: *mut CFTypeRef) -> i32;
         fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
         fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
@@ -155,6 +157,10 @@ mod mac {
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFRelease(cf: CFTypeRef);
+        fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+        fn CFNumberGetTypeID() -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(value: CFTypeRef) -> bool;
         fn CFGetTypeID(cf: CFTypeRef) -> usize;
         fn CFArrayGetTypeID() -> usize;
         fn CFArrayGetCount(array: CFTypeRef) -> isize;
@@ -244,6 +250,14 @@ mod mac {
     }
 
     fn frontmost_pid() -> Option<i32> {
+        // A test reads one that stays behind.
+        #[cfg(test)]
+        if let Some(pid) = std::env::var("PADLAB_FRONT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+        {
+            return Some(pid);
+        }
         autoreleasepool(|_| {
             // SAFETY: documented NSWorkspace selectors; pointers checked.
             unsafe {
@@ -260,6 +274,8 @@ mod mac {
         role: String,
         frame: Option<Target>,
         children: Vec<CFTypeRef>,
+        /// The other attributes asked for, as text.
+        texts: Vec<String>,
         _values: Cf,
     }
 
@@ -303,7 +319,10 @@ mod mac {
             } else {
                 Vec::new()
             };
+            let texts = (4..CFArrayGetCount(values.0)).map(|i| text_of(item(i)));
+            let texts = texts.collect();
             Some(Node {
+                texts,
                 role,
                 frame,
                 children,
@@ -470,35 +489,391 @@ mod mac {
             .collect()
     }
 
+    /// The app's element, with its tree built.
+    fn open_tree(pid: i32) -> Cf {
+        // SAFETY: creates the app element (+1, released by `Cf`).
+        let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
+        // SAFETY: valid element; a short timeout keeps a busy app from stalling the pad.
+        unsafe { AXUIElementSetMessagingTimeout(app.0, 0.4) };
+        // Chromium and Electron apps (Orca, Teams, browsers) build their tree only when asked.
+        // Browsers expose web page content only with AXEnhancedUserInterface (what VoiceOver sets).
+        let yes = NSNumber::new_bool(true);
+        for flag in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            let flag = cfstr(flag);
+            // SAFETY: valid element, CFString attribute and CFBoolean value.
+            unsafe {
+                AXUIElementSetAttributeValue(
+                    app.0,
+                    Retained::as_ptr(&flag).cast(),
+                    Retained::as_ptr(&yes).cast(),
+                );
+            }
+        }
+        app
+    }
+
+    /// A value as text; empty when it is of another kind.
+    ///
+    /// # Safety
+    /// `value` is a live CoreFoundation object.
+    unsafe fn text_of(value: CFTypeRef) -> String {
+        const SINT64: isize = 4;
+        // SAFETY: the type is checked before it is read.
+        unsafe {
+            let kind = CFGetTypeID(value);
+            if kind == objc2_core_string_type() {
+                let s: &NSString = &*value.cast::<NSString>();
+                s.to_string()
+            } else if kind == CFBooleanGetTypeID() {
+                String::from(if CFBooleanGetValue(value) { "1" } else { "0" })
+            } else if kind == CFNumberGetTypeID() {
+                let mut number = 0_i64;
+                CFNumberGetValue(value, SINT64, std::ptr::from_mut(&mut number).cast());
+                number.to_string()
+            } else {
+                String::new()
+            }
+        }
+    }
+
+    fn attributes(names: &[&str]) -> Cf {
+        let names: Vec<Retained<NSString>> = names.iter().map(|n| cfstr(n)).collect();
+        let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
+        let array = objc2_foundation::NSArray::from_slice(&refs);
+        // Keep the NSArray alive through the `Cf` without taking ownership twice.
+        Cf(Retained::into_raw(array).cast_const().cast())
+    }
+
+    /// The window in front, read: what it holds and how to use it.
+    pub(crate) struct Page {
+        app: Cf,
+        pub(crate) title: String,
+        pub(crate) things: Vec<Thing>,
+        elements: Vec<Cf>,
+        frames: Vec<Target>,
+        /// Where the window is.
+        pub(crate) frame: Option<Target>,
+    }
+
+    /// What has the keyboard, when it is a text.
+    pub(crate) struct Writing {
+        pub(crate) text: String,
+        pub(crate) chosen: String,
+    }
+
+    /// The commands of the menu bar of the app in front that can be used now, as «File › Save».
+    pub(crate) fn read_menus() -> Option<Page> {
+        const MENU_ITEM: [&str; 6] = [
+            "AXRole",
+            "AXPosition",
+            "AXSize",
+            "AXChildren",
+            "AXTitle",
+            "AXEnabled",
+        ];
+        let pid = frontmost_pid()?;
+        autoreleasepool(|_| {
+            let app = open_tree(pid);
+            let names = attributes(&MENU_ITEM);
+            let bar = attribute(app.0, "AXMenuBar")?;
+            let node = read(bar.0, &names)?;
+            let mut page = Page::new(app, String::new(), None);
+            let mut visited = 0;
+            // The first one is Apple's, the same everywhere.
+            for menu in node.children.iter().skip(1) {
+                page.commands(*menu, &names, "", &mut visited);
+            }
+            Some(page)
+        })
+    }
+
+    /// Its text, title, description, value, subrole and placeholder follow the four of jump mode.
+    const READ: [&str; 9] = [
+        "AXRole",
+        "AXPosition",
+        "AXSize",
+        "AXChildren",
+        "AXTitle",
+        "AXDescription",
+        "AXValue",
+        "AXSubrole",
+        "AXPlaceholderValue",
+    ];
+
+    /// Reads the window in front. `all`: also what is scrolled out of sight.
+    pub(crate) fn read_page(all: bool) -> Option<Page> {
+        let pid = frontmost_pid()?;
+        autoreleasepool(|_| {
+            let app = open_tree(pid);
+            let names = attributes(&READ);
+            let window = attribute(app.0, "AXFocusedWindow")?;
+            let node = read(window.0, &names)?;
+            let bounds = node.frame.filter(|_| !all);
+            let title = node.texts.first().cloned().unwrap_or_default();
+            let mut page = Page::new(app, title, node.frame);
+            let mut visited = 0;
+            page.walk(&node, &names, bounds.as_ref(), 0, &mut visited, false);
+            Some(page)
+        })
+    }
+
+    impl Page {
+        const fn new(app: Cf, title: String, frame: Option<Target>) -> Self {
+            Self {
+                app,
+                title,
+                things: Vec::new(),
+                elements: Vec::new(),
+                frames: Vec::new(),
+                frame,
+            }
+        }
+
+        fn commands(&mut self, item: CFTypeRef, names: &Cf, path: &str, visited: &mut usize) {
+            *visited += 1;
+            let Some(node) = read(item, names).filter(|_| *visited < MAX_NODES) else {
+                return;
+            };
+            let title = node.texts.first().cloned().unwrap_or_default();
+            // The menu itself has no name; what holds it does.
+            let here = match (path, title.as_str()) {
+                (path, "") => path.to_string(),
+                ("", title) => title.to_string(),
+                (path, title) => format!("{path}{}{title}", crate::touch::MENU),
+            };
+            if !node.children.is_empty() {
+                for child in &node.children {
+                    self.commands(*child, names, &here, visited);
+                }
+            } else if !title.is_empty()
+                && !path.is_empty()
+                && node.texts.get(1).is_some_and(|e| e == "1")
+            {
+                self.things.push(Thing {
+                    kind: Kind::Button,
+                    label: here,
+                    value: String::new(),
+                    title: false,
+                });
+                // SAFETY: a live element; the +1 is released by `Cf`.
+                self.elements.push(Cf(unsafe { CFRetain(item) }));
+                self.frames.push(Target {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                });
+            }
+        }
+
+        /// The text that has the keyboard, and what of it is selected; never a password.
+        pub(crate) fn writing(&self) -> Option<Writing> {
+            if self.writes_a_secret() {
+                return None;
+            }
+            let focused = attribute(self.app.0, "AXFocusedUIElement")?;
+            let text = |name| {
+                let value = attribute(focused.0, name);
+                // SAFETY: a live value, released after it is read.
+                value.map(|v| unsafe { text_of(v.0) }).unwrap_or_default()
+            };
+            let (text, chosen) = (text("AXValue"), text("AXSelectedText"));
+            (!text.is_empty() || !chosen.is_empty()).then_some(Writing { text, chosen })
+        }
+
+        /// What is at a point of the screen.
+        pub(crate) fn at(&self, x: f64, y: f64) -> Option<&Thing> {
+            let inside = |f: &Target| x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h;
+            let all = self.things.iter().zip(&self.frames);
+            let here = all.filter(|(t, f)| t.can_be_pressed() && inside(f));
+            here.min_by(|(_, a), (_, b)| (a.w * a.h).total_cmp(&(b.w * b.h)))
+                .map(|(t, _)| t)
+        }
+
+        fn walk(
+            &mut self,
+            node: &Node,
+            names: &Cf,
+            bounds: Option<&Target>,
+            depth: usize,
+            visited: &mut usize,
+            heading: bool,
+        ) {
+            for child in &node.children {
+                *visited += 1;
+                if depth > MAX_DEPTH || *visited >= MAX_NODES {
+                    return;
+                }
+                let Some(node) = read(*child, names) else {
+                    continue;
+                };
+                let frame = node.frame.unwrap_or(Target {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                });
+                let outside = bounds.is_some_and(|b| {
+                    frame.w > 0.0
+                        && (frame.x > b.x + b.w
+                            || frame.y > b.y + b.h
+                            || frame.x + frame.w < b.x
+                            || frame.y + frame.h < b.y)
+                });
+                if outside {
+                    continue;
+                }
+                let secret = node.texts.get(3).is_some_and(|s| s == "AXSecureTextField");
+                let kind = match node.role.as_str() {
+                    _ if secret => Some(Kind::Secret),
+                    "AXButton"
+                    | "AXMenuButton"
+                    | "AXMenuItem"
+                    | "AXDisclosureTriangle"
+                    | "AXTab" => Some(Kind::Button),
+                    "AXLink" => Some(Kind::Link),
+                    "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" => {
+                        Some(Kind::Field)
+                    }
+                    "AXCheckBox" | "AXRadioButton" | "AXSwitch" | "AXToggle" => Some(Kind::Check),
+                    "AXPopUpButton" => Some(Kind::Choice),
+                    "AXStaticText" => Some(Kind::Text),
+                    _ => None,
+                };
+                let is_heading = node.role == "AXHeading";
+                let Some(kind) = kind else {
+                    self.walk(
+                        &node,
+                        names,
+                        bounds,
+                        depth + 1,
+                        visited,
+                        heading || is_heading,
+                    );
+                    continue;
+                };
+                let text = |at: usize| node.texts.get(at).map(|t| t.trim()).unwrap_or_default();
+                // A field says its value apart; the rest, whatever names it.
+                let field = matches!(kind, Kind::Field | Kind::Secret);
+                let named = [text(0), text(1), text(4), if field { "" } else { text(2) }];
+                let own = named
+                    .into_iter()
+                    .find(|t| !t.is_empty())
+                    .unwrap_or_default();
+                let mut label: String = own.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut inside = Inside::default();
+                let holds = matches!(kind, Kind::Button | Kind::Link | Kind::Check);
+                if holds && (label.is_empty() || kind == Kind::Link) {
+                    inside.look(&node, names, 0, visited);
+                }
+                if label.is_empty() {
+                    label = inside.text.trim().to_string();
+                }
+                if label.is_empty() && !field {
+                    continue;
+                }
+                let value = match kind {
+                    Kind::Field | Kind::Choice | Kind::Check => text(2).to_string(),
+                    _ => String::new(),
+                };
+                self.things.push(Thing {
+                    kind,
+                    label,
+                    value,
+                    title: kind == Kind::Link && (heading || inside.heading),
+                });
+                // SAFETY: a live element; the +1 is released by `Cf`.
+                self.elements.push(Cf(unsafe { CFRetain(*child) }));
+                self.frames.push(frame);
+            }
+        }
+
+        fn does(&self, at: usize, action: &str) -> bool {
+            let action = cfstr(action);
+            let Some(element) = self.elements.get(at) else {
+                return false;
+            };
+            // SAFETY: valid element and CFString.
+            unsafe { AXUIElementPerformAction(element.0, Retained::as_ptr(&action).cast()) == 0 }
+        }
+
+        pub(crate) fn press(&self, at: usize) -> bool {
+            self.does(at, "AXScrollToVisible");
+            self.does(at, "AXPress")
+        }
+
+        /// Where to click when it cannot be pressed.
+        pub(crate) fn middle(&self, at: usize) -> Option<(f64, f64)> {
+            let frame = self.frames.get(at).filter(|f| f.w > 0.0)?;
+            Some(frame.center())
+        }
+
+        /// Puts the keyboard in a field.
+        pub(crate) fn focus(&self, at: usize) -> bool {
+            self.does(at, "AXScrollToVisible");
+            let Some(element) = self.elements.get(at) else {
+                return false;
+            };
+            let (name, yes) = (cfstr("AXFocused"), NSNumber::new_bool(true));
+            // SAFETY: valid element, CFString attribute and CFBoolean value.
+            unsafe {
+                AXUIElementSetAttributeValue(
+                    element.0,
+                    Retained::as_ptr(&name).cast(),
+                    Retained::as_ptr(&yes).cast(),
+                ) == 0
+            }
+        }
+
+        /// Whether what has the keyboard is a password.
+        pub(crate) fn writes_a_secret(&self) -> bool {
+            let names = attributes(&READ);
+            let focused = attribute(self.app.0, "AXFocusedUIElement");
+            let node = focused.as_ref().and_then(|f| read(f.0, &names));
+            node.is_some_and(|n| n.texts.get(3).is_some_and(|s| s == "AXSecureTextField"))
+        }
+    }
+
+    /// What a button or a link says inside.
+    #[derive(Default)]
+    struct Inside {
+        text: String,
+        heading: bool,
+    }
+
+    impl Inside {
+        fn look(&mut self, node: &Node, names: &Cf, depth: usize, visited: &mut usize) {
+            const DEEP: usize = 6;
+            const LONG: usize = 120;
+            for child in &node.children {
+                *visited += 1;
+                if depth > DEEP || self.text.len() > LONG || *visited >= MAX_NODES {
+                    return;
+                }
+                let Some(node) = read(*child, names) else {
+                    continue;
+                };
+                self.heading |= node.role == "AXHeading";
+                let says = [2, 0, 1].into_iter().find_map(|at| {
+                    let text = node.texts.get(at)?.trim();
+                    (!text.is_empty()).then(|| text.to_string())
+                });
+                match says {
+                    Some(text) => {
+                        self.text.push_str(&text);
+                        self.text.push(' ');
+                    }
+                    None => self.look(&node, names, depth + 1, visited),
+                }
+            }
+        }
+    }
+
     /// The clickable elements of an app's focused window, and where that window is.
     fn scan(pid: i32) -> (Vec<Target>, Option<Target>) {
         autoreleasepool(|_| {
-            // SAFETY: creates the app element (+1, released by `Cf`).
-            let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
-            // SAFETY: valid element; a short timeout keeps a busy app from stalling the pad.
-            unsafe { AXUIElementSetMessagingTimeout(app.0, 0.4) };
-            // Chromium and Electron apps (Orca, Teams, browsers) build their tree only when asked.
-            // Browsers expose web page content only with AXEnhancedUserInterface (what VoiceOver sets).
-            let yes = NSNumber::new_bool(true);
-            for flag in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-                let flag = cfstr(flag);
-                // SAFETY: valid element, CFString attribute and CFBoolean value.
-                unsafe {
-                    AXUIElementSetAttributeValue(
-                        app.0,
-                        Retained::as_ptr(&flag).cast(),
-                        Retained::as_ptr(&yes).cast(),
-                    );
-                }
-            }
-            let names: Vec<Retained<NSString>> = ["AXRole", "AXPosition", "AXSize", "AXChildren"]
-                .iter()
-                .map(|n| cfstr(n))
-                .collect();
-            let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
-            let array = objc2_foundation::NSArray::from_slice(&refs);
-            // Keep the NSArray alive through `names_cf` without taking ownership twice.
-            let names_cf = Cf(Retained::into_raw(array).cast_const().cast());
+            let app = open_tree(pid);
+            let names_cf = attributes(&["AXRole", "AXPosition", "AXSize", "AXChildren"]);
             let mut out = Vec::new();
             let mut visited = 0;
             let Some(window) = attribute(app.0, "AXFocusedWindow") else {
@@ -535,6 +910,44 @@ mod mac {
             CFRelease(event.cast_const());
             (p.x, p.y)
         }
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateMouseEvent(
+            source: *const c_void,
+            kind: u32,
+            point: NSPoint,
+            button: u32,
+        ) -> *mut c_void;
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+
+    /// Takes what is at a point to another one, with the left button held.
+    pub fn drag(from: (f64, f64), to: (f64, f64)) {
+        const DOWN: u32 = 1;
+        const UP: u32 = 2;
+        const DRAGGED: u32 = 6;
+        const STEPS: u32 = 24;
+        let send = |kind, (x, y)| {
+            // SAFETY: a plain Quartz event (+1, released here).
+            unsafe {
+                let event = CGEventCreateMouseEvent(std::ptr::null(), kind, NSPoint::new(x, y), 0);
+                if !event.is_null() {
+                    CGEventPost(0, event);
+                    CFRelease(event);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        };
+        warp(from.0, from.1);
+        send(DOWN, from);
+        for step in 1..=STEPS {
+            let part = f64::from(step) / f64::from(STEPS);
+            let at = |a: f64, b: f64| (b - a).mul_add(part, a);
+            send(DRAGGED, (at(from.0, to.0), at(from.1, to.1)));
+        }
+        send(UP, to);
     }
 
     pub fn warp(x: f64, y: f64) {

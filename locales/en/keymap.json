@@ -28,7 +28,7 @@
   "label_click_drag": "Click (hold to drag)",
   "label_jump_mode": "Jump mode: the d-pad jumps between buttons and links",
   "label_paste": "Paste",
-  "label_voice_control": "Voice commands (Voice Control)",
+  "label_voice_control": "macOS Voice Control",
   "label_copy": "Copy",
   "label_ctrl_c_cancel": "Ctrl+C · cancel",
   "label_approve_option_1": "1 · approve (option 1)",
@@ -51,5 +51,7 @@
   "key_end": "End",
   "label_erase_word": "Erase word (hold to keep erasing)",
   "kind_screenshot": "Screenshot",
-  "label_screenshot": "Screenshot"
+  "label_screenshot": "Screenshot",
+  "kind_order": "Voice order for the Mac",
+  "label_voice_order": "Voice order"
 }

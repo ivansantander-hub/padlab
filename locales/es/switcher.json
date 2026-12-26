@@ -21,5 +21,8 @@
   "worktrees_not_closed": "los worktrees no se cierran desde aquí",
   "app_not_open": "esa app no está abierta",
   "app_no_longer_open": "la app ya no está abierta",
-  "session_without_window": "esa sesión no tiene una ventana abierta"
+  "session_without_window": "esa sesión no tiene una ventana abierta",
+  "one_window": "{app} solo tiene una ventana en este escritorio.",
+  "no_merge": "{app} no deja unificar sus ventanas.",
+  "merge_left": "{app}: unificadas, menos {count} de otro perfil o privadas."
 }

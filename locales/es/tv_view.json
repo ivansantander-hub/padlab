@@ -63,14 +63,10 @@
   "how": "Cómo se usa",
   "how_1": "Doble {LB} abre el panel y {LT} pasa a la tele.",
   "how_2": "← y → bajan y suben el volumen; en la pantalla del Mac, cambian el modo.",
-  "how_3": "{Y} para decir qué ver en YouTube o, en la pantalla del Mac, qué ventana va a cada pantalla.",
+  "how_3": "{Y} para decir qué quieres ver en YouTube.",
   "how_4": "{A} abre y cierra apps, pausa o envía un archivo.",
   "limits": "Lo que la tele no deja hacer por la red",
   "limits_text": "Encenderla o apagarla, moverse por sus menús, cambiar de HDMI y silenciarla. Para eso sigue haciendo falta su control.",
   "b_down": "Bajar",
-  "b_up": "Subir",
-  "windows": "Mover ventanas con la voz",
-  "b_say": "Decirlo",
-  "b_windows": "Mover ventanas",
-  "moving": "Moviendo las ventanas…"
+  "b_up": "Subir"
 }

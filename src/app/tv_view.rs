@@ -38,18 +38,10 @@ pub(super) fn note() -> Option<(String, Color32)> {
         Doing::Asking => t!("tv_view.asking"),
         Doing::Searching => t!("tv_view.searching"),
         Doing::Pairing => t!("tv_view.pairing"),
-        Doing::Moving => t!("tv_view.moving"),
     });
     doing
         .map(|text| (text.into(), CYAN))
         .or_else(|| state.error.map(|e| (e.text().into(), AMBER)))
-        .or_else(|| {
-            let (text, color) = match state.arranged? {
-                Ok(done) => (done, GREEN),
-                Err(why) => (why, AMBER),
-            };
-            Some((elide(&text, 92), color))
-        })
 }
 
 pub(super) fn draw(ui: &Ui, painter: &Painter, list: Rect, remote: &Remote) {
@@ -69,7 +61,7 @@ fn section(row: Row, paired: bool) -> Option<&'static str> {
         Row::Pair if paired => Some(t!("tv_view.section_tv")),
         Row::Say | Row::YouTube | Row::Pair => Some(t!("tv_view.section_youtube")),
         Row::App(_) => Some(t!("tv_view.section_apps")),
-        Row::Send | Row::Mirror | Row::Windows => Some(t!("tv_view.section_mac")),
+        Row::Send | Row::Mirror => Some(t!("tv_view.section_mac")),
         Row::Other => Some(t!("tv_view.section_tv")),
     }
 }
@@ -125,11 +117,6 @@ fn row_text(row: Row, state: &State) -> (&'static str, String, String) {
             state
                 .shared
                 .map_or_else(String::new, |how| format!("‹  {}  ›", how.text())),
-        ),
-        Row::Windows => (
-            "macwindow.on.rectangle",
-            t!("tv_view.windows").into(),
-            t!("tv_view.say_fact").into(),
         ),
         Row::Pair => {
             let name = if state.paired {
@@ -439,7 +426,6 @@ fn row_buttons(
         Row::App(_) => Some(t!("tv_view.b_open")),
         Row::Mirror if state.shared.is_some() => Some(t!("tv_view.b_unmirror")),
         Row::Mirror => Some(t!("tv_view.b_mirror")),
-        Row::Windows => Some(t!("tv_view.b_say")),
         Row::Send => Some(t!("tv_view.b_choose")),
         Row::Pair => Some(t!("tv_view.b_link")),
         Row::Other => Some(t!("tv_view.b_change")),
@@ -459,9 +445,7 @@ fn row_buttons(
     if state.sent.is_some() {
         items.push(("X", BLUE, t!("tv_view.b_stop")));
     }
-    if row == Row::Mirror {
-        items.push(("Y", AMBER, t!("tv_view.b_windows")));
-    } else if state.paired && !matches!(row, Row::Say | Row::Windows) {
+    if state.paired && row != Row::Say {
         items.push(("Y", AMBER, t!("tv_view.b_search")));
     }
     items.push(back);

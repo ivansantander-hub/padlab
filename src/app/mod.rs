@@ -32,6 +32,7 @@ mod switcher_view;
 #[cfg(target_os = "macos")]
 mod tray;
 mod tv_view;
+mod voice_view;
 
 use guided::Guided;
 
@@ -45,6 +46,7 @@ enum Tab {
     Controller,
     Usage,
     Tv,
+    Voice,
 }
 
 /// The main window's measures, those of the system's own apps.
@@ -62,8 +64,8 @@ const SIDEBAR_FILL: Color32 = if cfg!(target_os = "macos") {
     theme::PANEL
 };
 
-/// The tabs, in sidebar order (keys 1–8 follow it).
-const TABS: [Tab; 8] = [
+/// The tabs, in sidebar order (keys 1–9 follow it).
+const TABS: [Tab; 9] = [
     Tab::Live,
     Tab::Precision,
     Tab::Rumble,
@@ -72,6 +74,7 @@ const TABS: [Tab; 8] = [
     Tab::Controller,
     Tab::Usage,
     Tab::Tv,
+    Tab::Voice,
 ];
 
 impl Tab {
@@ -86,6 +89,7 @@ impl Tab {
             Self::Controller => t!("app.tab_controller"),
             Self::Usage => t!("app.tab_usage"),
             Self::Tv => t!("app.tab_tv"),
+            Self::Voice => t!("app.tab_voice"),
         }
     }
 
@@ -100,6 +104,7 @@ impl Tab {
             Self::Controller => "keyboard",
             Self::Usage => "chart.bar",
             Self::Tv => "tv",
+            Self::Voice => "mic",
         }
     }
 }
@@ -429,6 +434,7 @@ impl TesterApp {
         };
         if demo {
             crate::tv::sample();
+            crate::orders::sample(None);
         }
         let demo = demo.then(|| Demo::new(&mut state));
         Self {
@@ -470,6 +476,12 @@ impl TesterApp {
                 }
                 if std::env::args().any(|a| a == "--dictation") {
                     controller.preview_dictation();
+                }
+                if let Some(bar) = std::env::args().find_map(|a| {
+                    let bar = a.strip_prefix("--order=");
+                    bar.map(str::to_string)
+                }) {
+                    controller.preview_order(&bar);
                 }
                 if std::env::args().any(|a| a == "--jump") {
                     controller.preview_jump();
@@ -587,6 +599,7 @@ impl TesterApp {
             Key::Num6,
             Key::Num7,
             Key::Num8,
+            Key::Num9,
         ]
         .into_iter()
         .zip(TABS)
@@ -1777,6 +1790,7 @@ impl TesterApp {
                     Tab::Controller => self.controller_view(ui, area),
                     Tab::Usage => self.activity_view(ui, area),
                     Tab::Tv => self.tv_view(ui, area),
+                    Tab::Voice => self.voice_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
@@ -1823,11 +1837,19 @@ impl TesterApp {
         let status = self.controller.status.lock();
         let dictation = status
             .ok()
-            .and_then(|s| Some((s.dictation.clone()?, s.dictation_button)));
-        let anything =
-            panel.is_some() || picker.is_some() || jump || capture.is_some() || dictation.is_some();
-        if let Some((view, button)) = dictation.filter(|_| panel.is_none()) {
-            switcher_view::show_dictation(ctx, &view, button);
+            .and_then(|s| Some((s.dictation.clone()?, s.dictation_button, s.ordering)));
+        let order = crate::orders::bar().filter(|_| dictation.is_none() && panel.is_none());
+        let anything = panel.is_some()
+            || picker.is_some()
+            || jump
+            || capture.is_some()
+            || dictation.is_some()
+            || order.is_some();
+        if let Some((view, button, ordering)) = dictation.filter(|_| panel.is_none()) {
+            switcher_view::show_dictation(ctx, &view, button, ordering);
+        }
+        if let Some(bar) = &order {
+            switcher_view::show_order(ctx, bar);
         }
         if let Some(selection) = &capture {
             panel_view::show_zone(ctx, selection, true);
@@ -1928,6 +1950,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "controller" | "mando" => Tab::Controller,
         "usage" | "uso" => Tab::Usage,
         "tv" => Tab::Tv,
+        "voice" => Tab::Voice,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))
