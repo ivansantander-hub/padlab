@@ -23,6 +23,11 @@ const HIDDEN: Duration = Duration::from_millis(500);
 const PAINTED: Duration = Duration::from_secs(1);
 /// How often it gives back the memory it no longer uses, at a quiet moment.
 const GIVING: Duration = Duration::from_secs(30);
+/// How long after the screens change (one is added, or its size does) what is given to the graphics
+/// card may be lost: macOS takes it, says nothing, and forgets it.
+const SETTLING: u64 = 3000;
+/// How often the letters are given again meanwhile.
+const AGAIN: Duration = Duration::from_millis(100);
 /// How long after using the pad things may still be moving.
 const AFTERWARDS: u64 = 1500;
 /// How long after the pad last said anything its measures still change.
@@ -40,6 +45,10 @@ static DUE: AtomicBool = AtomicBool::new(false);
 /// Something was given to the graphics card outside a frame. Only the main window's frame may have
 /// it, and it stays there until that window is painted, hidden or not.
 static LOADED: AtomicBool = AtomicBool::new(false);
+/// When the screens last changed, as `TOUCHED`.
+static SCREENS: AtomicU64 = AtomicU64::new(0);
+/// Some panel was drawn in this frame.
+static PANELS: AtomicBool = AtomicBool::new(false);
 /// What is being drawn moves: the next frame, in milliseconds. `u64::MAX` when nothing does.
 static SOON: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -52,6 +61,27 @@ fn millis() -> u64 {
 /// The window to wake up.
 pub fn start(ctx: &egui::Context) {
     let _ = UI.set(ctx.clone());
+    #[cfg(target_os = "macos")]
+    watch_screens();
+}
+
+/// macOS says it when the screens are about to change and when they have.
+#[cfg(target_os = "macos")]
+fn watch_screens() {
+    use std::ffi::c_void;
+    type Changed = extern "C" fn(u32, u32, *mut c_void);
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayRegisterReconfigurationCallback(changed: Changed, info: *mut c_void) -> i32;
+    }
+    extern "C" fn changed(_screen: u32, _what: u32, _info: *mut c_void) {
+        SCREENS.store(millis(), Ordering::Relaxed);
+        wake();
+    }
+    // SAFETY: a documented call; the function lives as long as the program and uses no info.
+    unsafe {
+        CGDisplayRegisterReconfigurationCallback(changed, std::ptr::null_mut());
+    }
 }
 
 /// Something changed that has to be seen now.
@@ -66,6 +96,19 @@ pub fn wake() {
 pub fn loaded() {
     LOADED.store(true, Ordering::Relaxed);
     wake();
+}
+
+/// A panel is drawn in this frame, in its own window.
+pub fn panel_drawn() {
+    PANELS.store(true, Ordering::Relaxed);
+}
+
+fn whole_letters(ctx: &egui::Context) {
+    let whole = ctx.fonts(|f| f.image());
+    let options = egui::epaint::TextureAtlas::texture_options();
+    let whole = egui::epaint::ImageDelta::full(whole, options);
+    let textures = ctx.tex_manager();
+    textures.write().set(egui::TextureId::default(), whole);
 }
 
 /// The pad is being used.
@@ -98,6 +141,8 @@ pub fn soon(wait: Duration) {
 #[derive(Clone, Copy, Default)]
 pub struct Shown {
     pub window: bool,
+    /// The main window is painted in this frame, seen or not.
+    pub painted: bool,
     /// Something over the other apps.
     pub panel: bool,
     /// The section in the window shows what the pad says as it says it.
@@ -160,12 +205,23 @@ pub struct Pace {
     painted: Option<Instant>,
     /// When it last gave memory back.
     gave: Option<Instant>,
+    /// Asked in this frame to paint the hidden window; the next one is.
+    asking: bool,
+    /// Asked in one before: this frame is painted.
+    asked: bool,
+    /// The main window may have letters that it did not paint, old by the time it does.
+    kept: bool,
+    /// Letters that only it got: the panels do not have them.
+    missing: bool,
+    /// When the letters were last given again because the screens changed.
+    again: Option<Instant>,
 }
 
 impl Pace {
     /// Before each frame. egui draws no hidden window unless it is asked to, each time, and
     /// asking brings another frame at once: so only when its time has come.
     pub fn before(&mut self, ctx: &egui::Context) {
+        self.asked |= std::mem::take(&mut self.asking);
         let now = Instant::now();
         let left = self.next.map_or(Duration::ZERO, |at| at - now.min(at));
         if DUE.swap(false, Ordering::Relaxed) || left.is_zero() {
@@ -176,6 +232,7 @@ impl Pace {
             let loaded = LOADED.swap(false, Ordering::Relaxed);
             if !seen && asks(panel, loaded, self.painted.map(|at| now - at)) {
                 self.painted = Some(now);
+                self.asking = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
         } else {
@@ -183,9 +240,45 @@ impl Pace {
         }
     }
 
+    /// Before drawing the panels, with the letters of the main window already chosen.
+    ///
+    /// All windows share one picture with every letter, and egui gives its changes to the first
+    /// one that ends its frame. The main window keeps them until it is painted, which a hidden one
+    /// may not be, and then puts them over newer ones: letters would be missing in every window
+    /// until the picture grows. So whoever comes after that gets the whole picture.
+    pub fn panels(&mut self, ctx: &egui::Context) {
+        PANELS.store(false, Ordering::Relaxed);
+        let changed = SCREENS.load(Ordering::Relaxed);
+        let settling = changed > 0 && millis().saturating_sub(changed) < SETTLING;
+        if settling {
+            soon(AGAIN);
+        }
+        let again = settling && self.again.is_none_or(|at| at.elapsed() >= AGAIN);
+        if again {
+            self.again = Some(Instant::now());
+        }
+        if self.missing || again {
+            whole_letters(ctx);
+        }
+    }
+
     /// After each frame.
     pub fn after(&mut self, ctx: &egui::Context, shown: Shown) {
         MEASURES.store(shown.window && shown.measures, Ordering::Relaxed);
+        let painted = shown.painted || self.asked;
+        self.asked = false;
+        self.missing |= !painted && !PANELS.load(Ordering::Relaxed);
+        if self.kept || self.missing {
+            if painted || self.asking {
+                whole_letters(ctx);
+            }
+            if self.missing {
+                // Soon, to be done with it.
+                LOADED.store(true, Ordering::Relaxed);
+            }
+        }
+        self.kept = !painted;
+        self.missing &= !painted;
         let ago = |at: &AtomicU64| {
             let at = at.load(Ordering::Relaxed);
             (at > 0).then(|| millis().saturating_sub(at))
@@ -234,6 +327,56 @@ mod tests {
         assert!(asks(true, true, lately));
         assert!(asks(true, false, Some(Duration::from_secs(2))));
         assert!(asks(false, false, lately));
+    }
+
+    #[test]
+    fn letters_a_hidden_window_kept_never_spoil_the_others() {
+        // What the panels get, and what the main window keeps or paints.
+        let frame = |pace: &mut Pace, asks: bool, painted: bool, panel: bool| {
+            let ctx = egui::Context::default();
+            // The first frame gives the whole picture anyway.
+            let mut first = ctx.run_ui(egui::RawInput::default(), |_| {});
+            first.textures_delta.clear();
+            let mut seen = [false; 2];
+            for (at, seen) in seen.iter_mut().enumerate() {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if at == 0 {
+                        pace.asked |= std::mem::take(&mut pace.asking);
+                        pace.asking = asks;
+                        pace.panels(ui.ctx());
+                    } else {
+                        if panel {
+                            panel_drawn();
+                        }
+                        let shown = Shown {
+                            painted,
+                            panel: true,
+                            ..Shown::default()
+                        };
+                        pace.after(ui.ctx(), shown);
+                    }
+                });
+                let letters = out.textures_delta.set.get(&egui::TextureId::default());
+                *seen = letters.is_some_and(|l| l.iter().any(egui::epaint::ImageDelta::is_whole));
+                out.textures_delta.clear();
+            }
+            seen
+        };
+        let mut pace = Pace::default();
+        assert_eq!(frame(&mut pace, false, true, true), [false, false]);
+        // Hidden, with a panel that gets everything: nothing to repair until it is painted.
+        assert_eq!(frame(&mut pace, false, false, true), [false, false]);
+        // The panel is about to open, but nothing is drawn: the letters stay in the hidden one.
+        assert_eq!(frame(&mut pace, false, false, false), [false, false]);
+        assert_eq!(frame(&mut pace, false, false, true), [true, false]);
+        // Seen again: it paints the right ones, not those it kept.
+        assert_eq!(frame(&mut pace, false, true, true), [true, true]);
+        assert_eq!(frame(&mut pace, false, true, true), [false, false]);
+        // The same when it is painted hidden: in the frame after asking, and only in that one.
+        assert_eq!(frame(&mut pace, true, false, true), [false, false]);
+        assert_eq!(frame(&mut pace, false, false, true), [false, true]);
+        assert_eq!(frame(&mut pace, false, false, false), [false, false]);
+        assert_eq!(frame(&mut pace, false, false, true), [true, false]);
     }
 
     #[test]

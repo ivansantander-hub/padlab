@@ -49,7 +49,7 @@
   "toast_demo_on": "Modo demo: entrada simulada",
   "toast_demo_off": "Modo demo apagado",
   "toast_measurements_reset": "Mediciones reiniciadas",
-  "sidebar_hints": "1–7 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe",
+  "sidebar_hints": "1–8 pestañas   ·   R reiniciar   ·   Espacio vibrar   ·   D demo   ·   E exportar informe",
   "sidebar_demo_mode": "modo demo",
   "sidebar_raw_input": "entrada cruda",
   "log_preset_played": "{preset} en {motor}",
@@ -133,5 +133,6 @@
   "log_claude_rumble": "{what}: vibración",
   "log_claude_rumble_failed": "{what}: no se pudo vibrar ({error})",
   "toast_controller_mode_on": "Modo mando activo ({VIEW} + {MENU})",
-  "toast_controller_mode_off": "Modo mando apagado ({VIEW} + {MENU})"
+  "toast_controller_mode_off": "Modo mando apagado ({VIEW} + {MENU})",
+  "tab_tv": "Control TV"
 }

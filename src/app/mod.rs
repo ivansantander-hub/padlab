@@ -31,6 +31,7 @@ mod spaces;
 mod switcher_view;
 #[cfg(target_os = "macos")]
 mod tray;
+mod tv_view;
 
 use guided::Guided;
 
@@ -43,6 +44,7 @@ enum Tab {
     Buttons,
     Controller,
     Usage,
+    Tv,
 }
 
 /// The main window's measures, those of the system's own apps.
@@ -60,8 +62,8 @@ const SIDEBAR_FILL: Color32 = if cfg!(target_os = "macos") {
     theme::PANEL
 };
 
-/// The tabs, in sidebar order (keys 1–7 follow it).
-const TABS: [Tab; 7] = [
+/// The tabs, in sidebar order (keys 1–8 follow it).
+const TABS: [Tab; 8] = [
     Tab::Live,
     Tab::Precision,
     Tab::Rumble,
@@ -69,6 +71,7 @@ const TABS: [Tab; 7] = [
     Tab::Buttons,
     Tab::Controller,
     Tab::Usage,
+    Tab::Tv,
 ];
 
 impl Tab {
@@ -82,6 +85,7 @@ impl Tab {
             Self::Buttons => t!("app.tab_buttons"),
             Self::Controller => t!("app.tab_controller"),
             Self::Usage => t!("app.tab_usage"),
+            Self::Tv => t!("app.tab_tv"),
         }
     }
 
@@ -95,6 +99,7 @@ impl Tab {
             Self::Buttons => "button.programmable",
             Self::Controller => "keyboard",
             Self::Usage => "chart.bar",
+            Self::Tv => "tv",
         }
     }
 }
@@ -241,6 +246,8 @@ const PRESETS: [Preset; 8] = [
 struct TesterApp {
     gilrs: Gilrs,
     demo: Option<Demo>,
+    /// The TV's code, as it is typed.
+    tv_code: String,
     state: InputState,
     rumble: Rumble,
     capabilities: Capabilities,
@@ -420,6 +427,9 @@ impl TesterApp {
         } else {
             crate::wake::declared_poll_hz().first().copied()
         };
+        if demo {
+            crate::tv::sample();
+        }
         let demo = demo.then(|| Demo::new(&mut state));
         Self {
             gilrs,
@@ -473,6 +483,7 @@ impl TesterApp {
             map_edit: None,
             pad_edit: pad_view::PadEdit::default(),
             usage_period: 0,
+            tv_code: String::new(),
             app_names: std::collections::HashMap::new(),
             hooks_checked: None,
             #[cfg(target_os = "macos")]
@@ -575,6 +586,7 @@ impl TesterApp {
             Key::Num5,
             Key::Num6,
             Key::Num7,
+            Key::Num8,
         ]
         .into_iter()
         .zip(TABS)
@@ -1705,6 +1717,7 @@ impl eframe::App for TesterApp {
         if window {
             self.sections(ui);
         }
+        self.pace.panels(ctx);
         #[cfg(target_os = "macos")]
         let panel = {
             let ready = self.spaces.ready();
@@ -1720,6 +1733,8 @@ impl eframe::App for TesterApp {
         let panel = self.draw_panels(ctx);
         let shown = crate::pace::Shown {
             window: window && ctx.input(|i| i.viewport().visible()) != Some(false),
+            // As egui decides it.
+            painted: ctx.input(|i| i.viewport().visible()) != Some(false),
             panel,
             measures: matches!(self.tab, Tab::Live | Tab::Precision | Tab::Guided),
             moving: self.demo.is_some()
@@ -1761,6 +1776,7 @@ impl TesterApp {
                     Tab::Buttons => self.pad_view(ui, area),
                     Tab::Controller => self.controller_view(ui, area),
                     Tab::Usage => self.activity_view(ui, area),
+                    Tab::Tv => self.tv_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
@@ -1911,6 +1927,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         // `mando` and `uso` are the old Spanish names, still accepted.
         "controller" | "mando" => Tab::Controller,
         "usage" | "uso" => Tab::Usage,
+        "tv" => Tab::Tv,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))
