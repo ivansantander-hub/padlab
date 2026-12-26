@@ -877,6 +877,17 @@ pub(crate) mod mac {
     /// The ordinary windows on screen, front to back: owner and number (neither needs the Screen
     /// Recording permission).
     fn windows_in_order() -> Vec<(i32, i64)> {
+        windows_at(0)
+    }
+
+    /// Whether an app shows a menu of the system on the screen: once closed, its controls can still
+    /// be found for a while.
+    pub(crate) fn shows_menu(bundle: &str) -> bool {
+        const MENU: i64 = 101;
+        pid_of(bundle).is_some_and(|pid| windows_at(MENU).iter().any(|(of, _)| *of == pid))
+    }
+
+    fn windows_at(layer: i64) -> Vec<(i32, i64)> {
         // SAFETY: Copy call (+1, released by `Cf`); dictionary values are borrowed while it lives.
         unsafe {
             let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
@@ -897,7 +908,7 @@ pub(crate) mod mac {
                         && CFNumberGetValue(n, NUMBER_SINT64, std::ptr::from_mut(&mut out).cast()))
                     .then_some(out)
                 };
-                if read(&layer_key) != Some(0) {
+                if read(&layer_key) != Some(layer) {
                     continue;
                 }
                 if let Some(pid) = read(&pid_key).and_then(|p| i32::try_from(p).ok())

@@ -31,6 +31,16 @@ const ZONE_GAP: f32 = 14.0;
 const ENTRY_ROW: f32 = 50.0;
 const SECTION: f32 = 30.0;
 
+/// The size of the main screen, where the panels go: the window may be on another one.
+pub(super) fn main_screen(ctx: &egui::Context) -> Vec2 {
+    if cfg!(target_os = "macos") {
+        let (width, height) = crate::shot::screen();
+        return Vec2::new(width as f32, height as f32);
+    }
+    ctx.input(|i| i.viewport().monitor_size)
+        .unwrap_or(Vec2::new(1512.0, 982.0))
+}
+
 /// A floating, click-through, never-focused window.
 pub(super) fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
     crate::pace::panel_drawn();
@@ -97,9 +107,7 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View, button: &'s
             seen + 12.0
         },
     );
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = main_screen(ctx);
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("dictation"),
@@ -200,9 +208,7 @@ pub fn show_layer(
         };
         items.iter().map(|(_, _, l)| width(l) + 30.0).sum()
     });
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = main_screen(ctx);
     let size = Vec2::new(caps + texts + 24.0, 52.0);
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
     ctx.show_viewport_immediate(
@@ -237,9 +243,7 @@ fn label(
     let left = (time - HUD_FADE - age).max(0.0);
     crate::pace::soon(std::time::Duration::from_secs_f32(left));
     let alpha = ((time - age) / HUD_FADE).clamp(0.0, 1.0);
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = main_screen(ctx);
     let action = elide(action, 60);
     let button = crate::pads::spell(button);
     let button = button.as_str();
@@ -296,9 +300,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
     if !on {
         return;
     }
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = main_screen(ctx);
     let words = ctx.fonts_mut(|f| {
         let text = t!("switcher_view.jump_badge").to_string();
         f.layout_no_wrap(text, theme::semibold(13.0), TEXT).size().x
@@ -372,9 +374,7 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
 /// Shows the panel while the picker is open (call every frame).
 pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
     let Some(picker) = picker else { return };
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = main_screen(ctx);
     let size = CARD + Vec2::splat(MARGIN * 2.0);
     let position = ((monitor - size) / 2.0).to_pos2();
     let root = ctx.clone();

@@ -10,12 +10,13 @@ mod apps;
 mod files;
 mod net;
 pub mod remote;
+pub mod screens;
 mod upnp;
 pub mod youtube;
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,6 +46,8 @@ pub enum Error {
     Unplayed,
     /// This computer's screen did not get there.
     Unmirrored,
+    /// The screens did not change.
+    Unshared,
 }
 
 impl From<io::Error> for Error {
@@ -67,6 +70,7 @@ impl Error {
             Self::File => t!("tv.error_file"),
             Self::Unplayed => t!("tv.error_unplayed"),
             Self::Unmirrored => t!("tv.error_unmirrored"),
+            Self::Unshared => t!("tv.error_unshared"),
         }
     }
 }
@@ -111,6 +115,8 @@ struct Pairing {
 struct Saved {
     tv: Option<Tv>,
     youtube: Vec<Pairing>,
+    /// How the screen was last shared: the system forgets it.
+    shared: Option<screens::Shared>,
 }
 
 impl Saved {
@@ -209,8 +215,8 @@ pub struct State {
     pub paused: bool,
     pub found: Vec<Video>,
     pub sent: Option<Sent>,
-    /// This computer's screen is on it.
-    pub mirrored: bool,
+    /// This computer's screen is on it, and how.
+    pub shared: Option<screens::Shared>,
     pub folder: Option<Folder>,
     pub doing: Option<Doing>,
     pub error: Option<Error>,
@@ -241,6 +247,10 @@ pub enum Command {
     Stop,
     /// This computer's own screen, with the system's AirPlay: on it, or off.
     Mirror,
+    /// The next way to share it, or the one before.
+    Share {
+        ahead: bool,
+    },
 }
 
 /// What stays alive while the TV plays a file from here.
@@ -257,6 +267,9 @@ impl Drop for Showing {
         }
     }
 }
+
+/// How long after the last press the screens change.
+const CHOOSING: Duration = Duration::from_millis(800);
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static SHOWING: Mutex<Option<Showing>> = Mutex::new(None);
@@ -313,6 +326,10 @@ pub fn run(command: Command) {
     }
     if let Command::Volume(step) = command {
         turn_volume(step);
+        return;
+    }
+    if let Command::Share { ahead } = command {
+        share(ahead);
         return;
     }
     thread::spawn(move || {
@@ -407,7 +424,7 @@ fn obey(command: Command) -> Result<(), Error> {
             stopped
         }
         Command::Mirror => mirror(),
-        Command::Volume(_) | Command::List(_) => Ok(()),
+        Command::Volume(_) | Command::List(_) | Command::Share { .. } => Ok(()),
     }
 }
 
@@ -531,8 +548,8 @@ fn use_tv(mut tv: Tv) -> Result<(), Error> {
     };
     let list: Vec<App> = apps::APPS.into_iter().filter_map(open).collect();
     let name = state().tv.map(|tv| tv.name).unwrap_or_default();
-    let mirrored = airplay::on(&name);
-    change(|s| (s.apps, s.mirrored) = (list, mirrored));
+    let shared = airplay::on(&name).then(screens::now).flatten();
+    change(|s| (s.apps, s.shared) = (list, shared));
     volume.map(drop)
 }
 
@@ -735,8 +752,56 @@ fn over(url: &str, error: Option<Error>) {
 fn mirror() -> Result<(), Error> {
     let name = state().tv.ok_or(Error::Silent)?.name;
     let on = airplay::turn(&name)?;
-    change(|s| s.mirrored = on);
+    if let Some(how) = Saved::load().shared.filter(|_| on) {
+        // The system still arranges the screens for a while after joining them.
+        let mut stays = 0;
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(500));
+            if screens::now() == Some(how) {
+                stays += 1;
+            } else {
+                stays = 0;
+                screens::share(how);
+            }
+            if stays == 3 {
+                break;
+            }
+        }
+    }
+    let shared = on.then(screens::now).flatten();
+    change(|s| s.shared = shared);
     Ok(())
+}
+
+/// Chooses another way to share the screen. Each change takes the screens a moment, so they only
+/// change once you stop at one.
+fn share(ahead: bool) {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let how = change(|s| {
+        s.shared = s.shared.map(|how| how.turned(ahead));
+        s.shared
+    });
+    let Some(how) = how else { return };
+    let mine = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    thread::spawn(move || {
+        thread::sleep(CHOOSING);
+        let _turn = lock(&TURN);
+        if LAST.load(Ordering::Relaxed) != mine {
+            return;
+        }
+        let done = screens::share(how);
+        if done {
+            let mut saved = Saved::load();
+            saved.shared = Some(how);
+            saved.save();
+        }
+        change(|s| {
+            if LAST.load(Ordering::Relaxed) == mine {
+                s.shared = screens::now();
+            }
+            s.error = (!done).then_some(Error::Unshared);
+        });
+    });
 }
 
 /// Shows a TV that is not there, for `--demo`, the previews and the tests.
@@ -773,6 +838,7 @@ fn sample_state() -> State {
             })
             .collect(),
         paired: true,
+        shared: Some(screens::Shared::default()),
         video: Some(video(t!("tv.sample_video"), "Lofi", "3:12:40")),
         found: vec![
             video(t!("tv.sample_video"), "Lofi", "3:12:40"),

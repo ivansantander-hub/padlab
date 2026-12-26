@@ -8,7 +8,7 @@ use super::Error;
 pub fn turn(name: &str) -> Result<bool, Error> {
     use std::time::Duration;
 
-    use crate::switcher::mac::Control;
+    use crate::switcher::mac::{Control, shows_menu};
 
     const CENTER: &str = "com.apple.controlcenter";
     const BAR: &str = "com.apple.MenuBarAgent";
@@ -16,10 +16,10 @@ pub fn turn(name: &str) -> Result<bool, Error> {
         let is = |id: &str, _: &str| id == "com.apple.menuextra.controlcenter";
         Control::find(BAR, &is).or_else(|| Control::find(CENTER, &is))
     };
-    let module = || Control::find(CENTER, &|id, _| id == "controlcenter-screen-mirroring");
-    let tv = || Control::find(CENTER, &|id, says| is_tv(id, says, name));
-    // The list may be open already: pressing the icon would close it.
-    let open = || module().is_some() || tv().is_some();
+    let open = || shows_menu(CENTER);
+    let find = |is: &dyn Fn(&str, &str) -> bool| Control::find(CENTER, is).filter(|_| open());
+    let module = || find(&|id, _| id == "controlcenter-screen-mirroring");
+    let tv = || find(&|id, says| is_tv(id, says, name));
 
     if !crate::controller::accessibility_granted() {
         return settings();
@@ -28,6 +28,8 @@ pub fn turn(name: &str) -> Result<bool, Error> {
     if !open() && !icon().is_some_and(|i| i.press()) {
         return settings();
     }
+    // Its list may be open already.
+    wait(Duration::from_secs(3), || open().then_some(()));
     if tv().is_none() {
         match wait(Duration::from_secs(3), module) {
             Some(module) if module.press() => {}
@@ -35,19 +37,35 @@ pub fn turn(name: &str) -> Result<bool, Error> {
         }
     }
     let close = || {
-        if open() {
+        for _ in 0..3 {
+            if !open() {
+                break;
+            }
             icon().map(|i| i.press());
+            std::thread::sleep(Duration::from_millis(600));
         }
     };
     // One that dozes takes a while to say it is there.
-    let Some(tv) = wait(Duration::from_secs(8), tv) else {
+    let Some(shown) = wait(Duration::from_secs(8), tv) else {
         close();
         return Err(Error::Unmirrored);
     };
-    let pressed = tv.press();
-    // The first time the system asks for the code the TV shows: time to write it.
-    let limit = Duration::from_secs(if was { 10 } else { 40 });
-    let changed = pressed && wait(limit, || (on(name) != was).then_some(())).is_some();
+    let changes = |limit| wait(limit, || (on(name) != was).then_some(())).is_some();
+    let mut changed = shown.press();
+    if was {
+        // The system says yes to taking it off, and sometimes does nothing.
+        changed = changed && changes(Duration::from_secs(3));
+        for _ in 0..4 {
+            if changed {
+                break;
+            }
+            tv().map(|tv| tv.press());
+            changed = changes(Duration::from_secs(3));
+        }
+    } else {
+        // The first time the system asks for the code the TV shows: time to write it.
+        changed = changed && changes(Duration::from_secs(40));
+    }
     close();
     if changed {
         Ok(!was)

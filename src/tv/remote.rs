@@ -144,6 +144,7 @@ impl Remote {
                 Row::Sent if state.sent.as_ref().is_some_and(|s| !s.picture) => {
                     Command::Skip(if ahead { SKIP } else { -SKIP })
                 }
+                Row::Mirror if state.shared.is_some() => Command::Share { ahead },
                 _ => Command::Volume(if ahead { STEP } else { -STEP }),
             });
         }
@@ -316,6 +317,18 @@ mod tests {
             pad.at(Row::Sent).press(Control::Left),
             Outcome::Do(Command::Skip(-SKIP))
         );
+    }
+
+    #[test]
+    fn the_sides_choose_how_the_screen_is_shared_once_it_is() {
+        let mut pad = Pad::new();
+        let press = |pad: &mut Pad| pad.at(Row::Mirror).press(Control::Right);
+        pad.state.shared = None;
+        assert_eq!(press(&mut pad), Outcome::Do(Command::Volume(STEP)));
+        pad.state.shared = Some(Default::default());
+        let other = Outcome::Do(Command::Share { ahead: true });
+        assert_eq!(press(&mut pad), other);
+        assert_eq!(pad.press(Control::A), Outcome::Do(Command::Mirror));
     }
 
     #[test]
