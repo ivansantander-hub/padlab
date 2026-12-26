@@ -37,10 +37,10 @@ const HEADER: f32 = 62.0;
 const FOOTER: f32 = 56.0;
 /// Row heights: with its second line, and on one line when there are many sessions.
 const ROW: f32 = 60.0;
-const SLIM: f32 = 42.0;
+pub(super) const SLIM: f32 = 42.0;
 const MANY: usize = 6;
 /// Where a row's text starts, after its state mark.
-const INDENT: f32 = 44.0;
+pub(super) const INDENT: f32 = 44.0;
 const GAP: f32 = 8.0;
 
 /// Shows the panel while it is open (call every frame).
@@ -62,9 +62,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
         });
         return;
     }
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = super::switcher_view::main_screen(ctx);
     // Always as large as the largest card, which is drawn in the middle: a window that changes its
     // size flickers.
     let size = CHAT.min(monitor - Vec2::new(80.0, 130.0)) + Vec2::splat(MARGIN * 2.0);
@@ -213,6 +211,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
         Some(error) => Some((elide(error, 92), RED)),
         None if screen.note.is_some() => screen.note.as_ref().map(|n| (elide(n, 92), AMBER)),
         None if browser => Some((t!("panel_view.browser_hint").to_string(), AMBER)),
+        None if screen.view == View::Tv => super::tv_view::note(),
         None if screen.looking => Some((t!("panel_view.looking").to_string(), CYAN)),
         None if menu.is_some() => None,
         None if screen.sending => Some((t!("panel_view.sending").to_string(), CYAN)),
@@ -237,7 +236,10 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
             list.min.y += STATUS;
         }
         draw_chat(ui, &painter, list, screen, chat, board);
-    } else if screen.purpose() == Some(&Purpose::Search) {
+    } else if matches!(
+        screen.purpose(),
+        Some(Purpose::Search | Purpose::Watch | Purpose::Arrange)
+    ) {
         let blocks = voice_blocks(&painter, screen, list.width() - 28.0);
         stack(
             &painter,
@@ -258,6 +260,7 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
             View::History => draw_history(ui, &clipped, list, screen, board),
             View::New => draw_folders(ui, &clipped, list, screen),
             View::Browse => draw_browse(ui, &clipped, list, screen),
+            View::Tv => super::tv_view::draw(ui, &clipped, list, &screen.remote),
         }
     }
     legend(&painter, footer, &buttons(screen, board));
@@ -406,7 +409,7 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     let hint = match screen.view {
         View::New => Some((t!("panel_view.new_title"), t!("panel_view.new_hint"))),
         View::Browse => Some((t!("panel_view.browse_title"), t!("panel_view.browse_hint"))),
-        View::Open | View::History => None,
+        View::Open | View::History | View::Tv => None,
     };
     if let Some((text, hint)) = hint {
         title(text);
@@ -419,28 +422,26 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         return;
     }
-    // LT Open · History RT
+    // LT Open · History RT, and the TV before them when it is on.
+    let mut tabs = vec![
+        (t!("panel_view.tab_open"), View::Open),
+        (t!("panel_view.tab_history"), View::History),
+    ];
+    if screen.tv {
+        tabs.insert(0, (t!("panel_view.tab_tv"), View::Tv));
+    }
+    let last = tabs.len() - 1;
     let mut x = left.x - 6.0;
-    for (text, trigger, first, on) in [
-        (
-            t!("panel_view.tab_open"),
-            "LT",
-            true,
-            screen.view == View::Open,
-        ),
-        (
-            t!("panel_view.tab_history"),
-            "RT",
-            false,
-            screen.view == View::History,
-        ),
-    ] {
+    for (i, (text, view)) in tabs.into_iter().enumerate() {
+        let on = screen.view == view;
+        let (first, trigger) = (i == 0, if i == last { "RT" } else { "LT" });
+        let badged = first || i == last;
         let color = if on { TEXT } else { MUTED };
         let galley = painter.layout_no_wrap(text.to_string(), theme::semibold(15.5), color);
         let trigger = crate::pads::spell(trigger);
         let name = painter.layout_no_wrap(trigger, theme::heavy(10.5), MUTED);
         let cap = (name.size().x + 11.0).max(26.0);
-        let width = galley.size().x + cap + 28.0;
+        let width = galley.size().x + if badged { cap + 28.0 } else { 20.0 };
         let tab = Rect::from_min_size(Pos2::new(x, left.y - 18.0), Vec2::new(width, 36.0));
         if on {
             painter.rect_filled(tab, CornerRadius::same(10), PANEL_HI);
@@ -451,8 +452,10 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
             tab.max.x - 9.0 - cap / 2.0
         };
         let badge = Rect::from_center_size(Pos2::new(badge, left.y), Vec2::new(cap, 18.0));
-        painter.rect_filled(badge, CornerRadius::same(9), BORDER);
-        painter.galley(badge.center() - name.size() / 2.0, name, MUTED);
+        if badged {
+            painter.rect_filled(badge, CornerRadius::same(9), BORDER);
+            painter.galley(badge.center() - name.size() / 2.0, name, MUTED);
+        }
         let start = if first {
             badge.max.x + 6.0
         } else {
@@ -465,7 +468,9 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         x = tab.max.x + 4.0;
     }
-    if screen.many_accounts() {
+    if screen.view == View::Tv {
+        super::tv_view::header(painter, right);
+    } else if screen.many_accounts() {
         filters(painter, right, screen, board);
     } else if screen.view == View::Open {
         let waiting = match board.waiting() {
@@ -591,7 +596,7 @@ fn state_name(state: State) -> &'static str {
 /// Lays rows out with the selected one in view, its mark behind, and calls `paint` for each with
 /// where it goes.
 #[allow(clippy::too_many_arguments)]
-fn scrolled(
+pub(super) fn scrolled(
     ui: &egui::Ui,
     painter: &Painter,
     list: Rect,
@@ -788,7 +793,7 @@ fn title_row(
     }
 }
 
-fn folder_mark(painter: &Painter, center: Pos2) {
+pub(super) fn folder_mark(painter: &Painter, center: Pos2) {
     let shape = [
         (-8.0, 6.0),
         (-8.0, -6.0),
@@ -1934,6 +1939,8 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
     let mut blocks = Vec::new();
     let what = screen.purpose().map(|p| match p {
         Purpose::Search => t!("panel_view.say_search"),
+        Purpose::Watch => t!("panel_view.say_watch"),
+        Purpose::Arrange => t!("panel_view.say_windows"),
         Purpose::After("/btw", _) => t!("panel_view.say_aside"),
         Purpose::After("/rename", _) => t!("panel_view.say_name"),
         Purpose::After(..) => t!("panel_view.say_task"),
@@ -2040,11 +2047,10 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         let phase = voice.talk.view().phase;
         match phase {
             Phase::Listening | Phase::Ready => {
-                let search = screen.purpose() == Some(&Purpose::Search);
-                let label = if search {
-                    t!("panel_view.search")
-                } else {
-                    t!("panel_view.send")
+                let label = match screen.purpose() {
+                    Some(Purpose::Search | Purpose::Watch) => t!("panel_view.search"),
+                    Some(Purpose::Arrange) => t!("panel_view.move_them"),
+                    _ => t!("panel_view.send"),
                 };
                 items.push(("A", GREEN, label));
             }
@@ -2237,6 +2243,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             items.push(("←", MUTED, t!("panel_view.up")));
             items.push(back);
         }
+        View::Tv => return super::tv_view::buttons(&screen.remote),
     }
     items
 }

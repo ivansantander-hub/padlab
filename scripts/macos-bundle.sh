@@ -17,6 +17,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>es</string></array>
 <key>NSMicrophoneUsageDescription</key><string>To dictate in any app and answer your Claude Code sessions by voice.</string>
+<key>NSLocalNetworkUsageDescription</key><string>To find and control your TV, when you turn TV control on.</string>
 <key>CFBundleExecutable</key><string>padlab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>icon</string>
