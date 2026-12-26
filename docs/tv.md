@@ -8,7 +8,8 @@ you open its part of the panel or press something there.
 
 ## With the pad
 
-LB twice opens the panel and LT goes to the TV; RT comes back.
+LB twice opens the panel and LT goes from tab to tab: the TV is the last, and once more is the first
+again. Clicking on its tab with RT goes straight there.
 
 | Button | Does |
 |---|---|

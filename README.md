@@ -55,9 +55,10 @@ switcher, jump-to-click and Claude Code voice.
 | **X twice** | In Orca, removes the selected Claude Code session |
 | **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |
+| **With a panel open** | The mouse decides: over the panel, the left stick and RT move and click it; elsewhere, the page behind. LT + ← → puts the panel at a side |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |
-| **LB twice, then LT** | The TV, when «TV control» is on: ← → volume, Y to say what to watch |
+| **LB twice, then LT twice** | The TV, when «TV control» is on: ← → volume, Y to say what to watch |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off. In a game, where PadLab leaves the pad alone, hold them to open the Claude panel |
