@@ -4,8 +4,6 @@
 // Most of this feeds the macOS backend; elsewhere it only builds.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use crate::switcher::AppInfo;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Tv,
@@ -438,9 +436,9 @@ mod mac {
     use std::thread::sleep;
     use std::time::{Duration, Instant};
 
-    use super::{AppInfo, Frame, How, Side, Step, Who, Wish, understand};
+    use super::{Frame, How, Side, Step, Who, Wish, understand};
     use crate::switcher::mac::Window;
-    use crate::switcher::{self};
+    use crate::switcher::{self, AppInfo};
     use crate::tv::screens::{self, Shared};
 
     struct Desk {
