@@ -2529,6 +2529,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             // Over the panel, the left stick and RT are its own; elsewhere, of what is there.
             let mouse = e.location().ok().map(|(x, y)| (x as f32, y as f32));
             let points = mouse.filter(|_| crate::pads::active().sticks() > 1);
+            let rt_now = rt > 0.5;
+            let pulled = rt_now && !rt_held;
+            if pulled && !layer {
+                reach.click();
+            }
             let over = zone || reach.has(points);
             floating::light(over);
             if !zone {
@@ -2536,8 +2541,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 aim(e, &mut hand, right, cfg.mouse_speed, pulls, rt_down);
             }
             // What went down goes up where it is, even if the panel is under the mouse by then.
-            let rt_now = rt > 0.5;
-            let pulled = rt_now && !rt_held;
             if pulled && !over && !layer {
                 let bound = profile.action(Control::Rt, false);
                 let bound = bound.filter(|b| matches!(b.act, Act::Click { .. }));

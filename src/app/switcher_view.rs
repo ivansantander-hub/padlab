@@ -427,7 +427,7 @@ pub fn show(ctx: &egui::Context, picker: Option<&Picker>, dock: Dock) {
 }
 
 /// How much of a panel is left while the pad is for what is behind it.
-const ASIDE: f32 = 0.66;
+const ASIDE: f32 = 0.74;
 
 /// The card of a panel that takes the pad, and what to paint on it: lit while the pad is for it,
 /// and dimmer while it is for what is behind.

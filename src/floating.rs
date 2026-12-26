@@ -256,6 +256,11 @@ impl Reach {
         self.moved |= (at.0 - from.0).abs().max((at.1 - from.1).abs()) > NUDGE;
         !self.moved || covers(at)
     }
+
+    /// A click says it too: where the mouse is, without waiting for it to move.
+    pub fn click(&mut self) {
+        self.moved = true;
+    }
 }
 
 #[cfg(test)]
@@ -280,6 +285,10 @@ mod tests {
         let mut reach = Reach::default();
         assert!(reach.has(Some((10.0, 10.0))), "it opens with the pad");
         assert!(reach.has(Some((12.0, 10.0))), "a tremble is not a move");
+        let mut clicks = Reach::default();
+        assert!(clicks.has(Some((10.0, 10.0))));
+        clicks.click();
+        assert!(!clicks.has(Some((10.0, 10.0))), "it is on what is behind");
         assert!(!reach.has(Some((40.0, 10.0))));
         assert!(reach.has(Some((200.0, 200.0))));
         assert!(!reach.has(Some((900.0, 200.0))), "out again");

@@ -58,6 +58,9 @@ light mode.
   are at the bottom of the sidebar.
 - Buttons and segmented controls are capsules; cards have 12-point corners and floating panels 26.
   The selected row of a list is filled with the accent, without an outline.
+- A panel that takes the pad is drawn on `panel_card`: an edge in the accent while the pad is for it,
+  and dimmer while it is for what is behind. What can be clicked on it is told to `floating::spot`,
+  in the same place where it is drawn; a `legend` does it by itself.
 - Controls come from `src/ui/widgets.rs`: `card`, `pill`, `segmented`, `primary_button`,
   `ghost_button`, `slider`, `toggle`.
 
@@ -80,6 +83,7 @@ focus, so it can be looked at while the Mac is in use:
 ```bash
 padlab --still --tab=usage                    # a section of the window
 padlab --still --panel=agents --background    # the Claude panel, with samples
+padlab --still --panel --aside --background   # dimmed, while the pad is for what is behind it
 padlab --still --picker --background          # the switcher, with the real open apps
 ```
 

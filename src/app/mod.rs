@@ -465,6 +465,10 @@ impl TesterApp {
                 }) {
                     controller.preview_picker();
                 }
+                // The panel as while the pad is for what is behind it.
+                if std::env::args().any(|a| a == "--aside") {
+                    crate::floating::light(false);
+                }
                 if let Some(flag) = std::env::args().find(|a| a.starts_with("--panel")) {
                     controller.preview_panel(&flag);
                 }
