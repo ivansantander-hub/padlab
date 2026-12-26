@@ -135,5 +135,5 @@
   "toast_controller_mode_on": "Controller mode on ({VIEW} + {MENU})",
   "toast_controller_mode_off": "Controller mode off ({VIEW} + {MENU})",
   "tab_tv": "TV control",
-  "tab_voice": "Voice"
+  "tab_voice": "Brain"
 }

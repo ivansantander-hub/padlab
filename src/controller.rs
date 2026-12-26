@@ -367,6 +367,10 @@ impl Controller {
 
     /// Shows the bar of the orders without the pad (`--order=listening|asks|done|failed`).
     pub fn preview_order(&self, bar: &str) {
+        if let Some(kind) = bar.strip_prefix("agent-") {
+            crate::brain::sample(kind);
+            return;
+        }
         crate::orders::sample(Some(bar));
         if bar == "listening" {
             let view = crate::talk::View {
@@ -958,7 +962,7 @@ fn follow_aside(s: &mut Status, now: Instant) {
     }
 }
 
-fn open_panel(status: &Mutex<Status>) {
+fn open_panel(status: &Mutex<Status>, brain: bool) {
     sync_sessions(status);
     let back = status.lock().is_ok_and(|mut s| {
         let Some((panel, ..)) = s.aside.take() else {
@@ -984,6 +988,11 @@ fn open_panel(status: &Mutex<Status>) {
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
         panel.places = places;
         panel.tv = crate::tv::is_on();
+        panel.brain = brain;
+        // An agent waits for you, and no conversation does.
+        if brain && s.board.waiting() == 0 {
+            panel.see_asking();
+        }
         s.panel = Some(panel);
     });
 }
@@ -1369,6 +1378,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             with_panel(&status, |p| p.scheduled = Some(list));
         }
         Task::Tv(command) => crate::tv::run(command),
+        Task::Brain(command) => command.run(),
         Task::Search(words) => {
             let configs = with_panel(&status, |p| {
                 p.accounts.iter().map(|a| a.config.clone()).collect()
@@ -2057,6 +2067,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut capturing: Option<crate::panel::Selection> = None;
     let mut rt_armed = false;
     let mut dictating: Option<crate::dictation::Dictation> = None;
+    // The agent whose question is being answered by voice.
+    let mut answering: Option<u64> = None;
     // What is being said is an order for the Mac.
     let mut ordering = false;
     let mut voice = crate::measure::Voice::now();
@@ -2170,7 +2182,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             panel_open = true;
             picker_lt = lt > 0.5;
             (rt_held, reach) = (rt > 0.5, floating::Reach::open());
-            open_panel(status);
+            open_panel(status, cfg.assistant);
             continue;
         }
         if pair && !game && TOGGLE_PAIR.iter().any(|c| pressed.contains(c)) {
@@ -2337,6 +2349,34 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             crate::orders::stop();
             pressed.retain(|c| *c != Control::B);
         }
+        // The mouse in your hand: Claude lets go of it.
+        let by_hand = right.0.hypot(right.1) > 0.35;
+        if by_hand && crate::orders::helps() {
+            crate::orders::by_hand();
+        }
+        // What an agent asks, over everything, has the buttons for a moment.
+        if !panel_open
+            && !picker_open
+            && dictating.is_none()
+            && !crate::orders::busy()
+            && let Some(crate::brain::Card::Ask { id, ask, ready, .. }) = crate::brain::card()
+        {
+            let on = |control: Control| pressed.contains(&control);
+            if !ready {
+                if !pressed.is_empty() {
+                    crate::brain::touched();
+                }
+            } else if on(Control::A) {
+                crate::brain::answer(id, ask.at);
+                pressed.retain(|c| *c != Control::A);
+            } else if on(Control::B) {
+                crate::brain::refuse(id);
+                pressed.retain(|c| *c != Control::B);
+            } else if on(Control::Left) || on(Control::Right) {
+                crate::brain::step(id, if on(Control::Left) { -1 } else { 1 });
+                pressed.retain(|c| !matches!(c, Control::Left | Control::Right));
+            }
+        }
         let acts = crate::orders::keys();
         for act in &acts {
             let done = perform(e, act, Direction::Press);
@@ -2409,6 +2449,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 dictating = None;
                 let order = std::mem::take(&mut ordering);
                 let heard = order && matches!(outcome, Outcome::Write { .. });
+                let agent = answering.take();
+                if order && !heard {
+                    crate::orders::release();
+                }
                 // The order itself lets the music go on.
                 dictation_over(status, cfg.pause_media && !heard);
                 let said = match outcome {
@@ -2418,6 +2462,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                             crate::media::voice(false);
                         }
                         crate::orders::fail(&text, t!("orders.cut").into(), Some(voice));
+                        None
+                    }
+                    Outcome::Write { text, .. } if order && agent.is_some() => {
+                        if cfg.pause_media {
+                            crate::media::voice(false);
+                        }
+                        crate::brain::reply(agent.unwrap_or_default(), &text);
                         None
                     }
                     Outcome::Write { text, .. } if order => {
@@ -2500,7 +2551,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 picker_lt = lt > 0.5;
                 reach = floating::Reach::open();
                 speaking = None;
-                open_panel(status);
+                open_panel(status, cfg.assistant);
                 pressed.retain(|c| *c != Control::Lb);
             } else {
                 lb_down = Some(now);
@@ -3027,8 +3078,17 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     ordering = order && dictating.is_some();
                     voice = crate::measure::Voice::now();
                     if order {
+                        answering = match crate::brain::card() {
+                            Some(crate::brain::Card::Ask { id, .. }) => {
+                                crate::brain::later(id);
+                                Some(id)
+                            }
+                            _ => None,
+                        }
+                        .filter(|_| dictating.is_some());
                         crate::orders::clear();
-                        if cfg.assistant && dictating.is_some() {
+                        let new = answering.is_none() && !crate::orders::helps();
+                        if cfg.assistant && dictating.is_some() && new {
                             thread::spawn(crate::assistant::warm);
                         }
                     }
@@ -3261,7 +3321,7 @@ mod tests {
         follow_aside(&mut s, now + Duration::from_secs(61));
         assert!(s.notice.is_some());
         let status = Mutex::new(s);
-        open_panel(&status);
+        open_panel(&status, false);
         let back = with_panel(&status, |p| p.menu.is_some());
         assert_eq!(back, Some(true));
         // And nobody comes back.
@@ -3288,7 +3348,7 @@ mod tests {
         };
         let asks = |s: &Status| s.board.sessions.iter().any(|x| x.request().is_some());
         let press = |controls: &[Control]| {
-            open_panel(&status);
+            open_panel(&status, false);
             // The registry lists every session on this computer: go to the one that asks here.
             report(&status, |s| {
                 let mine = s.board.sessions.iter().find(|x| x.request().is_some());
@@ -3489,7 +3549,7 @@ mod tests {
             .unwrap_or_default()
             .id;
         let ask = || {
-            open_panel(&status);
+            open_panel(&status, false);
             with_panel(&status, |p| {
                 let mut chat = crate::panel::Chat::default();
                 chat.id.clone_from(&id);
@@ -3710,7 +3770,7 @@ mod tests {
             resume: None,
         };
         let status = Arc::new(Mutex::new(Status::default()));
-        open_panel(&status);
+        open_panel(&status, false);
         with_panel(&status, |p| p.starting = true);
         let ask = "Reply only with the word ONE".to_string();
         run_task(&status, Task::Start(start, ask));
@@ -3809,7 +3869,7 @@ mod tests {
             lines.iter().any(|l| *l == Line::Claude(word.into()))
         };
         let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
-        open_panel(&status);
+        open_panel(&status, false);
         let ask = |word: &str| format!("Reply only with the word {word}");
         run_task(&status, Task::Start(start.clone(), ask("ONE")));
         wait("starts and shows its conversation", &|s| said(s, "ONE"));

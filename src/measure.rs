@@ -76,6 +76,8 @@ pub struct Entry {
     /// Waiting for A or B.
     pub ask_ms: u64,
     pub looks: Vec<Look>,
+    /// You corrected it while it was being done: it had not understood.
+    pub corrected: bool,
     /// From X again to the end, without what it waited for you.
     pub total_ms: u64,
 }
@@ -241,7 +243,7 @@ fn group(entries: &[&Entry]) -> Group {
     // How long it takes to do something is told by what got done.
     let mut times: Vec<u64> = entries
         .iter()
-        .filter(|e| e.end == End::Done)
+        .filter(|e| e.end == End::Done && !e.corrected)
         .map(|e| e.total_ms)
         .collect();
     times.sort_unstable();
@@ -264,7 +266,7 @@ impl Group {
 
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
-    /// Without the ones stopped on purpose.
+    /// Without the ones left before they began.
     pub all: Group,
     pub padlab: Group,
     pub claude: Group,
@@ -274,7 +276,9 @@ pub struct Summary {
 }
 
 pub fn summary(entries: &[Entry]) -> Summary {
-    let counted: Vec<&Entry> = entries.iter().filter(|e| e.end != End::Stopped).collect();
+    // What Claude was doing when it was stopped was not going well.
+    let went = |e: &&Entry| e.end != End::Stopped || (e.by == By::Claude && !e.looks.is_empty());
+    let counted: Vec<&Entry> = entries.iter().filter(went).collect();
     let by = |who| {
         let own: Vec<&Entry> = counted.iter().filter(|e| e.by == who).copied().collect();
         group(&own)
@@ -456,6 +460,18 @@ mod tests {
         assert_eq!((sum.padlab.half_ms, sum.padlab.most_ms), (500, 900));
         assert_eq!((sum.claude.percent(), sum.claude.half_ms), (50, 3000));
         assert_eq!(summary(&[]).all, Group::default());
+        // Stopped or corrected while Claude was at it: it was not going well.
+        let look = vec![Look::default()];
+        let stopped = Entry {
+            looks: look.clone(),
+            ..entry(By::Claude, End::Stopped, 900)
+        };
+        let corrected = Entry {
+            corrected: true,
+            ..entry(By::Claude, End::Done, 900)
+        };
+        let sum = summary(&[stopped, corrected, entry(By::Claude, End::Done, 900)]);
+        assert_eq!((sum.claude.count, sum.claude.done), (3, 1));
     }
 
     #[test]

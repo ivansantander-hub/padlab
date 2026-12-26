@@ -43,6 +43,8 @@ pub enum View {
     History,
     New,
     Browse,
+    /// The agents of the brain, when the assistant is on.
+    Brain,
     /// The TV, when its module is on.
     Tv,
 }
@@ -127,6 +129,7 @@ pub enum Task {
     /// Find the conversations where this was said.
     Search(String),
     Tv(crate::tv::Command),
+    Brain(crate::brain::remote::Command),
 }
 
 /// Choosing a part of the screen, as with a mouse.
@@ -228,6 +231,8 @@ pub enum Purpose {
     Search,
     /// To find it on YouTube and put it on the TV.
     Watch,
+    /// A task for a new agent, or something for this one.
+    Agent(Option<u64>),
     /// It goes after this command, in this session.
     After(&'static str, String),
 }
@@ -652,6 +657,9 @@ pub struct Screen {
     /// Whether the TV has its part here, and what is chosen in it.
     pub tv: bool,
     pub remote: Remote,
+    /// Whether the brain has its part here, and what is chosen in it.
+    pub brain: bool,
+    pub agents: crate::brain::remote::Remote,
     /// LT went down and nothing else since: letting it go is a step to the next tab.
     lt_alone: bool,
     tasks: Vec<Task>,
@@ -871,7 +879,8 @@ impl Screen {
     /// Where LT goes from here: the tabs, one after the other.
     fn next_tab(&self) -> Option<View> {
         match self.view {
-            View::Open => Some(View::History),
+            View::Open if self.brain => Some(View::Brain),
+            View::Open | View::Brain => Some(View::History),
             View::History if self.tv => Some(View::Tv),
             View::History | View::Tv => Some(View::Open),
             View::New | View::Browse => None,
@@ -921,6 +930,7 @@ impl Screen {
             View::History => self.past_selected = row,
             View::New => self.folder = row,
             View::Browse => self.browse.selected = row,
+            View::Brain => self.agents.choose(&crate::brain::view(), row),
             View::Tv => self.remote.choose(&crate::tv::state(), row),
         }
         true
@@ -1069,6 +1079,10 @@ impl Screen {
             }
             View::Browse => {
                 self.browse_input(keys, side);
+                None
+            }
+            View::Brain => {
+                self.brain_input(keys);
                 None
             }
             View::Tv => {
@@ -1896,6 +1910,13 @@ impl Screen {
                 self.remote.searching();
                 self.tasks.push(Task::Tv(crate::tv::Command::Search(words)));
             }
+            Purpose::Agent(id) => {
+                use crate::brain::remote::Command;
+                self.tasks.push(Task::Brain(match id {
+                    Some(id) => Command::Tell(id, words),
+                    None => Command::Start(words),
+                }));
+            }
             Purpose::After(command, id) => {
                 // A name is not a sentence.
                 let words = match command {
@@ -2206,6 +2227,26 @@ impl Screen {
                 self.view = View::New;
                 self.focus_folder(Some(&path));
             }
+        }
+    }
+
+    /// Starts at the agent that waits for you, if one does.
+    pub fn see_asking(&mut self) {
+        let brain = crate::brain::view();
+        let asks = |a: &&&crate::brain::Agent| a.state == crate::brain::State::Asks;
+        if let Some(agent) = brain.agents().iter().find(asks) {
+            self.view = View::Brain;
+            (self.agents.id, self.agents.open) = (Some(agent.id), true);
+        }
+    }
+
+    fn brain_input(&mut self, keys: Keys) {
+        use crate::brain::remote::Outcome;
+        match self.agents.input(&crate::brain::view(), &keys) {
+            Outcome::Stay => {}
+            Outcome::Leave => self.go(View::Open),
+            Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
+            Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
         }
     }
 
@@ -2536,6 +2577,12 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
+        "brain" | "brain-agent" => {
+            crate::brain::sample("panel");
+            (screen.view, screen.brain) = (View::Brain, true);
+            let first = crate::brain::view().agents().first().map(|a| a.id);
+            (screen.agents.id, screen.agents.open) = (first, kind == "brain-agent");
+        }
         "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};
             crate::tv::sample();
@@ -3671,6 +3718,14 @@ mod tests {
         assert_eq!(pad.screen.view, View::Tv);
         let look = crate::tv::Command::Look { anew: false };
         assert_eq!(pad.screen.take_tasks(), [Task::Tv(look)]);
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Open);
+        pad.screen.brain = true;
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Brain, "the first one from Open");
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::History);
+        pull(&mut pad, None);
         pull(&mut pad, None);
         assert_eq!(pad.screen.view, View::Open);
         trigger(&mut pad, true);
