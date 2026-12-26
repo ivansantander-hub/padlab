@@ -62,9 +62,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
         });
         return;
     }
-    let monitor = ctx
-        .input(|i| i.viewport().monitor_size)
-        .unwrap_or(Vec2::new(1512.0, 982.0));
+    let monitor = super::switcher_view::main_screen(ctx);
     // Always as large as the largest card, which is drawn in the middle: a window that changes its
     // size flickers.
     let size = CHAT.min(monitor - Vec2::new(80.0, 130.0)) + Vec2::splat(MARGIN * 2.0);

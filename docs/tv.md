@@ -35,6 +35,10 @@ LB twice opens the panel and LT goes to the TV; RT comes back.
   apps no way to do it, so PadLab presses Control Center > Screen Mirroring > the TV for you (it needs the
   Accessibility permission; without it, it opens the Displays settings). The first time the TV may show
   a code to write on the Mac.
+  With it there, the sides change how it is shared, a moment after you stop at one: mirrored at the TV's
+  size, mirrored at the Mac's, extended (the TV is one more screen, at the right of the Mac's), or
+  extended with the TV as the main one, with the menu bar, the Dock and PadLab's panel. PadLab uses the
+  last one again the next time.
 
 What TVs do not allow over the network is not offered: turning on or off, the arrows of the remote, the
 HDMI input and mute. Tried with a Hisense with VIDAA; others with DIAL and DLNA should do the same.

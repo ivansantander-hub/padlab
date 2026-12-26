@@ -2469,11 +2469,12 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
-        "tv" | "tv-found" | "tv-files" | "tv-code" => {
+        "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};
             crate::tv::sample();
             (screen.view, screen.tv) = (View::Tv, true);
             (screen.remote.page, screen.remote.row) = match kind {
+                "tv-screen" => (Page::Rows, Row::Mirror),
                 "tv-found" => (Page::Found, Row::Say),
                 "tv-files" => (Page::Files, Row::Send),
                 "tv-code" => (Page::Code, Row::Pair),

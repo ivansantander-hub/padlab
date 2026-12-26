@@ -114,11 +114,9 @@ fn row_text(row: Row, state: &State) -> (&'static str, String, String) {
         Row::Mirror => (
             "rectangle.on.rectangle",
             t!("tv_view.mirror").into(),
-            if state.mirrored {
-                t!("tv_view.mirror_on").into()
-            } else {
-                String::new()
-            },
+            state
+                .shared
+                .map_or_else(String::new, |how| format!("‹  {}  ›", how.text())),
         ),
         Row::Pair => {
             let name = if state.paired {
@@ -208,7 +206,7 @@ fn draw_rows(ui: &Ui, painter: &Painter, list: Rect, remote: &Remote, state: &St
         let open = matches!(rows[i], Row::App(_));
         let color = if open { GREEN } else { MUTED };
         let font = theme::semibold(13.0);
-        painter.text(right, Align2::RIGHT_CENTER, elide(&fact, 30), font, color);
+        painter.text(right, Align2::RIGHT_CENTER, elide(&fact, 38), font, color);
         if let Some(sent) = state.sent.as_ref().filter(|_| timed(rows[i])) {
             let y = rect.min.y + SLIM + 4.0;
             let length = painter.text(
@@ -426,7 +424,7 @@ fn row_buttons(
         Row::YouTube => Some(hold(state.paused)),
         Row::App(at) if state.apps.get(at).is_some_and(|a| a.open) => Some(t!("tv_view.b_close")),
         Row::App(_) => Some(t!("tv_view.b_open")),
-        Row::Mirror if state.mirrored => Some(t!("tv_view.b_unmirror")),
+        Row::Mirror if state.shared.is_some() => Some(t!("tv_view.b_unmirror")),
         Row::Mirror => Some(t!("tv_view.b_mirror")),
         Row::Send => Some(t!("tv_view.b_choose")),
         Row::Pair => Some(t!("tv_view.b_link")),
@@ -437,6 +435,9 @@ fn row_buttons(
     let sides = match row {
         Row::YouTube => [t!("tv_view.b_previous"), t!("tv_view.b_next")],
         Row::Sent if moving.is_some() => ["−30 s", "+30 s"],
+        Row::Mirror if state.shared.is_some() => {
+            [t!("tv_view.b_way_before"), t!("tv_view.b_way_next")]
+        }
         _ => [t!("tv_view.b_down"), t!("tv_view.b_up")],
     };
     items.push(("←", MUTED, sides[0]));
