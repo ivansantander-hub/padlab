@@ -9,6 +9,7 @@
   "error_nothing": "Nothing like that on YouTube.",
   "error_file": "Could not open that file or folder.",
   "error_unplayed": "The TV took the file and did not play it.",
+  "error_unmirrored": "The Mac's screen did not get to the TV. If the TV shows a code, write it on the Mac and try again.",
   "sample_name": "Living room TV",
   "sample_video": "Calm music to work to",
   "sample_video_2": "Ocean waves in 4K",
