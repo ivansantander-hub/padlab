@@ -114,7 +114,11 @@ fn row_text(row: Row, state: &State) -> (&'static str, String, String) {
         Row::Mirror => (
             "rectangle.on.rectangle",
             t!("tv_view.mirror").into(),
-            t!("tv_view.mirror_fact").into(),
+            if state.mirrored {
+                t!("tv_view.mirror_on").into()
+            } else {
+                String::new()
+            },
         ),
         Row::Pair => {
             let name = if state.paired {
@@ -421,7 +425,9 @@ fn row_buttons(
         Row::Say => Some(t!("tv_view.b_search")),
         Row::YouTube => Some(hold(state.paused)),
         Row::App(at) if state.apps.get(at).is_some_and(|a| a.open) => Some(t!("tv_view.b_close")),
-        Row::App(_) | Row::Mirror => Some(t!("tv_view.b_open")),
+        Row::App(_) => Some(t!("tv_view.b_open")),
+        Row::Mirror if state.mirrored => Some(t!("tv_view.b_unmirror")),
+        Row::Mirror => Some(t!("tv_view.b_mirror")),
         Row::Send => Some(t!("tv_view.b_choose")),
         Row::Pair => Some(t!("tv_view.b_link")),
         Row::Other => Some(t!("tv_view.b_change")),

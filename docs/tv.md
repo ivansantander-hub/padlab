@@ -31,8 +31,10 @@ LB twice opens the panel and LT goes to the TV; RT comes back.
 - **A video, a photo or music from this computer** (DLNA). While it plays, PadLab offers that file, and
   only that one, to that TV and to no one else, and keeps the Mac awake. What the TV can play depends on
   the TV; the iPhone's HEIC photos are sent as JPEG.
-- **The Mac's screen.** Opens the system's Displays settings, where the TV is added with AirPlay: the
-  system does the pairing.
+- **The Mac's screen.** Puts it on the TV with AirPlay, and takes it off with the same button. macOS gives
+  apps no way to do it, so PadLab presses Control Center > Screen Mirroring > the TV for you (it needs the
+  Accessibility permission; without it, it opens the Displays settings). The first time the TV may show
+  a code to write on the Mac.
 
 What TVs do not allow over the network is not offered: turning on or off, the arrows of the remote, the
 HDMI input and mute. Tried with a Hisense with VIDAA; others with DIAL and DLNA should do the same.

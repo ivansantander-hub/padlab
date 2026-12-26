@@ -644,7 +644,7 @@ fn tab_named(list: &serde_json::Value, name: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::ffi::{c_char, c_void};
     use std::process::Command;
 
@@ -800,6 +800,54 @@ mod mac {
         attribute(element, name).is_some_and(|v| {
             // SAFETY: the type is checked before reading the boolean.
             unsafe { CFGetTypeID(v.0) == CFBooleanGetTypeID() && CFBooleanGetValue(v.0) }
+        })
+    }
+
+    /// A control of another app, found by its identifier or its description.
+    pub(crate) struct Control(Cf);
+
+    impl Control {
+        /// The first one that `is` it, among everything the app shows now. It gets the identifier
+        /// and the description.
+        pub(crate) fn find(bundle: &str, is: &dyn Fn(&str, &str) -> bool) -> Option<Self> {
+            let pid = pid_of(bundle)?;
+            // SAFETY: a plain constructor; it returns a +1 reference for any pid.
+            let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
+            within(app, is, 0).map(Self)
+        }
+
+        pub(crate) fn press(&self) -> bool {
+            perform(self.0.0, "AXPress") == 0
+        }
+    }
+
+    fn within(element: Cf, is: &dyn Fn(&str, &str) -> bool, depth: u8) -> Option<Cf> {
+        let says = |name| string_attribute(element.0, name);
+        if is(&says("AXIdentifier"), &says("AXDescription")) {
+            return Some(element);
+        }
+        if depth > 12 {
+            return None;
+        }
+        // The menu bar's own icons hang from it apart from its windows.
+        let children = attribute(element.0, "AXChildren");
+        let children = children.as_ref().map(array).unwrap_or_default();
+        let mut children = children.into_iter();
+        children.find_map(|child| within(child, is, depth + 1))
+    }
+
+    fn pid_of(bundle: &str) -> Option<i32> {
+        autoreleasepool(|_| {
+            let bundle = cfstr(bundle);
+            // SAFETY: documented NSRunningApplication selectors; pointers checked.
+            unsafe {
+                let apps: *mut AnyObject = msg_send![
+                    class!(NSRunningApplication),
+                    runningApplicationsWithBundleIdentifier: &*bundle
+                ];
+                let app: *mut AnyObject = msg_send![apps.as_ref()?, firstObject];
+                Some(msg_send![app.as_ref()?, processIdentifier])
+            }
         })
     }
 

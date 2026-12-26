@@ -5,6 +5,7 @@
 //! What TVs do not let through the network without tampering with them (turning on or off, the
 //! arrows of the remote, the HDMI input and mute) is not offered.
 
+mod airplay;
 mod apps;
 mod files;
 mod net;
@@ -42,6 +43,8 @@ pub enum Error {
     File,
     /// It took the file and did not play it.
     Unplayed,
+    /// This computer's screen did not get there.
+    Unmirrored,
 }
 
 impl From<io::Error> for Error {
@@ -63,6 +66,7 @@ impl Error {
             Self::Nothing => t!("tv.error_nothing"),
             Self::File => t!("tv.error_file"),
             Self::Unplayed => t!("tv.error_unplayed"),
+            Self::Unmirrored => t!("tv.error_unmirrored"),
         }
     }
 }
@@ -205,6 +209,8 @@ pub struct State {
     pub paused: bool,
     pub found: Vec<Video>,
     pub sent: Option<Sent>,
+    /// This computer's screen is on it.
+    pub mirrored: bool,
     pub folder: Option<Folder>,
     pub doing: Option<Doing>,
     pub error: Option<Error>,
@@ -233,7 +239,7 @@ pub enum Command {
     /// Seconds ahead, or back.
     Skip(i64),
     Stop,
-    /// This computer's own screen, with the system's AirPlay.
+    /// This computer's own screen, with the system's AirPlay: on it, or off.
     Mirror,
 }
 
@@ -524,7 +530,9 @@ fn use_tv(mut tv: Tv) -> Result<(), Error> {
         Some(App { id, name, open })
     };
     let list: Vec<App> = apps::APPS.into_iter().filter_map(open).collect();
-    change(|s| s.apps = list);
+    let name = state().tv.map(|tv| tv.name).unwrap_or_default();
+    let mirrored = airplay::on(&name);
+    change(|s| (s.apps, s.mirrored) = (list, mirrored));
     volume.map(drop)
 }
 
@@ -723,17 +731,12 @@ fn over(url: &str, error: Option<Error>) {
     }
 }
 
-/// Opens the system's screens, where the TV is one more (its AirPlay needs the system's own
-/// pairing, with a code on the TV).
+/// This computer's screen on the TV, or off it.
 fn mirror() -> Result<(), Error> {
-    let opened = std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.Displays-Settings.extension")
-        .status();
-    if opened.is_ok_and(|s| s.success()) {
-        Ok(())
-    } else {
-        Err(Error::Refused)
-    }
+    let name = state().tv.ok_or(Error::Silent)?.name;
+    let on = airplay::turn(&name)?;
+    change(|s| s.mirrored = on);
+    Ok(())
 }
 
 /// Shows a TV that is not there, for `--demo`, the previews and the tests.
