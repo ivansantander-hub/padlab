@@ -88,6 +88,11 @@ pub fn apply(on: bool) -> &'static str {
     }
 }
 
+/// The app that has the system's player.
+pub fn player_app() -> Option<String> {
+    mac::player_app()
+}
+
 /// A key of the keyboard's top row.
 pub fn press(key: isize) {
     mac::press(key);
@@ -330,6 +335,22 @@ mod mac {
         super::answer(&String::from_utf8_lossy(&said.stdout))
     }
 
+    /// The bundle id of the app that the play/pause key would reach.
+    pub fn player_app() -> Option<String> {
+        const APP: &str = r"ObjC.import('Foundation');
+            $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+            const path = $.NSClassFromString('MRNowPlayingRequest').localNowPlayingPlayerPath;
+            const client = path.isNil() ? path : path.client;
+            const parent = client.isNil() ? client : client.parentApplicationBundleIdentifier;
+            client.isNil() ? '' : ObjC.unwrap(parent.isNil() ? client.bundleIdentifier : parent)";
+        let said = std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", APP])
+            .output()
+            .ok()?;
+        let app = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        (!app.is_empty()).then_some(app)
+    }
+
     /// The media keys: `NX_KEYTYPE_PLAY` and the ones beside it.
     pub const PLAY: isize = 16;
     pub const NEXT: isize = 17;
@@ -383,6 +404,9 @@ mod mac {
     pub const NEXT: isize = 17;
     pub const PREVIOUS: isize = 18;
     pub fn press(_key: isize) {}
+    pub fn player_app() -> Option<String> {
+        None
+    }
     pub fn player() -> Option<bool> {
         None
     }

@@ -32,7 +32,7 @@ In Spanish or in English, as you would say it:
 | Settings | «Open the sound settings» (Wi-Fi, Bluetooth, displays, battery, privacy, keyboard…), «dark mode», «brightness up», «turn off the wifi», «turn off the screen», «empty the trash», «restart the Mac» |
 | Your shortcuts | «Run the shortcut Lights»: any of the Shortcuts app |
 | Questions | «How much battery do I have», «what time is it», «how much space is left» |
-| System | «Turn the volume up» (a little, a lot, 20, to 80), «volume at 50», «mute», «sound on», «turn the volume of the TV down», «pause the music», «play», «next song», «screenshot» (it is copied), «screenshot of the window», «lock the Mac» |
+| System | «Turn the volume up» (a little, a lot, 20, to 80), «volume at 50», «mute», «sound on», «turn the volume of the TV down», «pause the music», «pause YouTube», «play the Netflix one», «next song», «screenshot» (it is copied), «screenshot of the window», «lock the Mac» |
 
 - With no name, it is for the window in front.
 - Several go in one phrase: «open Spotify, minimize Word and turn the volume up». They are done in

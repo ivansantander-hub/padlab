@@ -71,6 +71,8 @@ pub enum Order {
     /// The TV's own, by steps.
     TvVolume(i8),
     Track(Track),
+    /// The player of a site or a tab: «pause YouTube».
+    Player(Track, Vec<String>),
     /// Presses what a window calls so.
     Press(Vec<String>),
     /// Opens a title of a page by its place: «the second video».
@@ -297,7 +299,14 @@ const PHRASES: &[(&str, Verb)] = &[
     ("quita el volumen", Verb::Mute),
     ("sin sonido", Verb::Mute),
     ("sound off", Verb::Mute),
+    ("deja de reproducir", Verb::Track(Track::Pause)),
+    ("dejar de reproducir", Verb::Track(Track::Pause)),
+    ("deja de sonar", Verb::Track(Track::Pause)),
+    ("no reproduzcas", Verb::Track(Track::Pause)),
+    ("stop playing", Verb::Track(Track::Pause)),
+    ("dont play", Verb::Track(Track::Pause)),
     ("quita la pausa", Verb::Track(Track::Play)),
+    ("quitale la pausa", Verb::Track(Track::Play)),
     ("deten la musica", Verb::Track(Track::Pause)),
     ("deten el video", Verb::Track(Track::Pause)),
     ("para la musica", Verb::Track(Track::Pause)),
@@ -423,7 +432,10 @@ const WORDS: &[(Verb, &str)] = &[
         "silencio silencia silenciar silencie mutea mutear mute callate",
     ),
     (Verb::Unmute, "unmute desmutea"),
-    (Verb::Track(Track::Pause), "pausa pause pausar pauses"),
+    (
+        Verb::Track(Track::Pause),
+        "pausa pause pausar pauses deten detener detenga frena frenar parar stop",
+    ),
     (
         Verb::Track(Track::Play),
         "reproduce reproduzca reproducir reanuda reanudar continua continuar play resume",
@@ -472,6 +484,16 @@ struct Part {
 
 /// One part for each verb.
 fn parts(said: &[String], apps: &Names) -> Vec<Part> {
+    // «Para YouTube» is «stop», not «for», when it begins the phrase and no place follows.
+    let mut said = said.to_vec();
+    if said.first().is_some_and(|w| w == "para" || w == "paralo")
+        && !said
+            .iter()
+            .any(|w| crate::arrange::has("tele televisor mac izquierda derecha", w))
+    {
+        said[0] = "pausa".into();
+    }
+    let said = said.as_slice();
     let mut parts = vec![Part {
         verb: Verb::Place,
         words: Vec::new(),
@@ -545,13 +567,22 @@ fn parts(said: &[String], apps: &Names) -> Vec<Part> {
                 // «Put Spotify on pause»: it is not placed anywhere.
                 if now == Verb::Place && matches!(verb, Verb::Track(_) | Verb::Mute) {
                     let items = crate::arrange::items(&parts[last].words, apps);
-                    let played = |at: &usize| crate::arrange::has(PLAYED, &parts[last].words[*at]);
-                    if items.iter().all(|i| match i {
+                    let thing = |i: &Item| match i {
                         Item::Who(_) | Item::It => true,
-                        Item::Unknown(at) => played(at),
+                        Item::Unknown(at) => {
+                            verb != Verb::Mute
+                                || crate::arrange::has(PLAYED, &parts[last].words[*at])
+                        }
                         _ => false,
-                    }) {
-                        parts[last].words.clear();
+                    };
+                    if items.iter().all(thing) {
+                        // «Put YouTube on pause»: a site goes with it.
+                        words = std::mem::take(&mut parts[last].words);
+                        // «Put it» has said all it had to.
+                        words.retain(|w| crate::arrange::places(w).is_none());
+                        if verb == Verb::Mute {
+                            words.clear();
+                        }
                     }
                 }
                 parts.push(Part { verb, words });
@@ -1077,7 +1108,8 @@ fn number(word: &str) -> Option<u8> {
 
 /// What a player plays.
 const PLAYED: &str = "musica cancion video tema pista reproduccion pelicula music song track movie \
-    spotify podcast";
+    spotify podcast sonando suena sonar reproduciendo reproduce playing pestana pestanas pagina \
+    tab ese esa este esto eso";
 
 /// The orders that are not for a window.
 fn plain_order(part: &Part, apps: &Names) -> Result<Order, Unclear> {
@@ -1123,6 +1155,7 @@ fn plain_order(part: &Part, apps: &Names) -> Result<Order, Unclear> {
             }
     };
     // «Pause the music in Spotify»: the key reaches whoever plays.
+    let mut about = Vec::new();
     let mut at = 0;
     while at < words.len() {
         if fits(&words[at]) {
@@ -1131,8 +1164,19 @@ fn plain_order(part: &Part, apps: &Names) -> Result<Order, Unclear> {
         }
         match crate::arrange::whole_app_at(&words[at..], apps) {
             Some((_, count)) if matches!(part.verb, Verb::Track(_)) => at += count,
+            // «Pause YouTube»: of a site, a tab, whatever it is called.
+            _ if matches!(part.verb, Verb::Track(_)) => {
+                // «Put» is only how it is said.
+                if crate::arrange::places(&words[at]).is_none() {
+                    about.push(words[at].clone());
+                }
+                at += 1;
+            }
             _ => return Err(Some(words[at].clone())),
         }
+    }
+    if let (Verb::Track(track), false) = (part.verb, about.is_empty()) {
+        return Ok(Order::Player(track, about));
     }
     let on_tv = loud && has(TELE);
     let level = words.iter().enumerate().find_map(|(i, w)| {
@@ -1363,7 +1407,11 @@ pub fn hear(words: String, paused: bool, assistant: bool) {
             Err(String::new())
         };
         // What only the voice paused goes on; an order for the music sees to it.
-        let track = |p: &Plan| p.orders.iter().any(|o| matches!(o, Order::Track(_)));
+        let track = |p: &Plan| {
+            p.orders
+                .iter()
+                .any(|o| matches!(o, Order::Track(_) | Order::Player(..)))
+        };
         if paused && !plan.as_ref().is_ok_and(track) {
             crate::media::voice(false);
         }
@@ -1683,7 +1731,7 @@ mod mac {
     use super::{
         Act, Duration, Order, Plan, Side, Tab, Target as Who, Track, Volume, Which, apps_of, state,
     };
-    use super::{Bar, confirm, press_all, show};
+    use super::{Bar, confirm, find_tab, press_all, show};
     use super::{Entry, short};
     use crate::arrange;
     use crate::assistant::{self, How, Scene, Step};
@@ -1843,6 +1891,14 @@ mod mac {
             Order::Track(Track::Play) if in_browser() && press_play(after) => {
                 crate::media::forget();
                 Ok(t!("orders.playing").into())
+            }
+            Order::Player(track, about) => player(plan, *track, about),
+            Order::Track(Track::Pause) => {
+                // What a page plays without telling macOS has its own button.
+                let paused = crate::media::track(Track::Pause) || (in_browser() && press_pause());
+                paused
+                    .then(|| t!("orders.paused").into())
+                    .ok_or_else(|| t!("orders.nothing_plays").into())
             }
             Order::Track(track) => {
                 let done = match track {
@@ -2102,28 +2158,70 @@ mod mac {
         Ok(t!("orders.pressed", name = name))
     }
 
-    /// The play button of the page. It says «pause» when it already plays.
-    fn press_play(after: bool) -> bool {
-        let button = |page: &Page, names: &str| {
-            page.things.iter().position(|t| {
-                let words = arrange::words(&t.label);
-                t.kind == touch::Kind::Button
-                    && words.len() <= 4
-                    && words.iter().any(|w| arrange::has(names, w))
-                    && !words
-                        .iter()
-                        .any(|w| arrange::has("lista playlist list all todo", w))
-            })
-        };
-        let found = look(after, |page| {
-            button(page, "play reproducir reproduccion")
-                .or_else(|| button(page, "pausa pausar pause"))
-        });
-        found.is_some_and(|(page, at)| {
-            let words = arrange::words(&page.things[at].label);
-            let plays = words.iter().any(|w| arrange::has("pausa pausar pause", w));
-            plays || page.press(at)
+    /// The button of the page's player that says one of these.
+    fn player_button(page: &Page, names: &str) -> Option<usize> {
+        page.things.iter().position(|t| {
+            let words = arrange::words(&t.label);
+            t.kind == touch::Kind::Button
+                && words.len() <= 4
+                && words.iter().any(|w| arrange::has(names, w))
+                && !words
+                    .iter()
+                    .any(|w| arrange::has("lista playlist list all todo", w))
         })
+    }
+
+    const PLAYS: &str = "play reproducir reproduccion";
+    const PAUSES: &str = "pausa pausar pause";
+
+    /// Leaves the player of the page playing. It says «pause» when it already does.
+    fn press_play(after: bool) -> bool {
+        let found = look(after, |page| {
+            player_button(page, PAUSES).or_else(|| player_button(page, PLAYS))
+        });
+        found.is_some_and(|(page, at)| player_button(&page, PAUSES).is_some() || page.press(at))
+    }
+
+    /// Leaves it paused; it says «play» when it already is.
+    fn press_pause() -> bool {
+        let found = look(false, |page| {
+            player_button(page, PAUSES).or_else(|| player_button(page, PLAYS))
+        });
+        found.is_some_and(|(page, at)| player_button(&page, PAUSES).is_none() || page.press(at))
+    }
+
+    /// The player of a site: «pause YouTube», «play the Netflix one».
+    fn player(plan: &Plan, track: Track, about: &[String]) -> Result<String, String> {
+        let done = match track {
+            Track::Pause => t!("orders.paused"),
+            Track::Play => t!("orders.playing"),
+            Track::Next => t!("orders.next"),
+            Track::Previous => t!("orders.previous"),
+        };
+        // What plays is in a browser, or the voice had just paused it: it is there already.
+        let browser = crate::media::player_app().is_some_and(|b| switcher::is_browser(&b));
+        if browser && track != Track::Play && crate::media::track(track) {
+            return Ok(done.into());
+        }
+        let wanted = Order::Tab(Tab::of(Which::About(about.to_vec())));
+        match find_tab(wanted, &plan.apps, plan.open)? {
+            Order::Go(target, _) => switcher::go(&target)?,
+            order @ Order::Browse(..) if track == Track::Play => {
+                one(plan, &order, false)?;
+            }
+            _ => return Err(t!("orders.no_tab", about = about.join(" "))),
+        }
+        sleep(Duration::from_millis(250));
+        let went = match track {
+            Track::Pause => press_pause(),
+            Track::Play => press_play(true),
+            Track::Next | Track::Previous => crate::media::track(track),
+        };
+        if went && track == Track::Play {
+            crate::media::forget();
+        }
+        went.then(|| done.into())
+            .ok_or_else(|| t!("orders.nothing_plays").into())
     }
 
     /// What Claude chooses, one look at the screen after another.
@@ -2934,6 +3032,7 @@ mod tests {
     #[test]
     fn pages() {
         let press = |words: &str| vec![Order::Press(crate::arrange::words(words))];
+        let player = |track| vec![Order::Player(track, vec!["youtube".into()])];
         let typing = |text: &str, enter| Order::Type {
             text: text.into(),
             enter,
@@ -2941,6 +3040,21 @@ mod tests {
         check(&[
             ("Dale play al video", vec![Order::Track(Track::Play)]),
             ("Dale a play", vec![Order::Track(Track::Play)]),
+            ("Pausa YouTube", player(Track::Pause)),
+            ("Pausa la pestaña de YouTube", player(Track::Pause)),
+            ("Deja de reproducir", vec![Order::Track(Track::Pause)]),
+            (
+                "Pausa lo que está sonando",
+                vec![Order::Track(Track::Pause)],
+            ),
+            ("Pausa el video de YouTube", player(Track::Pause)),
+            ("Pon pausa a YouTube", player(Track::Pause)),
+            ("Pon YouTube en pausa", player(Track::Pause)),
+            ("Para YouTube", player(Track::Pause)),
+            ("Detén YouTube", player(Track::Pause)),
+            ("Quítale la pausa a YouTube", player(Track::Play)),
+            ("Dale play a YouTube", player(Track::Play)),
+            ("Para el video", vec![Order::Track(Track::Pause)]),
             ("Dale clic en Suscribirme", press("suscribirme")),
             ("Presiona el botón Siguiente", press("siguiente")),
             ("Salta el anuncio", press("omitir")),
