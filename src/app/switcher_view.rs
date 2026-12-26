@@ -33,6 +33,7 @@ const SECTION: f32 = 30.0;
 
 /// A floating, click-through, never-focused window.
 pub(super) fn overlay(title: &str, position: Pos2, size: Vec2) -> egui::ViewportBuilder {
+    crate::pace::panel_drawn();
     egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)

@@ -1717,7 +1717,7 @@ impl eframe::App for TesterApp {
         if window {
             self.sections(ui);
         }
-        self.pace.letters(ctx);
+        self.pace.panels(ctx);
         #[cfg(target_os = "macos")]
         let panel = {
             let ready = self.spaces.ready();
@@ -1733,6 +1733,8 @@ impl eframe::App for TesterApp {
         let panel = self.draw_panels(ctx);
         let shown = crate::pace::Shown {
             window: window && ctx.input(|i| i.viewport().visible()) != Some(false),
+            // As egui decides it.
+            painted: ctx.input(|i| i.viewport().visible()) != Some(false),
             panel,
             measures: matches!(self.tab, Tab::Live | Tab::Precision | Tab::Guided),
             moving: self.demo.is_some()
