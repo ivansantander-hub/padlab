@@ -57,7 +57,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>,
         show_zone(ctx, selection, false);
         return;
     }
-    if let Some(viewer) = panel.chat.as_ref().and_then(|c| c.viewer.as_ref()) {
+    if let Some(viewer) = panel.showing().and_then(|c| c.viewer.as_ref()) {
         whole_screen(ctx, |ui, _| {
             draw_viewer(ui, viewer, panel.note.as_deref());
         });
@@ -245,7 +245,10 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
             list.min.y += STATUS;
         }
         draw_chat(ui, &painter, list, screen, chat, board);
-    } else if matches!(screen.purpose(), Some(Purpose::Search | Purpose::Watch)) {
+    } else if matches!(
+        screen.purpose(),
+        Some(Purpose::Search | Purpose::Watch | Purpose::Agent(_))
+    ) {
         let blocks = voice_blocks(&painter, screen, list.width() - 28.0);
         stack(
             &painter,
@@ -266,6 +269,7 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
             View::History => draw_history(ui, &clipped, list, screen, board),
             View::New => draw_folders(ui, &clipped, list, screen),
             View::Browse => draw_browse(ui, &clipped, list, screen),
+            View::Brain => super::brain_view::draw(ui, &clipped, list, &screen.agents),
             View::Tv => super::tv_view::draw(ui, &clipped, list, &screen.remote),
         }
     }
@@ -415,7 +419,7 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     let hint = match screen.view {
         View::New => Some((t!("panel_view.new_title"), t!("panel_view.new_hint"))),
         View::Browse => Some((t!("panel_view.browse_title"), t!("panel_view.browse_hint"))),
-        View::Open | View::History | View::Tv => None,
+        View::Open | View::Brain | View::History | View::Tv => None,
     };
     if let Some((text, hint)) = hint {
         title(text);
@@ -428,11 +432,12 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         return;
     }
-    // LT goes to the next one: Open, History, and the TV when it is on.
-    let mut tabs = vec![
-        (t!("panel_view.tab_open"), View::Open),
-        (t!("panel_view.tab_history"), View::History),
-    ];
+    // LT goes to the next one: Open, the brain, History, and the TV when it is on.
+    let mut tabs = vec![(t!("panel_view.tab_open"), View::Open)];
+    if screen.brain {
+        tabs.push((t!("panel_view.tab_brain"), View::Brain));
+    }
+    tabs.push((t!("panel_view.tab_history"), View::History));
     if screen.tv {
         tabs.push((t!("panel_view.tab_tv"), View::Tv));
     }
@@ -469,7 +474,9 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         x = tab.max.x + 4.0;
     }
-    if screen.view == View::Tv {
+    if screen.view == View::Brain {
+        super::brain_view::header(painter, right);
+    } else if screen.view == View::Tv {
         super::tv_view::header(painter, right);
     } else if screen.many_accounts() {
         filters(painter, right, screen, board);
@@ -1944,6 +1951,8 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
     let what = screen.purpose().map(|p| match p {
         Purpose::Search => t!("panel_view.say_search"),
         Purpose::Watch => t!("panel_view.say_watch"),
+        Purpose::Agent(None) => t!("panel_view.say_agent"),
+        Purpose::Agent(Some(_)) => t!("panel_view.say_to_agent"),
         Purpose::After("/btw", _) => t!("panel_view.say_aside"),
         Purpose::After("/rename", _) => t!("panel_view.say_name"),
         Purpose::After(..) => t!("panel_view.say_task"),
@@ -2247,6 +2256,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             items.push(("←", MUTED, t!("panel_view.up")));
             items.push(back);
         }
+        View::Brain => return super::brain_view::buttons(&screen.agents),
         View::Tv => return super::tv_view::buttons(&screen.remote),
     }
     items

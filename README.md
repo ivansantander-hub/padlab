@@ -43,6 +43,10 @@ switcher, jump-to-click and Claude Code voice.
 <td><img src="docs/screenshots/controller.png" alt="Controller"><p align="center"><sub>Controller · editable button map and profiles</sub></p></td>
 <td><img src="docs/screenshots/switcher.png" alt="Switcher"><p align="center"><sub>Switcher · open any app, jump by letter</sub></p></td>
 </tr>
+<tr>
+<td><img src="docs/screenshots/brain.png" alt="Brain"><p align="center"><sub>Brain · agents that work while you do something else</sub></p></td>
+<td><img src="docs/screenshots/brain-skills.png" alt="Skills"><p align="center"><sub>Brain · what they can do, and what they may</sub></p></td>
+</tr>
 </table>
 
 ## Controller mode in 30 seconds
@@ -51,20 +55,22 @@ switcher, jump-to-click and Claude Code voice.
 |---|---|
 | **A / B** | Enter / Esc |
 | **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
-| **X** | Voice orders for the Mac: windows, apps, browser tabs, pages, menus, files, settings, music; X again does it. With the assistant on, Claude does the rest: forms, free phrases, tasks of several steps |
+| **X** | Voice orders for the Mac: windows, apps, browser tabs, pages, menus, files, settings, music; X again does it. With the assistant on, Claude does the rest: forms, free phrases, tasks of several steps, and agents that go on working while you do something else |
 | **X twice** | In Orca, removes the selected Claude Code session |
 | **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |
 | **With a panel open** | The mouse decides: over the panel, the left stick and RT move and click it; elsewhere, the page behind. LT + ← → puts the panel at a side |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |
-| **LB twice, then LT twice** | The TV, when «TV control» is on: ← → volume, Y to say what to watch |
+| **LB twice, then LT** | The Brain: your agents, what they do and what they ask |
+| **LB twice, then LT again** | The history; and the TV, when «TV control» is on: ← → volume, Y to say what to watch |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off. In a game, where PadLab leaves the pad alone, hold them to open the Claude panel |
 
 Every button is editable in the app and saved as readable JSON. Full guide:
 **[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)** ·
+the Brain and its agents: **[docs/brain.md](docs/brain.md)** ·
 the TV: **[docs/tv.md](docs/tv.md)** · voice orders: **[docs/voice.md](docs/voice.md)**.
 
 Not an Xbox pad? The buttons on the screen follow the one you hold (PlayStation, Nintendo, retro

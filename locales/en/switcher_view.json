@@ -53,5 +53,6 @@
   "order_sure": "Sure?",
   "order_yes": "Yes",
   "order_done": "Done",
-  "order_failed": "Not done"
+  "order_failed": "Not done",
+  "order_soon": "Shortly"
 }

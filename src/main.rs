@@ -15,6 +15,7 @@ mod analysis;
 mod app;
 mod arrange;
 mod assistant;
+mod brain;
 mod changes;
 mod claude_hooks;
 mod clipboard;

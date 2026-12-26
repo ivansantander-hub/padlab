@@ -21,7 +21,7 @@ In Spanish or in English, as you would say it:
 | For | Say |
 |---|---|
 | Windows | «Full screen», «leave full screen», «maximize», «to the left», «minimize Edge», «restore Word», «close this window», «close the tab» |
-| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «close all the tabs and leave only the YouTube one», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena» |
+| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «close all the tabs and leave only the YouTube one», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena», «search for flights on Google» |
 | Pages and windows | «Play the video», «click on Subscribe», «right click on Report», «open the second video», «skip the ad», «scroll down», «to the end», «find on the page total price», «type hello and press enter», «press escape» |
 | Any command of an app | Its name, as the menu has it: «Export as PDF», «click on New Folder» |
 | Editing | «Copy this», «paste», «paste without format», «cut», «undo», «redo», «select all», «save», «print», «zoom in» |
@@ -42,13 +42,15 @@ In Spanish or in English, as you would say it:
 - A tab is found by its title or its site, in all the windows of the browsers that are open (Safari and the
   Chromium ones), wherever you are. «Take me to…» looks first for an app with that name. A known site that
   is not open is opened. The titles are compared in PadLab, not sent.
+- «Search for…» uses the search field of the page in front. If it has none, or you say «on Google» or «on
+  YouTube», it looks in the web.
 - Merging moves the tabs with the browser's own menu, so the pages stay as they were. Private windows and
   those of another profile stay apart. In other apps it is done when they have «Merge All Windows».
 - When the TV has to have its own windows and is mirroring the Mac, PadLab extends the screen first.
 
 ## The assistant
 
-What is not in the table is done by Claude when **«Assistant»** is on in the «Voice» tab. It is off until
+What is not in the table is done by Claude when **«Assistant»** is on in «Brain › Settings». It is off until
 you turn it on, because of what it reads (below). Then any phrase is worth trying:
 
 - «Fill in the form: my name is Ana Ruiz and I live in Cali, and yes to the newsletter»
@@ -59,13 +61,26 @@ you turn it on, because of what it reads (below). Then any phrase is worth tryin
 It has what a person has: the orders above, the menus of the app in front, any keyboard shortcut, the
 buttons, links and fields of the window, its tabs, web addresses, files, settings and shortcuts, and the
 mouse (click, double and right click, drag). When a window does not say what it holds — a drawing, a map, a
-video — Claude asks for a picture of it. It looks again after each step, up to 20 times. A phrase takes one
-to three seconds for each look.
+video — Claude asks for a picture of it. It looks again as soon as the window is still, up to 20 times. A
+phrase takes one to three seconds for each look.
 
-**What Claude reads**, only when a phrase needs it: the phrase and the last three, the names of the open
+**It is one conversation.** «Not that one, the other», «now the same with the second» go on from what came
+before, for ten minutes. The bar says what it does, and a frame marks what it is about to press.
+
+- **X while it works** corrects it: it stops before its next step, hears you out and goes on with that.
+  «Stop» stops it, as B does.
+- **Move the mouse** (the right stick) and it lets go: it asks whether to go on.
+- **When you asked to send something**, it counts four seconds before pressing Send, and B stops it. What
+  pays or deletes always asks.
+
+What takes long goes to an agent, and it remembers what you ask it to: [The Brain](brain.md).
+
+**What Claude reads**, only when a phrase needs it: the phrase and the last ones, what it remembers of you, your
+agents, the names of the open
 apps and of your shortcuts, the titles of the browser tabs, the text of the window in front with its menus
 (not the history nor the bookmarks), the text you are writing in it, and a picture of that window if it asks
-for one. It goes to the first account of Claude Code, and PadLab does not keep it.
+for one. It goes to the first account of Claude Code, and PadLab does not keep it. The apps and pages of
+«Never look at» (in «Brain › Settings») are left out: they are not read nor used.
 
 **What it cannot do**, checked in PadLab and not by Claude:
 
@@ -93,7 +108,7 @@ asks before you press A.
 Claude writes down what is said, as with Y: it needs Claude Code signed in, and the network. What the
 table has is understood in PadLab, without asking Claude. Moving windows needs the Accessibility permission.
 
-The «Voice» tab (key 9) turns it on and off, and shows the last orders and how they go. The button is in
+«Brain › Settings» (key 9) turns it on and off, and shows how they go; «Memory» has the last ones. The button is in
 the «Controller» tab, as any other: the action is «Voice order for the Mac».
 
 ## How it is measured
@@ -106,12 +121,13 @@ and the kinds of step. What a window says and what is typed in it is not there, 
 said it. Lines last 90 days.
 
 `padlab orders` prints the summary of the last week (`padlab orders 30`, of a month) with the slowest and the
-ones that failed, and `padlab orders clear` erases it all. The time counts from X again to the end, without
+ones that failed; one that you stopped or corrected while Claude was at it counts as failed.
+`padlab orders clear` erases it all. The time counts from X again to the end, without
 what it waited for your answer.
 
 ## Checking it
 
-`padlab --demo --tab=voice` shows the tab with samples, and `padlab --order=listening` (`asks`, `done`,
+`padlab --demo --tab=brain --brain=settings` shows the section with samples, and `padlab --order=listening` (`asks`, `done`,
 `failed`) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
 --nocapture` does it for real, but for what closes several things.
 

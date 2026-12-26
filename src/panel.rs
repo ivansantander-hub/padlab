@@ -43,6 +43,8 @@ pub enum View {
     History,
     New,
     Browse,
+    /// The agents of the brain, when the assistant is on.
+    Brain,
     /// The TV, when its module is on.
     Tv,
 }
@@ -127,6 +129,7 @@ pub enum Task {
     /// Find the conversations where this was said.
     Search(String),
     Tv(crate::tv::Command),
+    Brain(crate::brain::remote::Command),
 }
 
 /// Choosing a part of the screen, as with a mouse.
@@ -228,6 +231,8 @@ pub enum Purpose {
     Search,
     /// To find it on YouTube and put it on the TV.
     Watch,
+    /// A task for a new agent, or something for this one.
+    Agent(Option<u64>),
     /// It goes after this command, in this session.
     After(&'static str, String),
 }
@@ -350,6 +355,14 @@ impl Chat {
         }
     }
 
+    /// The conversation of an agent of the brain, from its end.
+    pub fn of_brain(id: String) -> Self {
+        Chat {
+            id,
+            ..Chat::default()
+        }
+    }
+
     /// Something about the conversation, from its start.
     pub fn about(about: About, page: Page) -> Self {
         Chat {
@@ -410,7 +423,7 @@ impl Chat {
     }
 
     /// What the mouse goes over is in focus, until it leaves it. A mouse at rest chooses nothing.
-    fn point(&mut self, mouse: Option<(f32, f32)>) {
+    pub fn point(&mut self, mouse: Option<(f32, f32)>) {
         let before = std::mem::replace(&mut self.mouse, mouse);
         let (Some((x, y)), Some(before)) = (mouse, before) else {
             return;
@@ -433,7 +446,7 @@ impl Chat {
         }
     }
 
-    fn scroll_by(&mut self, steps: i32) {
+    pub fn scroll_by(&mut self, steps: i32) {
         let Ok(laid) = self.laid.lock() else { return };
         let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
         if drawn {
@@ -447,7 +460,7 @@ impl Chat {
     }
 
     /// Uses a thing: here, or with a task.
-    fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
+    pub fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
         match thing {
             Thing::Picture(file) => {
                 self.viewer = Some(Viewer::new(file, now));
@@ -467,7 +480,7 @@ impl Chat {
 
     /// Puts in focus the next thing (1) or the one before (-1): the first time, one in view.
     /// `false` when there is none.
-    fn step(&mut self, side: i32) -> bool {
+    pub fn step(&mut self, side: i32) -> bool {
         let Ok(laid) = self.laid.lock() else {
             return true;
         };
@@ -508,6 +521,14 @@ fn is_same(one: &Thing, other: &Thing) -> bool {
     }
 }
 
+/// The conversation on screen, apart from the rest of the panel.
+fn reading<'a>(
+    chat: &'a mut Option<Chat>,
+    agents: &'a mut crate::brain::remote::Remote,
+) -> Option<&'a mut Chat> {
+    chat.as_mut().or(agents.chat.as_mut())
+}
+
 fn side(keys: Keys) -> i32 {
     let on = |control: Control| i32::from(keys.pressed.contains(&control));
     on(Control::Right) - on(Control::Left)
@@ -520,7 +541,7 @@ fn picture((at, thing): (usize, &Thing)) -> Option<(usize, &PathBuf)> {
     }
 }
 
-fn copy(thing: &Thing) -> Task {
+pub fn copy(thing: &Thing) -> Task {
     match thing {
         Thing::Link(text) | Thing::Code(text) => Task::Copy(text.clone()),
         Thing::File(file) => Task::Copy(file.to_string_lossy().into_owned()),
@@ -652,6 +673,9 @@ pub struct Screen {
     /// Whether the TV has its part here, and what is chosen in it.
     pub tv: bool,
     pub remote: Remote,
+    /// Whether the brain has its part here, and what is chosen in it.
+    pub brain: bool,
+    pub agents: crate::brain::remote::Remote,
     /// LT went down and nothing else since: letting it go is a step to the next tab.
     lt_alone: bool,
     tasks: Vec<Task>,
@@ -871,7 +895,8 @@ impl Screen {
     /// Where LT goes from here: the tabs, one after the other.
     fn next_tab(&self) -> Option<View> {
         match self.view {
-            View::Open => Some(View::History),
+            View::Open if self.brain => Some(View::Brain),
+            View::Open | View::Brain => Some(View::History),
             View::History if self.tv => Some(View::Tv),
             View::History | View::Tv => Some(View::Open),
             View::New | View::Browse => None,
@@ -921,6 +946,7 @@ impl Screen {
             View::History => self.past_selected = row,
             View::New => self.folder = row,
             View::Browse => self.browse.selected = row,
+            View::Brain => self.agents.choose(&crate::brain::view(), row),
             View::Tv => self.remote.choose(&crate::tv::state(), row),
         }
         true
@@ -953,11 +979,11 @@ impl Screen {
             self.zone_input(keys, now);
             return None;
         }
-        if self.chat.as_ref().is_some_and(|c| c.viewer.is_some()) {
+        if self.showing().is_some_and(|c| c.viewer.is_some()) {
             self.viewer_input(keys, now);
             return None;
         }
-        if self.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
+        if self.showing().is_some_and(|c| c.reader.is_some()) {
             self.reader_input(keys, side(keys), now);
             if let Some(told) = self.tell.take() {
                 return self.write(board, String::new(), First::Text(told), None);
@@ -1069,6 +1095,10 @@ impl Screen {
             }
             View::Browse => {
                 self.browse_input(keys, side);
+                None
+            }
+            View::Brain => {
+                self.brain_input(keys);
                 None
             }
             View::Tv => {
@@ -1350,10 +1380,21 @@ impl Screen {
         page.answer().map(String::from)
     }
 
+    /// The conversation on screen: a session's, or an agent's of the brain.
+    pub fn showing(&self) -> Option<&Chat> {
+        self.chat.as_ref().or(self.agents.chat.as_ref())
+    }
+
+    pub fn showing_mut(&mut self) -> Option<&mut Chat> {
+        reading(&mut self.chat, &mut self.agents)
+    }
+
     /// A file is read as a conversation is; B closes it.
     fn reader_input(&mut self, keys: Keys, side: i32, now: Instant) {
         let on = |control: Control| keys.pressed.contains(&control);
-        let Some(chat) = &mut self.chat else { return };
+        let Some(chat) = reading(&mut self.chat, &mut self.agents) else {
+            return;
+        };
         let Some(file) = &mut chat.reader else {
             return;
         };
@@ -1405,7 +1446,9 @@ impl Screen {
     /// The triggers zoom, the stick moves over it, and ← → go to the other pictures.
     fn viewer_input(&mut self, keys: Keys, now: Instant) {
         let on = |control: Control| keys.pressed.contains(&control);
-        let Some(chat) = &mut self.chat else { return };
+        let Some(chat) = reading(&mut self.chat, &mut self.agents) else {
+            return;
+        };
         let Some(viewer) = &mut chat.viewer else {
             return;
         };
@@ -1896,6 +1939,13 @@ impl Screen {
                 self.remote.searching();
                 self.tasks.push(Task::Tv(crate::tv::Command::Search(words)));
             }
+            Purpose::Agent(id) => {
+                use crate::brain::remote::Command;
+                self.tasks.push(Task::Brain(match id {
+                    Some(id) => Command::Tell(id, words),
+                    None => Command::Start(words),
+                }));
+            }
             Purpose::After(command, id) => {
                 // A name is not a sentence.
                 let words = match command {
@@ -2206,6 +2256,27 @@ impl Screen {
                 self.view = View::New;
                 self.focus_folder(Some(&path));
             }
+        }
+    }
+
+    /// Starts at the agent that waits for you, if one does.
+    pub fn see_asking(&mut self) {
+        let brain = crate::brain::view();
+        let asks = |a: &&&crate::brain::Agent| a.state == crate::brain::State::Asks;
+        if let Some(agent) = brain.agents().iter().find(asks) {
+            self.view = View::Brain;
+            (self.agents.id, self.agents.open) = (Some(agent.id), true);
+        }
+    }
+
+    fn brain_input(&mut self, keys: Keys) {
+        use crate::brain::remote::Outcome;
+        match self.agents.input(&crate::brain::view(), &keys) {
+            Outcome::Stay => {}
+            Outcome::Leave => self.go(View::Open),
+            Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
+            Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
+            Outcome::Use(task) => self.tasks.push(task),
         }
     }
 
@@ -2536,6 +2607,16 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
+        "brain" | "brain-agent" | "brain-done" => {
+            crate::brain::sample("panel");
+            (screen.view, screen.brain) = (View::Brain, true);
+            let view = crate::brain::view();
+            let done = kind == "brain-done";
+            let shown = |a: &&&crate::brain::Agent| !done || a.state.is_over();
+            screen.agents.id = view.agents().iter().find(shown).map(|a| a.id);
+            screen.agents.open = kind != "brain";
+            screen.agents.read(&view);
+        }
         "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};
             crate::tv::sample();
@@ -3671,6 +3752,14 @@ mod tests {
         assert_eq!(pad.screen.view, View::Tv);
         let look = crate::tv::Command::Look { anew: false };
         assert_eq!(pad.screen.take_tasks(), [Task::Tv(look)]);
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Open);
+        pad.screen.brain = true;
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Brain, "the first one from Open");
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::History);
+        pull(&mut pad, None);
         pull(&mut pad, None);
         assert_eq!(pad.screen.view, View::Open);
         trigger(&mut pad, true);

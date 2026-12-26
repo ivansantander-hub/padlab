@@ -82,5 +82,17 @@
   "ask_point": "Click on “{name}”?",
   "ask_keys": "Press {keys}?",
   "ask_open": "Open this long address of {host}?",
-  "ask_shortcut": "Run the shortcut “{name}”?"
+  "ask_shortcut": "Run the shortcut “{name}”?",
+  "remembered": "I will remember it",
+  "not_remembered": "That is not kept: it looks like a password or a private number.",
+  "learning": "An agent is learning to use {app}",
+  "go_on": "You took the mouse. Shall I go on?",
+  "sends_in": "Sending it in {seconds} s",
+  "sought": "Searched on this page",
+  "does_tab": "Going to «{name}»",
+  "does_open": "Opening {name}",
+  "does_press": "Clicking «{name}»",
+  "does_type": "Writing in «{name}»",
+  "does_write": "Writing",
+  "does_look": "Looking at the window"
 }
