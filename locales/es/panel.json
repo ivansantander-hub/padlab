@@ -30,5 +30,6 @@
   "sample_words": "reporte de ventas",
   "sample_task": "Revisa si las pruebas pasaron",
   "sample_task_when": "Every day at 7:03 AM",
-  "sample_aside": "¿Qué diferencia hay entre una sesión y un token?"
+  "sample_aside": "¿Qué diferencia hay entre una sesión y un token?",
+  "voice_needs_claude": "La voz necesita Claude Code instalado."
 }

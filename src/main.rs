@@ -47,6 +47,7 @@ mod steps;
 mod subagents;
 mod switcher;
 mod talk;
+mod tv;
 mod ui;
 mod usage;
 mod wake;

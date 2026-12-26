@@ -275,5 +275,7 @@
   "run_stop": "Detener",
   "run_tell": "Contárselo a Claude",
   "search": "Buscar",
-  "hold_run": "Mantén: ejecutar"
+  "hold_run": "Mantén: ejecutar",
+  "tab_tv": "Tele",
+  "say_watch": "Di qué quieres ver"
 }

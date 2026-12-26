@@ -49,7 +49,7 @@
   "toast_demo_on": "Demo mode: simulated input",
   "toast_demo_off": "Demo mode off",
   "toast_measurements_reset": "Measurements reset",
-  "sidebar_hints": "1–7 tabs   ·   R reset   ·   Space rumble   ·   D demo   ·   E export report",
+  "sidebar_hints": "1–8 tabs   ·   R reset   ·   Space rumble   ·   D demo   ·   E export report",
   "sidebar_demo_mode": "demo mode",
   "sidebar_raw_input": "raw input",
   "log_preset_played": "{preset} on {motor}",
@@ -133,5 +133,6 @@
   "log_claude_rumble": "{what}: rumble",
   "log_claude_rumble_failed": "{what}: could not rumble ({error})",
   "toast_controller_mode_on": "Controller mode on ({VIEW} + {MENU})",
-  "toast_controller_mode_off": "Controller mode off ({VIEW} + {MENU})"
+  "toast_controller_mode_off": "Controller mode off ({VIEW} + {MENU})",
+  "tab_tv": "TV control"
 }

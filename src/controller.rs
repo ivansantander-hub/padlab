@@ -41,6 +41,8 @@ pub struct Config {
     pub claude_dictation: bool,
     /// The language to dictate in, as «es»; empty follows the computer's.
     pub dictation_language: String,
+    /// Control the TV from the panel.
+    pub tv: bool,
 }
 
 impl Default for Config {
@@ -56,6 +58,7 @@ impl Default for Config {
             claude_haptics: true,
             claude_dictation: true,
             dictation_language: String::new(),
+            tv: false,
         }
     }
 }
@@ -114,6 +117,9 @@ impl Config {
             if let Some(language) = v["dictation_language"].as_str() {
                 config.dictation_language = language.to_string();
             }
+            if let Some(on) = v["tv"].as_bool() {
+                config.tv = on;
+            }
             if let Some(speed) = v["mouse_speed"].as_f64() {
                 config.mouse_speed = speed as f32;
             }
@@ -133,6 +139,7 @@ impl Config {
         let value = serde_json::json!({
             "enabled": self.enabled,
             "profile": self.profile,
+            "tv": self.tv,
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -221,7 +228,9 @@ impl Controller {
     }
 
     pub fn start() -> Self {
-        let config = Arc::new(Mutex::new(Config::load()));
+        let config = Config::load();
+        crate::tv::set_on(config.tv);
+        let config = Arc::new(Mutex::new(config));
         let status = Arc::new(Mutex::new(Status::default()));
         let profiles: SharedProfiles = Arc::new(Mutex::new(Arc::new(crate::keymap::load())));
         let (c, s, p) = (
@@ -921,6 +930,7 @@ fn open_panel(status: &Mutex<Status>) {
         let now = Instant::now();
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
         panel.places = places;
+        panel.tv = crate::tv::is_on();
         s.panel = Some(panel);
     });
 }
@@ -1305,6 +1315,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             let list = crate::schedule::list(&open, &configs, crate::sessions::unix_ms());
             with_panel(&status, |p| p.scheduled = Some(list));
         }
+        Task::Tv(command) => crate::tv::run(command),
         Task::Search(words) => {
             let configs = with_panel(&status, |p| {
                 p.accounts.iter().map(|a| a.config.clone()).collect()
