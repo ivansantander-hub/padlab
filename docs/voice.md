@@ -65,7 +65,7 @@ to three seconds for each look.
 **What Claude reads**, only when a phrase needs it: the phrase and the last three, the names of the open
 apps and of your shortcuts, the titles of the browser tabs, the text of the window in front with its menus
 (not the history nor the bookmarks), the text you are writing in it, and a picture of that window if it asks
-for one. It goes to the first account of Claude Code, and nothing is saved by PadLab.
+for one. It goes to the first account of Claude Code, and PadLab does not keep it.
 
 **What it cannot do**, checked in PadLab and not by Claude:
 
@@ -93,8 +93,21 @@ asks before you press A.
 Claude writes down what is said, as with Y: it needs Claude Code signed in, and the network. What the
 table has is understood in PadLab, without asking Claude. Moving windows needs the Accessibility permission.
 
-The «Voice» tab (key 9) turns it on and off, and lists the last orders and how they went; they are not
-saved. The button is in the «Controller» tab, as any other: the action is «Voice order for the Mac».
+The «Voice» tab (key 9) turns it on and off, and shows the last orders and how they go. The button is in
+the «Controller» tab, as any other: the action is «Voice order for the Mac».
+
+## How it is measured
+
+Each order leaves a line in `orders.jsonl`, next to PadLab's settings, only on this computer: what was said,
+who did it (PadLab or Claude), whether it worked and what the bar answered, the app in front, and the time of
+each part — starting to listen, talking, writing the words down, understanding, doing, and waiting for A.
+For Claude, each look at the window: reading it, its answer, doing it, how much it was told, tokens, pictures
+and the kinds of step. What a window says and what is typed in it is not there, but your phrase is, as you
+said it. Lines last 90 days.
+
+`padlab orders` prints the summary of the last week (`padlab orders 30`, of a month) with the slowest and the
+ones that failed, and `padlab orders clear` erases it all. The time counts from X again to the end, without
+what it waited for your answer.
 
 ## Checking it
 

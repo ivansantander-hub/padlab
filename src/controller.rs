@@ -2046,6 +2046,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut dictating: Option<crate::dictation::Dictation> = None;
     // What is being said is an order for the Mac.
     let mut ordering = false;
+    let mut voice = crate::measure::Voice::now();
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -2374,12 +2375,16 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 };
                 pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c) && !enters(c));
             }
+            if wish == Wish::Finish && voice.ended.is_none() {
+                voice.ended = Some(now);
+            }
             let listened = d.listened();
             let outcome = d.step(wish);
             let view = d.view();
             let starts = d.listened() && !listened;
             report(status, |s| {
                 if starts {
+                    voice.listened = Some(now);
                     s.voice_changed = Some(true);
                 }
                 if s.dictation.as_ref() != Some(&view) {
@@ -2398,19 +2403,19 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         if cfg.pause_media {
                             crate::media::voice(false);
                         }
-                        crate::orders::fail(&text, t!("orders.cut").into());
+                        crate::orders::fail(&text, t!("orders.cut").into(), Some(voice));
                         None
                     }
                     Outcome::Write { text, .. } if order => {
-                        crate::orders::hear(text, cfg.pause_media, cfg.assistant);
+                        crate::orders::hear(text, cfg.pause_media, cfg.assistant, voice);
                         None
                     }
                     Outcome::Silent if order => {
-                        crate::orders::fail("", t!("orders.silent").into());
+                        crate::orders::fail("", t!("orders.silent").into(), Some(voice));
                         None
                     }
                     Outcome::Failed if order => {
-                        crate::orders::fail("", t!("orders.no_voice").into());
+                        crate::orders::fail("", t!("orders.no_voice").into(), Some(voice));
                         None
                     }
                     Outcome::Write { text, cut } => match insert(e, &text) {
@@ -2909,7 +2914,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     return;
                 }
                 if order && !cfg!(target_os = "macos") {
-                    crate::orders::fail("", t!("orders.only_mac").into());
+                    crate::orders::fail("", t!("orders.only_mac").into(), None);
                     return;
                 }
                 // Claude is already listening, in its terminal.
@@ -2919,6 +2924,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if (claude || order) && dictating.is_none() {
                     dictating = crate::dictation::Dictation::start(&cfg.dictation_language);
                     ordering = order && dictating.is_some();
+                    voice = crate::measure::Voice::now();
                     if order {
                         crate::orders::clear();
                         if cfg.assistant && dictating.is_some() {
@@ -2927,7 +2933,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     }
                 }
                 if order && dictating.is_none() {
-                    crate::orders::fail("", t!("orders.no_voice").into());
+                    crate::orders::fail("", t!("orders.no_voice").into(), None);
                     return;
                 }
                 let claude = (claude || order) && dictating.is_some();

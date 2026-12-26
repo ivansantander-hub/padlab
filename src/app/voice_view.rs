@@ -1,10 +1,10 @@
 //! The «Voice» tab: turning the orders on, what can be said, and how the last ones went.
 
-use eframe::egui::{Pos2, Rect, RichText, Ui, Vec2};
+use eframe::egui::{self, Pos2, Rect, RichText, Ui, Vec2};
 
 use super::switcher_view::elide;
 use super::{GUTTER, TesterApp, place};
-use crate::orders;
+use crate::measure::{self, By, End};
 use crate::ui::theme::{self, AMBER, GREEN, MUTED, TEXT};
 use crate::ui::widgets;
 
@@ -64,7 +64,7 @@ impl TesterApp {
                 }
             });
         });
-        let how_h = 196.0;
+        let how_h = 168.0;
         let how = column(1.0, 0.0, how_h);
         place(ui, how, |ui| {
             widgets::card(ui, how.size(), t!("voice_view.how"), |ui| {
@@ -73,34 +73,73 @@ impl TesterApp {
                     t!("voice_view.how_2"),
                     t!("voice_view.how_3"),
                     t!("voice_view.how_4"),
-                    t!("voice_view.how_5"),
                 ] {
                     ui.add_space(3.0);
                     ui.label(RichText::new(line).font(theme::regular(13.5)));
                 }
             });
         });
-        let last = column(1.0, how_h + GUTTER, rest - how_h - GUTTER);
+        let sum_h = 134.0;
+        let sum = column(1.0, how_h + GUTTER, sum_h);
+        place(ui, sum, |ui| {
+            widgets::card(ui, sum.size(), t!("voice_view.measures"), measures);
+        });
+        let above = how_h + sum_h + 2.0 * GUTTER;
+        let last = column(1.0, above, rest - above);
         place(ui, last, |ui| {
             widgets::card(ui, last.size(), t!("voice_view.last"), |ui| {
-                let said = orders::said();
+                const EACH: f32 = 50.0;
+                let room = ((last.height() - 50.0) / EACH).max(1.0) as usize;
+                let said = measure::last(room);
                 if said.is_empty() {
                     widgets::faint_text(ui, t!("voice_view.none_yet"));
                 }
-                const EACH: f32 = 50.0;
-                let room = ((last.height() - 60.0) / EACH).max(1.0) as usize;
-                for said in said.iter().take(room) {
+                for said in said {
                     ui.add_space(4.0);
-                    let words = t!("voice_view.said", words = elide(&said.words, 60));
-                    ui.label(RichText::new(words).font(theme::semibold(13.5)).color(TEXT));
-                    let (text, color) = match &said.went {
-                        Ok(done) => (done, GREEN),
-                        Err(why) => (why, AMBER),
-                    };
-                    let text = RichText::new(elide(text, 72)).font(theme::regular(13.0));
+                    ui.horizontal(|ui| {
+                        let words = t!("voice_view.said", words = elide(&said.words, 48));
+                        ui.label(RichText::new(words).font(theme::semibold(13.5)).color(TEXT));
+                        let by = match said.by {
+                            By::Claude => "Claude · ",
+                            By::Padlab => "PadLab · ",
+                            By::Nobody => "",
+                        };
+                        let took = format!("{by}{}", measure::time(said.total_ms));
+                        ui.label(RichText::new(took).font(theme::regular(12.5)).color(MUTED));
+                    });
+                    let color = if said.end == End::Done { GREEN } else { AMBER };
+                    let text = RichText::new(elide(&said.result, 72)).font(theme::regular(13.0));
                     ui.label(text.color(color));
                 }
             });
         });
     }
+}
+
+/// How many worked and how long they take, for each one that does them.
+fn measures(ui: &mut Ui) {
+    const DAYS: i64 = 7;
+    let sum = measure::summary(&measure::recent(DAYS));
+    if sum.all.count == 0 {
+        widgets::faint_text(ui, t!("voice_view.no_measures"));
+        return;
+    }
+    let small = |text: &str| RichText::new(text).font(theme::regular(12.5)).color(MUTED);
+    let value = |text: String| RichText::new(text).font(theme::semibold(13.5)).color(TEXT);
+    egui::Grid::new("measures")
+        .num_columns(4)
+        .spacing(Vec2::new(26.0, 6.0))
+        .show(ui, |ui| {
+            for title in ["", "", t!("voice_view.works"), t!("voice_view.half")] {
+                ui.label(small(title));
+            }
+            ui.end_row();
+            for (name, group) in [("PadLab", sum.padlab), ("Claude", sum.claude)] {
+                ui.label(value(name.into()));
+                ui.label(small(&t!("voice_view.orders", count = group.count)));
+                ui.label(value(format!("{} %", group.percent())));
+                ui.label(value(measure::time(group.half_ms)));
+                ui.end_row();
+            }
+        });
 }

@@ -70,11 +70,17 @@ pub enum How {
     Move,
 }
 
+/// An answer as it comes, and the tokens that went and came.
+struct Told {
+    text: String,
+    tokens: (u64, u64),
+}
+
 /// A Claude waiting for a phrase.
 pub struct Mind {
     child: Child,
     ask: ChildStdin,
-    answers: Receiver<String>,
+    answers: Receiver<Told>,
     since: Instant,
 }
 
@@ -143,7 +149,15 @@ impl Mind {
                     let text = line["result"].as_str().unwrap_or_default();
                     let failed = line["is_error"].as_bool().unwrap_or_default();
                     let text = if failed { "" } else { text };
-                    if tell.send(text.to_string()).is_err() {
+                    let count = |name: &str| line["usage"][name].as_u64().unwrap_or_default();
+                    let sent = count("input_tokens")
+                        + count("cache_read_input_tokens")
+                        + count("cache_creation_input_tokens");
+                    let told = Told {
+                        text: text.to_string(),
+                        tokens: (sent, count("output_tokens")),
+                    };
+                    if tell.send(told).is_err() {
                         return;
                     }
                 }
@@ -176,7 +190,12 @@ impl Mind {
         let since = Instant::now();
         while since.elapsed() < PATIENCE && !stopped() {
             match self.answers.recv_timeout(Duration::from_millis(60)) {
-                Ok(text) => return parse(&text),
+                Ok(told) => {
+                    return parse(&told.text).map(|answer| Answer {
+                        tokens: told.tokens,
+                        ..answer
+                    });
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return None,
             }
@@ -223,6 +242,7 @@ pub struct Answer {
     pub steps: Vec<Step>,
     pub more: bool,
     pub say: String,
+    pub tokens: (u64, u64),
 }
 
 /// Reads an answer. One step that is not in the list spoils it all: nothing is half done.
@@ -293,6 +313,7 @@ fn parse(text: &str) -> Option<Answer> {
         steps: steps.iter().map(step).collect::<Option<_>>()?,
         more: value["more"].as_bool().unwrap_or_default(),
         say: value["say"].as_str().unwrap_or_default().to_string(),
+        tokens: (0, 0),
     })
 }
 
@@ -428,7 +449,8 @@ mod tests {
             Some(Answer {
                 steps,
                 more: true,
-                say
+                say,
+                tokens: (0, 0),
             })
         );
         for bad in [
