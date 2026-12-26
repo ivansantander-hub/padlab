@@ -630,7 +630,7 @@ fn tile(ui: &Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, on: boo
 
 impl TesterApp {
     /// The four parts, next to the section's name.
-    pub(super) fn brain_parts(&mut self, ui: &mut Ui, at: Rect) {
+    fn brain_parts(&mut self, ui: &mut Ui, at: Rect) {
         let names = Part::ALL.map(Part::name);
         let chosen = Part::ALL.iter().position(|p| *p == self.desk.part);
         place(ui, at, |ui| {
@@ -642,6 +642,9 @@ impl TesterApp {
     }
 
     pub(super) fn brain_view(&mut self, ui: &mut Ui, area: Rect) {
+        const PARTS: Vec2 = Vec2::new(420.0, 32.0);
+        self.brain_parts(ui, Rect::from_min_size(area.min, PARTS));
+        let area = area.with_min_y(area.min.y + PARTS.y + GUTTER);
         match self.desk.part {
             Part::Now => self.now_part(ui, area),
             Part::Skills if self.desk.teaches => self.teach_part(ui, area),
