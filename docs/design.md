@@ -54,7 +54,8 @@ light mode.
 ## Layout and controls
 
 - The main window has a sidebar (sections «Controller» and «Mac») with the traffic lights over it,
-  and a toolbar with the section's name and the pad's state. The keys, the version and the language
+  and a toolbar with the section's name and the pad's state. Nothing to click goes in the toolbar: macOS
+  keeps the clicks on it, to move the window. The keys, the version and the language
   are at the bottom of the sidebar.
 - Buttons and segmented controls are capsules; cards have 12-point corners and floating panels 26.
   The selected row of a list is filled with the accent, without an outline.

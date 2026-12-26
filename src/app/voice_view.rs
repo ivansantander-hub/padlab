@@ -46,21 +46,26 @@ impl TesterApp {
         let say = column(0.0, 0.0, rest);
         place(ui, say, |ui| {
             widgets::card(ui, say.size(), t!("voice_view.say"), |ui| {
-                for (title, lines) in [
-                    (t!("voice_view.windows"), t!("voice_view.windows_say")),
-                    (t!("voice_view.tabs"), t!("voice_view.tabs_say")),
-                    (t!("voice_view.pages"), t!("voice_view.pages_say")),
-                    (t!("voice_view.mac"), t!("voice_view.mac_say")),
-                    (t!("voice_view.apps"), t!("voice_view.apps_say")),
-                    (t!("voice_view.screens"), t!("voice_view.screens_say")),
-                    (t!("voice_view.system"), t!("voice_view.system_say")),
-                ] {
-                    ui.add_space(5.0);
-                    let title = RichText::new(title).font(theme::semibold(13.5));
-                    ui.label(title.color(TEXT));
-                    let lines = RichText::new(lines).font(theme::regular(13.0));
-                    ui.label(lines.color(MUTED));
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("say")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        for (title, lines) in [
+                            (t!("voice_view.windows"), t!("voice_view.windows_say")),
+                            (t!("voice_view.tabs"), t!("voice_view.tabs_say")),
+                            (t!("voice_view.pages"), t!("voice_view.pages_say")),
+                            (t!("voice_view.mac"), t!("voice_view.mac_say")),
+                            (t!("voice_view.apps"), t!("voice_view.apps_say")),
+                            (t!("voice_view.screens"), t!("voice_view.screens_say")),
+                            (t!("voice_view.system"), t!("voice_view.system_say")),
+                        ] {
+                            ui.add_space(5.0);
+                            let title = RichText::new(title).font(theme::semibold(13.5));
+                            ui.label(title.color(TEXT));
+                            let lines = RichText::new(lines).font(theme::regular(13.0));
+                            ui.label(lines.color(MUTED));
+                        }
+                    });
             });
         });
         let how_h = 290.0;
