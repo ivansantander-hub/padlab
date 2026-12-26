@@ -11,6 +11,7 @@ use eframe::egui::{
 
 use super::glass;
 use crate::claude_hooks::Event as ClaudeEvent;
+use crate::floating::{self, Dock, MARGIN, Spot};
 use crate::letters::Letters;
 use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
 use crate::ui::glyphs;
@@ -19,8 +20,6 @@ use crate::ui::theme::{
     self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
-/// Room around the card for its shadow (the window is transparent).
-const MARGIN: f32 = 40.0;
 const CARD: Vec2 = Vec2::new(600.0, 560.0);
 const PAD: f32 = 20.0;
 const HEADER: f32 = 76.0;
@@ -410,11 +409,11 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
 }
 
 /// Shows the panel while the picker is open (call every frame).
-pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
+pub fn show(ctx: &egui::Context, picker: Option<&Picker>, dock: Dock) {
     let Some(picker) = picker else { return };
     let monitor = main_screen(ctx);
     let size = CARD + Vec2::splat(MARGIN * 2.0);
-    let position = ((monitor - size) / 2.0).to_pos2();
+    let position = dock.place(monitor, size);
     let root = ctx.clone();
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("switcher"),
@@ -427,10 +426,31 @@ pub fn show(ctx: &egui::Context, picker: Option<&Picker>) {
     );
 }
 
+/// How much of a panel is left while the pad is for what is behind it.
+const ASIDE: f32 = 0.66;
+
+/// The card of a panel that takes the pad, and what to paint on it: lit while the pad is for it,
+/// and dimmer while it is for what is behind.
+pub(super) fn panel_card(ui: &mut egui::Ui, card: Rect) -> egui::Painter {
+    glass::card(ui, card, 26.0, 1.0);
+    let id = egui::Id::unique("panel-lit");
+    let lit = ui.ctx().animate_bool(id, floating::lit());
+    if lit > 0.0 {
+        ui.painter().rect_stroke(
+            card,
+            CornerRadius::same(26),
+            Stroke::new(1.5_f32, accent().gamma_multiply(lit * 0.8)),
+            StrokeKind::Inside,
+        );
+    }
+    ui.set_opacity(ASIDE + (1.0 - ASIDE) * lit);
+    floating::begin(ui.ctx(), card);
+    ui.painter().clone()
+}
+
 fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
     let card = Rect::from_min_size(Pos2::new(MARGIN, MARGIN), CARD);
-    let painter = ui.painter().clone();
-    glass::card(ui, card, 26.0, 1.0);
+    let painter = &panel_card(ui, card);
 
     let header = Rect::from_min_size(card.min, Vec2::new(card.width(), HEADER));
     let footer = Rect::from_min_max(Pos2::new(card.min.x, card.max.y - FOOTER), card.max);
@@ -438,7 +458,7 @@ fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
         Pos2::new(card.min.x + 12.0, header.max.y + 8.0),
         Pos2::new(card.max.x - 12.0, footer.min.y - 8.0),
     );
-    draw_header(&painter, root, header, picker);
+    draw_header(painter, root, header, picker);
     painter.line_segment(
         [
             Pos2::new(card.min.x + PAD, header.max.y),
@@ -447,9 +467,9 @@ fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
         Stroke::new(1.0_f32, BORDER),
     );
     if picker.in_entries {
-        draw_entries(ui, &painter, list, picker);
+        draw_entries(ui, painter, list, picker);
     } else {
-        draw_apps(ui, &painter, root, list, picker);
+        draw_apps(ui, painter, root, list, picker);
     }
     painter.line_segment(
         [
@@ -458,7 +478,8 @@ fn draw(ui: &mut egui::Ui, root: &egui::Context, picker: &Picker) {
         ],
         Stroke::new(1.0_f32, BORDER),
     );
-    draw_legend(&painter, footer, picker);
+    draw_legend(painter, footer, picker);
+    floating::end();
 }
 
 fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker: &Picker) {
@@ -593,6 +614,7 @@ fn draw_apps(
         if !row.intersects(list) {
             continue;
         }
+        floating::spot(&clip, row, Spot::Row(i));
         let selected = i == picker.app;
         let closed = app.is_closed();
         let icon = Rect::from_center_size(
@@ -832,6 +854,7 @@ fn draw_entries(ui: &egui::Ui, painter: &egui::Painter, list: Rect, picker: &Pic
                     Vec2::new(list.width(), ENTRY_ROW - 4.0),
                 );
                 if rect.intersects(list) {
+                    floating::spot(&clip, rect, Spot::Row(*i));
                     entry_row(&clip, rect, &entries[*i], *i == picker.entry);
                 }
             }
@@ -1064,6 +1087,11 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
             font.clone(),
             MUTED,
         );
+        let whole = Rect::from_min_size(
+            Pos2::new(x - gap / 2.0, footer.min.y),
+            Vec2::new(cap + text + gap, footer.height()),
+        );
+        floating::button(painter, whole, button);
         x += cap + text + gap;
     }
 }

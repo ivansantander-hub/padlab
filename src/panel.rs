@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::agents::{Account, Start};
 use crate::commands::Catalog;
 use crate::console::{End, Run};
+use crate::floating::Spot;
 use crate::folders::{Choices, Folder};
 use crate::history::{Away, Line, Past, Sent};
 use crate::input::Control;
@@ -54,9 +55,13 @@ pub struct Keys<'a> {
     pub a_down: bool,
     /// Steps up or down.
     pub moved: i32,
-    /// The triggers, once per pull.
+    /// The triggers, once per pull. RT comes only with the mouse over the panel, or with LT.
     pub lt: bool,
     pub rt: bool,
+    /// What RT clicks, when it is not a button.
+    pub click: Option<Spot>,
+    /// LT did something else: it is not a press of its own.
+    pub busy: bool,
     /// LT is held: Y copies and A pastes, as everywhere.
     pub layer: bool,
     /// The left and right sticks (up is positive), and whether RT is held.
@@ -316,7 +321,7 @@ pub struct Chat {
     pub laid: Arc<Mutex<Laid>>,
     /// The link, code or picture in focus.
     pub focus: Option<usize>,
-    /// The mouse chose it, so RT clicks it.
+    /// The mouse is over it, so RT clicks it.
     pub pointed: bool,
     mouse: Option<(f32, f32)>,
     pub viewer: Option<Viewer>,
@@ -647,7 +652,7 @@ pub struct Screen {
     /// Whether the TV has its part here, and what is chosen in it.
     pub tv: bool,
     pub remote: Remote,
-    /// LT went down and nothing else since: letting it go is a step to the left.
+    /// LT went down and nothing else since: letting it go is a step to the next tab.
     lt_alone: bool,
     tasks: Vec<Task>,
 }
@@ -863,6 +868,64 @@ impl Screen {
         }
     }
 
+    /// Where LT goes from here: the tabs, one after the other.
+    fn next_tab(&self) -> Option<View> {
+        match self.view {
+            View::Open => Some(View::History),
+            View::History if self.tv => Some(View::Tv),
+            View::History | View::Tv => Some(View::Open),
+            View::New | View::Browse => None,
+        }
+    }
+
+    /// A click chooses what the mouse is over, and does with it what A does. Returns whether A is
+    /// what is left to do.
+    fn clicked(&mut self, spot: Spot, board: &mut Board, now: Instant) -> bool {
+        match spot {
+            Spot::Button(_) => return false,
+            Spot::Tab(view) => {
+                self.leave_sheet();
+                if self.view != view {
+                    self.go(view);
+                }
+                return false;
+            }
+            Spot::Account(at) => {
+                self.set_filter(at.checked_sub(1), board, now);
+                return false;
+            }
+            Spot::Row(_) => {}
+        }
+        let Spot::Row(row) = spot else { return false };
+        if let Some(sheet) = &mut self.sheet {
+            if sheet.at != row {
+                (self.sure, self.firm) = (None, None);
+            }
+            sheet.at = row;
+            sheet.letters = None;
+            return true;
+        }
+        if self.chat.is_some() {
+            return false;
+        }
+        self.sure = None;
+        match self.view {
+            // It opens: only the buttons answer what it asks.
+            View::Open => {
+                let id = self.list.order.get(row).cloned();
+                if let Some(id) = id {
+                    self.show(&id, board, now);
+                }
+                return false;
+            }
+            View::History => self.past_selected = row,
+            View::New => self.folder = row,
+            View::Browse => self.browse.selected = row,
+            View::Tv => self.remote.choose(&crate::tv::state(), row),
+        }
+        true
+    }
+
     /// Whether this X is the second one; the first only asks.
     fn confirmed(&mut self, now: Instant) -> bool {
         let sure = self.sure.is_some_and(|at| now.duration_since(at) < SURE);
@@ -928,6 +991,23 @@ impl Screen {
         if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
             self.sure = None;
         }
+        // Over a list, a click is A (→ in a folder, to go into it).
+        if let Some(spot) = keys.click {
+            if self.clicked(spot, board, now) {
+                let enters = self.view == View::Browse && self.sheet.is_none();
+                let press = if enters { Control::Right } else { Control::A };
+                return self.input(
+                    board,
+                    Keys {
+                        pressed: &[press],
+                        a_down: !enters,
+                        ..Keys::default()
+                    },
+                    now,
+                );
+            }
+            return None;
+        }
         let side = side(keys);
         if on(Control::View) && !keys.layer && self.chat.is_none() {
             if matches!(self.view, View::Open | View::History) {
@@ -943,36 +1023,26 @@ impl Screen {
         }
         // Held, LT is for what it does with the other buttons.
         // It comes as a button too.
-        let others = keys.pressed.iter().any(|c| *c != Control::Lt);
+        let others = keys.busy || keys.rt || keys.pressed.iter().any(|c| *c != Control::Lt);
         self.lt_alone = (self.lt_alone || keys.lt) && !others && keys.moved == 0;
-        if self.view == View::Open && self.lt_alone && !keys.lt && !keys.layer {
+        if self.lt_alone && !keys.lt && !keys.layer {
             self.lt_alone = false;
-            if self.tv {
-                self.go(View::Tv);
+            if let Some(next) = self.next_tab() {
+                self.go(next);
                 return None;
             }
-        }
-        if self.view == View::Tv && keys.rt {
-            self.go(View::Open);
-            return None;
         }
         if matches!(self.view, View::Open | View::History) {
-            if keys.lt && self.view != View::Open {
-                self.lt_alone = false;
-                self.go(View::Open);
-                return None;
-            }
-            if keys.rt && self.view != View::History {
-                self.go(View::History);
-                return None;
-            }
-            if keys.rt && self.found.is_none() && self.away(board) > 0 {
+            let hidden = self.view == View::History && keys.layer && on(Control::X);
+            if hidden && self.found.is_none() && self.away(board) > 0 {
                 let at = self.shown_past(board).get(self.past_selected).map(|p| p.at);
                 self.with_away = !self.with_away;
                 // Stay on the same one, or on the one that takes its place.
                 let list = self.shown_past(board);
                 let same = list.iter().position(|p| at.is_none_or(|at| p.at <= at));
                 self.past_selected = same.unwrap_or(list.len().saturating_sub(1));
+            }
+            if hidden {
                 return None;
             }
             if on(Control::Menu) && keys.layer && self.view == View::Open {
@@ -1138,7 +1208,7 @@ impl Screen {
             });
             return None;
         }
-        let clicks = keys.rt && chat.pointed;
+        let clicks = keys.rt && !keys.layer && chat.pointed;
         if ((on(Control::A) && !keys.layer) || clicks)
             && let Some(thing) = chat.thing().cloned()
         {
@@ -1187,13 +1257,14 @@ impl Screen {
             }
             return None;
         }
-        if (on(Control::Menu) || keys.rt) && !waits && !self.sending {
+        let shoots = keys.rt && keys.layer;
+        if (on(Control::Menu) || shoots) && !waits && !self.sending {
             let background = board.get(&id).and_then(|s| s.job.clone());
             let Some(job) = background else {
                 self.note = Some(t!("panel.only_background").into());
                 return None;
             };
-            if keys.rt {
+            if shoots {
                 self.open_sheet(Kind::Shots);
             } else {
                 self.open_sheet(Kind::Commands);
@@ -1314,7 +1385,7 @@ impl Screen {
         } else if on(Control::X) && file.agent.is_none() {
             let show = file.file.clone().map(Thing::File);
             self.tasks.extend(show.map(Task::Visit));
-        } else if (on(Control::A) || (keys.rt && file.pointed))
+        } else if (on(Control::A) || (keys.rt && !keys.layer && file.pointed))
             && let Some(thing) = file.thing().cloned()
         {
             let again = self
@@ -1646,12 +1717,10 @@ impl Screen {
         let sheet = self.sheet.as_mut()?;
         if on(Control::Left) {
             sheet.letters = Letters::open(letters, at);
-        } else if keys.rt {
-            let next = letters.iter().map(|(_, i)| *i).find(|i| *i > at);
-            sheet.at = next.unwrap_or(at);
         } else if keys.lt {
-            let before = letters.iter().rev().map(|(_, i)| *i).find(|i| *i < at);
-            sheet.at = before.unwrap_or(0);
+            // After the last letter, the first again.
+            let next = letters.iter().map(|(_, i)| *i).find(|i| *i > at);
+            sheet.at = next.unwrap_or(0);
         }
         let list = &self.commands.as_ref()?.list;
         let command = list.get(at).map(|c| c.name.clone());
@@ -2280,8 +2349,6 @@ impl Screen {
             talk.toggle();
         } else if on(Control::X) {
             talk.erase();
-        } else if keys.rt && matches!(to, To::Session) {
-            talk.paste();
         }
         None
     }
@@ -3189,6 +3256,15 @@ mod tests {
         });
     }
 
+    /// LT + RT.
+    fn shoot(pad: &mut Pad) {
+        pad.keys(Keys {
+            rt: true,
+            layer: true,
+            ..Keys::default()
+        });
+    }
+
     fn at(pad: &Pad) -> usize {
         pad.screen.sheet.map_or(99, |s| s.at)
     }
@@ -3241,10 +3317,16 @@ mod tests {
             pad.screen.take_tasks().is_empty(),
             "A only chose the letter"
         );
+        pad.down(-20);
         trigger(&mut pad, false);
-        trigger(&mut pad, false);
-        assert_eq!(at(&pad), 3);
-        trigger(&mut pad, false);
+        assert_eq!(at(&pad), 3, "the first letter");
+        for _ in 0..20 {
+            trigger(&mut pad, false);
+            if at(&pad) == 0 {
+                break;
+            }
+        }
+        assert_eq!(at(&pad), 0, "after the last letter, the start");
         pad.tap(Control::A);
         let run = |text: &str| Task::Type("a".into(), text.into());
         assert_eq!(pad.screen.take_tasks(), [run("/compact")]);
@@ -3269,13 +3351,15 @@ mod tests {
         };
         let mut pad = conversation();
         trigger(&mut pad, true);
+        assert!(pad.screen.sheet.is_none(), "RT alone is a click");
+        shoot(&mut pad);
         pad.tap(Control::A);
         assert_eq!(pad.screen.take_tasks(), [Task::Shoot(Source::Window)]);
         assert!(!pad.screen.hidden, "a window is taken without hiding");
         pad.screen.set_shot(Some(shot.clone()));
         pad.tap(Control::X);
         assert_eq!(pad.screen.shot, None);
-        trigger(&mut pad, true);
+        shoot(&mut pad);
         pad.down(2);
         pad.tap(Control::A);
         // As with a mouse: move, hold RT, move, let go.
@@ -3552,7 +3636,7 @@ mod tests {
     }
 
     #[test]
-    fn lt_alone_goes_to_the_tv_and_rt_comes_back() {
+    fn lt_alone_goes_from_tab_to_tab() {
         let pull = |pad: &mut Pad, then: Option<Control>| {
             // A pad says it as a button first, and then how far it went.
             pad.keys(Keys {
@@ -3574,21 +3658,66 @@ mod tests {
             pad.keys(Keys::default());
         };
         let mut pad = Pad::new(two());
-        pull(&mut pad, None);
-        assert_eq!(pad.screen.view, View::Open, "the module is off");
-        pad.screen.tv = true;
         pull(&mut pad, Some(Control::Rb));
         assert_eq!(pad.screen.view, View::Open, "LT was for the other button");
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::History);
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Open, "without a TV there are two");
+        pad.screen.tv = true;
+        pull(&mut pad, None);
+        pad.screen.take_tasks();
         pull(&mut pad, None);
         assert_eq!(pad.screen.view, View::Tv);
         let look = crate::tv::Command::Look { anew: false };
         assert_eq!(pad.screen.take_tasks(), [Task::Tv(look)]);
-        trigger(&mut pad, true);
+        pull(&mut pad, None);
         assert_eq!(pad.screen.view, View::Open);
         trigger(&mut pad, true);
+        assert_eq!(pad.screen.view, View::Open, "RT only clicks");
+    }
+
+    #[test]
+    fn a_click_does_what_a_does_on_what_is_under_the_mouse() {
+        let click = |pad: &mut Pad, spot| {
+            pad.keys(Keys {
+                rt: true,
+                click: Some(spot),
+                ..Keys::default()
+            });
+        };
+        let mut pad = Pad::new(two());
+        let _reply = asks(&mut pad.board, "b", "rm x");
+        pad.keys(Keys::default());
+        let at = pad.screen.list.order.iter().position(|o| o == "b");
+        click(&mut pad, Spot::Row(at.expect("it is listed")));
+        let open = pad.screen.chat.as_ref().map(|c| c.id.clone());
+        assert_eq!(open.as_deref(), Some("b"), "it opens it");
+        pad.wait(HOLD * 2);
+        assert!(
+            pad.board.get("b").is_some_and(|s| s.request().is_some()),
+            "and approves nothing"
+        );
+        pad.tap(Control::B);
+        click(&mut pad, Spot::Tab(View::History));
         assert_eq!(pad.screen.view, View::History);
-        pull(&mut pad, None);
-        assert_eq!(pad.screen.view, View::Open, "one step at a time");
+        pad.screen.set_past(
+            vec![past("x", ".claude", 1), past("y", ".claude", 2)],
+            |_| true,
+        );
+        click(&mut pad, Spot::Row(1));
+        let file = pad.screen.chat.as_ref().and_then(|c| c.file.clone());
+        assert_eq!(file, Some("/y.jsonl".into()));
+        pad.tap(Control::B);
+        click(&mut pad, Spot::Account(2));
+        assert_eq!(pad.screen.filter, Some(1));
+        let mut pad = conversation();
+        pad.tap(Control::Menu);
+        pad.screen.commands = Some(sample_commands());
+        pad.screen.take_tasks();
+        click(&mut pad, Spot::Row(0));
+        let compact = Task::Type("a".into(), "/compact".into());
+        assert_eq!(pad.screen.take_tasks(), [compact]);
     }
 
     #[test]
@@ -3626,10 +3755,7 @@ mod tests {
     #[test]
     fn the_history_mixes_accounts_and_leaves_out_what_is_open() {
         let mut pad = Pad::new(two());
-        pad.keys(Keys {
-            rt: true,
-            ..Keys::default()
-        });
+        pad.screen.go(View::History);
         assert_eq!(pad.screen.take_tasks(), [Task::History]);
         let list = vec![
             past("a", ".claude", 0),
@@ -3657,12 +3783,9 @@ mod tests {
     }
 
     #[test]
-    fn x_puts_a_conversation_aside_and_rt_shows_them() {
+    fn x_puts_a_conversation_aside_and_lt_x_shows_them() {
         let mut pad = Pad::new(two());
-        pad.keys(Keys {
-            rt: true,
-            ..Keys::default()
-        });
+        pad.screen.go(View::History);
         let mut list = vec![
             past("x", ".claude", 1),
             past("y", ".claude", 2),
@@ -3677,7 +3800,8 @@ mod tests {
             ..Keys::default()
         });
         pad.keys(Keys {
-            rt: true,
+            pressed: &[Control::X],
+            layer: true,
             ..Keys::default()
         });
         assert_eq!((shown(&pad), pad.screen.past_selected), (3, 2), "still z");
@@ -3686,7 +3810,8 @@ mod tests {
             ..Keys::default()
         });
         pad.keys(Keys {
-            rt: true,
+            pressed: &[Control::X],
+            layer: true,
             ..Keys::default()
         });
         assert_eq!((shown(&pad), pad.screen.past_selected), (2, 1));
@@ -3696,7 +3821,8 @@ mod tests {
         let hidden = Task::PutAside("/z.jsonl".into(), true);
         assert_eq!(pad.screen.take_tasks(), [hidden]);
         pad.keys(Keys {
-            rt: true,
+            pressed: &[Control::X],
+            layer: true,
             ..Keys::default()
         });
         pad.keys(Keys {
