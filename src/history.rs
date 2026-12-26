@@ -821,6 +821,24 @@ fn without(text: &str, open: &str, close: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PADLAB_FILE=…jsonl cargo test -- --ignored reads_a_file --nocapture`: only how much of each kind.
+    #[test]
+    #[ignore = "reads one of your conversations"]
+    fn reads_a_file() {
+        let file = std::env::var("PADLAB_FILE").expect("PADLAB_FILE says which");
+        let since = std::time::Instant::now();
+        let page = read(Path::new(&file));
+        let of = |is: fn(&Line) -> bool| page.lines.iter().filter(|l| is(l)).count();
+        println!(
+            "you {} · claude {} · steps {} · things {} · in {:?}",
+            of(|l| matches!(l, Line::You(_))),
+            of(|l| matches!(l, Line::Claude(_))),
+            of(|l| matches!(l, Line::Steps(_) | Line::Work(_))),
+            page.things.len(),
+            since.elapsed()
+        );
+    }
     use serde_json::json;
 
     fn user(text: &str) -> Value {

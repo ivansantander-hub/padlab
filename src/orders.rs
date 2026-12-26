@@ -57,6 +57,8 @@ pub enum Order {
     Restore(Target),
     CloseWindow(Target),
     CloseTab,
+    /// Looks for something: with the page's own search field if it has one, or in the web.
+    Seek(Vec<String>),
     Tab(Tab),
     CloseThatTab(Tab),
     /// Found already: where it is and its title.
@@ -865,10 +867,11 @@ fn tab_order(part: &Part, apps: &Names, orders: &mut Vec<Order>) -> Result<bool,
         Verb::Search if part.words.is_empty() => return Err(None),
         // «Find the GitHub tab».
         Verb::Search if said => orders.push(Order::Tab(wish.ok_or(None)?)),
-        Verb::Search => {
+        Verb::Search if crate::tabs::names_place(&part.words) => {
             let url = crate::tabs::search(&part.words);
             orders.push(Order::Browse(vec![url], None));
         }
+        Verb::Search => orders.push(Order::Seek(part.words.clone())),
         Verb::Merge => {
             let mut words = part.words.clone();
             words.retain(|w| !crate::tabs::said(std::slice::from_ref(w)) && w != "ventana");
@@ -1229,6 +1232,8 @@ pub enum Bar {
     Doing(String),
     /// Before closing several.
     Asks(String),
+    /// It is about to be done, unless B stops it.
+    Soon(String),
     Done(String),
     Failed(String),
 }
@@ -1238,6 +1243,7 @@ pub enum Bar {
 pub struct Said {
     pub words: String,
     pub went: Result<String, String>,
+    pub at: Instant,
 }
 
 #[derive(Default)]
@@ -1252,6 +1258,15 @@ struct State {
     /// Something is being done, and B stops it.
     busy: bool,
     stop: bool,
+    /// Claude is doing it, for this phrase: what is said now is about the same.
+    helps: Option<String>,
+    /// You are talking: it waits to hear you out, and this is what you said.
+    hold: bool,
+    added: Vec<String>,
+    /// You moved the mouse yourself.
+    hand: bool,
+    /// What it is about to press.
+    mark: Option<(crate::jump::Target, Instant)>,
 }
 
 enum Waits {
@@ -1302,7 +1317,7 @@ pub fn bar() -> Option<Bar> {
     state(|s| {
         let (bar, since) = s.bar.as_ref()?;
         let stays = match bar {
-            Bar::Doing(_) => Duration::MAX,
+            Bar::Doing(_) | Bar::Soon(_) => Duration::MAX,
             Bar::Asks(_) => ASKED,
             Bar::Done(_) | Bar::Failed(_) => SHOWN,
         };
@@ -1341,6 +1356,30 @@ pub fn stop() {
     state(|s| s.stop = true);
 }
 
+/// Whether Claude is at it: what you say then is for what it does.
+pub fn helps() -> bool {
+    state(|s| s.helps.is_some())
+}
+
+/// You took the mouse while Claude was at it: it stops before its next step.
+pub fn by_hand() {
+    state(|s| s.hand |= s.helps.is_some() && !matches!(s.bar, Some((Bar::Asks(_), _))));
+}
+
+/// You stopped talking and said nothing: it goes on.
+pub fn release() {
+    state(|s| s.hold = false);
+}
+
+/// What Claude is about to press, to point at it.
+pub fn mark() -> Option<crate::jump::Target> {
+    const POINTS: Duration = Duration::from_millis(900);
+    let (target, since) = state(|s| s.mark)?;
+    let left = POINTS.checked_sub(since.elapsed())?;
+    crate::pace::soon(left);
+    Some(target)
+}
+
 /// Presses keys, and waits until they are.
 #[cfg(target_os = "macos")]
 fn press_all(acts: Vec<Act>) {
@@ -1371,7 +1410,9 @@ pub fn clear() {
     crate::assistant::cool();
     let waited = state(|s| {
         s.bar = None;
-        s.stop = s.busy;
+        // What Claude does is not thrown away: what is said next may only correct it.
+        s.hold = s.helps.is_some();
+        s.stop = s.busy && !s.hold;
         s.waits.take()
     });
     // Nobody answered.
@@ -1383,6 +1424,11 @@ pub fn clear() {
 
 /// What was heard cannot be done.
 pub fn fail(words: &str, why: String, voice: Option<Voice>) {
+    if helps() {
+        release();
+        show(Bar::Doing(why));
+        return;
+    }
     if let Some(voice) = voice {
         measure::begin(voice);
     }
@@ -1405,7 +1451,8 @@ fn finish(words: &str, went: Result<String, String>) {
         return;
     }
     state(|s| {
-        s.said.push_front(Said { words, went });
+        let at = Instant::now();
+        s.said.push_front(Said { words, went, at });
         s.said.truncate(KEPT);
     });
 }
@@ -1413,6 +1460,13 @@ fn finish(words: &str, went: Result<String, String>) {
 /// Does what was said, in another thread. `paused`: the voice may have paused what plays.
 /// `assistant`: Claude does what is not understood here.
 pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
+    if helps() {
+        if paused {
+            crate::media::voice(false);
+        }
+        correct(words);
+        return;
+    }
     show(Bar::Doing(words.clone()));
     measure::begin(voice);
     std::thread::spawn(move || {
@@ -1420,6 +1474,16 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
         state(|s| (s.busy, s.stop) = (true, false));
         // «Write an email to…» is not to be written as it is.
         let began = Instant::now();
+        if let Some(went) = for_brain(&words, assistant) {
+            if paused {
+                crate::media::voice(false);
+            }
+            measure::note(|e| e.by = By::Padlab);
+            crate::assistant::cool();
+            state(|s| s.busy = false);
+            finish(&words, went);
+            return;
+        }
         let front = crate::switcher::frontmost().map(|(_, bundle)| bundle);
         let literal = !(assistant && composes(&words));
         let plan = if literal {
@@ -1462,7 +1526,14 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
         let went = match went {
             Err((_, true)) if assistant => {
                 measure::note(|e| e.by = By::Claude);
-                help(&words)
+                state(|s| {
+                    s.helps = Some(words.clone());
+                    (s.hold, s.hand) = (false, false);
+                    s.added.clear();
+                });
+                let went = help(&words);
+                state(|s| (s.helps, s.mark) = (None, None));
+                went
             }
             // Turned on, it would have been for Claude.
             Err((why, true)) => Err(format!("{why} · {}", t!("orders.hint"))),
@@ -1473,6 +1544,73 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
         state(|s| s.busy = false);
         finish(&words, went);
     });
+}
+
+/// Something said while Claude works: it hears it before its next step.
+fn correct(words: String) {
+    const ENOUGH: &str =
+        "para pare detente cancela cancelalo stop basta alto olvidalo dejalo ya no";
+    measure::note(|e| e.corrected = true);
+    show(Bar::Doing(words.clone()));
+    let said = crate::arrange::words(&words);
+    let stops = !said.is_empty()
+        && said.iter().any(|w| {
+            crate::arrange::has(
+                "para pare detente cancela cancelalo stop basta alto olvidalo",
+                w,
+            )
+        })
+        && said.iter().all(|w| crate::arrange::has(ENOUGH, w));
+    state(|s| {
+        s.stop |= stops;
+        s.added.push(words);
+        s.hold = false;
+    });
+}
+
+/// What is only for the brain: «remember that…», «learn to use…».
+fn for_brain(text: &str, assistant: bool) -> Option<Result<String, String>> {
+    const REMEMBER: [&[&str]; 6] = [
+        &["recuerda", "que"],
+        &["acuerdate", "que"],
+        &["acuerdate", "de", "que"],
+        &["remember", "that"],
+        &["ten", "en", "cuenta", "que"],
+        &["no", "olvides", "que"],
+    ];
+    const LEARN: [&[&str]; 3] = [
+        &["aprende", "a", "usar"],
+        &["aprende", "a", "manejar"],
+        &["learn", "to", "use"],
+    ];
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = words
+        .iter()
+        .map(|w| crate::arrange::words(w).concat())
+        .collect();
+    let after = |starts: &[&[&str]]| {
+        let start = starts
+            .iter()
+            .find(|s| plain.starts_with(&s.iter().map(ToString::to_string).collect::<Vec<_>>()))?;
+        let rest = words[start.len()..].join(" ");
+        let rest = rest.trim_end_matches(['.', ',']).to_string();
+        (!rest.is_empty()).then_some(rest)
+    };
+    if let Some(what) = after(&REMEMBER) {
+        let mut letters = what.chars();
+        let what: String = letters
+            .next()
+            .map(|c| c.to_uppercase().chain(letters).collect())
+            .unwrap_or_default();
+        return Some(if crate::brain::remember(crate::brain::About::You, &what) {
+            Ok(t!("orders.remembered").into())
+        } else {
+            Err(t!("orders.not_remembered").into())
+        });
+    }
+    let app = after(&LEARN).filter(|_| assistant)?;
+    crate::brain::learn(&app);
+    Some(Ok(t!("orders.learning", app = app)))
 }
 
 /// Does it, and writes down how long it took.
@@ -1992,6 +2130,36 @@ mod mac {
                 Ok(t!("orders.tab_shown", title = short(title)))
             }
             Order::CloseFound(tabs) => close_tabs(plan, tabs),
+            Order::Seek(words) => {
+                let private = front_is_private(None);
+                let page = (in_browser() && !private)
+                    .then(|| touch::read_page(false))
+                    .flatten();
+                let field = page.as_ref().and_then(|p| {
+                    let at = p.things.iter().position(touch::Thing::is_page_search)?;
+                    (p.focus(at) || p.press(at)).then_some(())
+                });
+                if field.is_none() {
+                    let url = crate::tabs::search(words);
+                    let bundle = browser(plan).map(|a| a.bundle.as_str());
+                    switcher::mac::browse(&url, bundle)?;
+                    return Ok(t!("orders.browsed").into());
+                }
+                sleep(Duration::from_millis(120));
+                if page.is_some_and(|p| p.writes_a_secret()) {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                let all = Act::Key {
+                    key: "a".into(),
+                    mods: vec![Mod::Primary],
+                };
+                let text = Act::Text {
+                    text: words.join(" "),
+                    enter: true,
+                };
+                press_all(vec![all, text]);
+                Ok(t!("orders.sought").into())
+            }
             Order::Browse(urls, app) => {
                 let bundle = match app {
                     Some(at) => Some(plan.apps[*at].bundle.as_str()),
@@ -2200,8 +2368,10 @@ mod mac {
         let thing = page.things.get(at);
         let thing = thing.ok_or_else(|| t!("orders.no_longer").to_string())?;
         let name = short(&thing.label);
-        if thing.is_serious() && !confirm(t!("orders.ask_press", name = name)) {
-            return Err(t!("orders.left").into());
+        if thing.only_sends() {
+            sure_to_send(t!("orders.ask_press", name = name))?;
+        } else if thing.is_serious() {
+            sure(t!("orders.ask_press", name = name))?;
         }
         if !page.press(at) {
             let (x, y) = page
@@ -2281,27 +2451,175 @@ mod mac {
             .ok_or_else(|| t!("orders.nothing_plays").into())
     }
 
+    /// Whether what is in front is something nobody may look at.
+    fn front_is_private(tabs: Option<&[Entry]>) -> bool {
+        let Some((pid, bundle)) = switcher::frontmost() else {
+            return false;
+        };
+        let apps = switcher::apps();
+        let app = apps.iter().find(|a| a.pid == pid);
+        if app.is_some_and(|a| crate::brain::is_private(&a.name)) {
+            return true;
+        }
+        let private = |t: &Entry| crate::brain::is_private(&format!("{} {}", t.label, t.detail));
+        let here = |t: &&Entry| t.current && t.target.pid() == pid;
+        switcher::is_browser(&bundle)
+            && match (tabs, app) {
+                (Some(tabs), _) => tabs.iter().filter(here).any(private),
+                (None, Some(app)) => switcher::entries(app).iter().filter(here).any(private),
+                (None, None) => false,
+            }
+    }
+
+    /// What the window shows, in a number that changes with it.
+    fn look_of() -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        if let Some(page) = touch::read_page(false) {
+            page.title.hash(&mut hasher);
+            for thing in &page.things {
+                thing.label.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Waits until the window is still, `patience` at most for it to begin to change.
+    fn settle(before: u64, patience: Duration) {
+        const MOST: Duration = Duration::from_secs(4);
+        const EACH: Duration = Duration::from_millis(120);
+        let since = Instant::now();
+        let mut last = before;
+        while since.elapsed() < MOST && !state(|s| s.stop) {
+            sleep(EACH);
+            let now = look_of();
+            if now == last && (now != before || since.elapsed() >= patience) {
+                return;
+            }
+            last = now;
+        }
+    }
+
+    /// How long a step may take to be seen.
+    fn patience(step: &Step) -> Duration {
+        Duration::from_millis(match step {
+            Step::Open(_) => 2500,
+            Step::Tab(_) | Step::Order(_) | Step::Type { enter: true, .. } => 1000,
+            Step::Press(..) | Step::Key { .. } | Step::Menu(_) | Step::Point { .. } => 700,
+            _ => 0,
+        })
+    }
+
+    /// What you said while it worked, once you finish.
+    fn corrected() -> Option<String> {
+        const TALKING: Duration = Duration::from_secs(60);
+        let since = Instant::now();
+        while state(|s| s.hold && !s.stop) && since.elapsed() < TALKING {
+            sleep(Duration::from_millis(40));
+        }
+        let added = state(|s| {
+            s.hold = false;
+            std::mem::take(&mut s.added)
+        });
+        (!added.is_empty()).then(|| {
+            format!(
+                "The person says now, while you work: «{}». The steps that were left are not done.",
+                added.join(". ")
+            )
+        })
+    }
+
+    /// Before each step: whether something changed what has to be done.
+    fn interrupted() -> Result<Option<String>, String> {
+        if let Some(words) = corrected() {
+            return Ok(Some(words));
+        }
+        if state(|s| s.stop) {
+            return Err(t!("orders.stopped").into());
+        }
+        if state(|s| std::mem::take(&mut s.hand)) {
+            if !confirm(t!("orders.go_on").into()) {
+                return match corrected() {
+                    Some(words) => Ok(Some(words)),
+                    None => Err(t!("orders.stopped").into()),
+                };
+            }
+            return Ok(Some(
+                "The person used the mouse for a moment, and wants you to go on. The steps that \
+                 were left are not done."
+                    .into(),
+            ));
+        }
+        Ok(None)
+    }
+
+    /// What a step does, in a few words.
+    fn telling(step: &Step, seen: &Seen) -> Option<String> {
+        let label = |page: Option<&Page>, at: usize| {
+            let label = short(&page?.things.get(at)?.label);
+            (!label.is_empty()).then_some(label)
+        };
+        Some(match step {
+            Step::Order(text) => text.clone(),
+            Step::Tab(at) => t!("orders.does_tab", name = short(&seen.tabs.get(*at)?.label)),
+            Step::Open(url) => {
+                let host = url.split('/').nth(2)?;
+                t!("orders.does_open", name = host.trim_start_matches("www."))
+            }
+            Step::Menu(at) => t!("orders.does_press", name = label(seen.menus, *at)?),
+            Step::Press(at, _) => t!("orders.does_press", name = label(seen.page, *at)?),
+            Step::Point { what, .. } if !what.is_empty() => {
+                t!("orders.does_press", name = short(what))
+            }
+            Step::Type { at, .. } => t!("orders.does_type", name = label(seen.page, *at)?),
+            Step::Insert(_) => t!("orders.does_write").into(),
+            Step::Look => t!("orders.does_look").into(),
+            _ => return None,
+        })
+    }
+
     /// What Claude chooses, one look at the screen after another.
     pub fn help(words: &str) -> Result<String, String> {
         if !crate::controller::accessibility_granted() {
             return Err(t!("orders.no_permission").into());
         }
-        let stopped = || state(|s| s.stop);
-        let gone = || t!("orders.no_claude").to_string();
-        let mut mind = assistant::mind().ok_or_else(gone)?;
+        let mind = assistant::mind();
+        let mut mind = mind.ok_or_else(|| t!("orders.no_claude").to_string())?;
+        let went = work(&mut mind, words);
+        assistant::rest(mind);
+        went
+    }
+
+    /// What was done before this phrase, that the conversation does not know of yet.
+    fn earlier(since: Option<Instant>) -> String {
+        const RECENT: Duration = Duration::from_secs(2 * 3600);
         let mut before = String::new();
-        for said in super::said().iter().take(3).rev() {
-            let went = match &said.went {
-                Ok(done) | Err(done) => done,
-            };
+        let list = super::said();
+        let new = |s: &&super::Said| {
+            s.at.elapsed() < RECENT
+                && since.is_none_or(|since| s.at > since + Duration::from_secs(1))
+        };
+        let list: Vec<_> = list.iter().filter(new).take(4).collect();
+        for said in list.into_iter().rev() {
+            let (Ok(went) | Err(went)) = &said.went;
             before.push_str(&format!(
                 "Earlier the person said «{}»: {went}\n",
                 said.words
             ));
         }
-        let mut told = format!("{before}The person says now: «{words}»");
+        before
+    }
+
+    fn work(mind: &mut assistant::Mind, words: &str) -> Result<String, String> {
+        let stopped = || state(|s| s.stop);
+        let gone = || t!("orders.no_claude").to_string();
+        let known = crate::brain::told();
+        let before = earlier(mind.used);
+        let mut told = format!("{known}{before}The person says now: «{words}»");
         let mut last = String::new();
         let shortcuts = crate::system::shortcuts();
+        // The app whose rules were told.
+        let mut ruled = None;
         // It asked to look at the window.
         let mut looks = false;
         for _ in 0..assistant::ROUNDS {
@@ -2323,10 +2641,13 @@ mod mac {
                 let list = switcher::entries(app).into_iter();
                 tabs.extend(list.filter(|e| matches!(e.target, Target::Tab { .. })));
             }
-            let page = read_all().filter(|_| !cfg!(test) || name(front).is_some());
-            let menus = touch::read_menus();
+            let private = front_is_private(Some(&tabs));
+            tabs.retain(|t| !crate::brain::is_private(&format!("{} {}", t.label, t.detail)));
+            let open = !private && (!cfg!(test) || name(front).is_some());
+            let page = open.then(read_all).flatten();
+            let menus = open.then(touch::read_menus).flatten();
             let writing = page.as_ref().and_then(Page::writing);
-            let picture = std::mem::take(&mut looks).then(crate::shot::look);
+            let picture = (std::mem::take(&mut looks) && !private).then(crate::shot::look);
             let picture = match picture {
                 Some(Ok(picture)) => Some(picture),
                 Some(Err(why)) => {
@@ -2335,6 +2656,18 @@ mod mac {
                 }
                 None => None,
             };
+            if private {
+                told.push_str(
+                    "\nWhat is in front is private: you cannot see it nor do anything in it. \
+                     Say so if the phrase is about it.",
+                );
+            }
+            if name(front) != ruled.as_deref() {
+                ruled = name(front).map(str::to_string);
+                if let Some(rules) = ruled.as_deref().and_then(crate::brain::rules_for) {
+                    told.push_str(&format!("\n{rules}"));
+                }
+            }
             let scene = Scene {
                 front: name(front).unwrap_or("Finder"),
                 open: apps.iter().map(|a| a.name.as_str()).collect(),
@@ -2362,6 +2695,7 @@ mod mac {
                 menus: menus.as_ref(),
                 tabs: &tabs,
                 front,
+                private,
                 written: writing.as_ref().map(|w| w.text.as_str()),
                 picture: picture.as_ref().map(|(_, size)| *size),
             };
@@ -2377,7 +2711,8 @@ mod mac {
                 ..Look::default()
             };
             let asked = Instant::now();
-            let answer = mind.answer(&text, data, &stopped);
+            let halted = || state(|s| s.stop);
+            let answer = mind.answer(&text, data, &halted);
             look.claude_ms = measure::since(asked);
             if let Some(answer) = &answer {
                 (look.tokens_in, look.tokens_out) = answer.tokens;
@@ -2399,18 +2734,50 @@ mod mac {
             let nothing = answer.steps.is_empty();
             told = String::from("Done. This is the window now; go on with the same phrase.");
             let did = Instant::now();
-            for step in answer.steps {
-                if stopped() {
-                    return Err(t!("orders.stopped").into());
-                }
-                looks |= step == Step::Look;
-                if let Err(why) = take(step, &seen) {
-                    if why == t!("orders.left") {
-                        return Err(why);
+            // It has to look again: a step failed, or something else was said.
+            let mut anew = false;
+            let patience = answer.steps.iter().map(patience).max().unwrap_or_default();
+            let shown = if answer.more && !private {
+                look_of()
+            } else {
+                0
+            };
+            let last_words = interrupted()?;
+            if let Some(words) = last_words {
+                (told, anew) = (words, true);
+            } else {
+                for step in answer.steps {
+                    if let Some(words) = interrupted()? {
+                        (told, anew) = (words, true);
+                        break;
                     }
-                    told = format!("A step failed, and the ones after it were not done: {why}");
-                    break;
+                    looks |= step == Step::Look;
+                    if let Some(text) = telling(&step, &seen) {
+                        show(Bar::Doing(text));
+                    }
+                    if let Step::Press(at, _) | Step::Type { at, .. } = &step {
+                        let frame = seen.page.and_then(|p| p.frame_of(*at));
+                        state(|s| s.mark = frame.map(|f| (f, Instant::now())));
+                        crate::pace::wake();
+                    }
+                    if let Err(why) = take(step, &seen) {
+                        if why == t!("orders.left") {
+                            // «No», or X to say something else instead.
+                            let Some(words) = corrected() else {
+                                return Err(why);
+                            };
+                            (told, anew) = (words, true);
+                            break;
+                        }
+                        told = format!("A step failed, and the ones after it were not done: {why}");
+                        anew = true;
+                        break;
+                    }
                 }
+            }
+            // Said while the last step was being done.
+            if let Some(words) = interrupted()? {
+                (told, anew) = (words, true);
             }
             measure::note(|e| {
                 let asked = waited(e).saturating_sub(before);
@@ -2418,14 +2785,17 @@ mod mac {
                     look.do_ms = measure::since(did).saturating_sub(asked);
                 }
             });
-            let failed = told.starts_with("A step");
-            if (!answer.more && !failed && !looks) || nothing {
+            if !anew && ((!answer.more && !looks) || nothing) {
                 break;
             }
-            if !answer.say.is_empty() {
+            if !answer.say.is_empty() && !anew {
                 show(Bar::Doing(answer.say));
             }
-            sleep(Duration::from_millis(700));
+            if private {
+                sleep(Duration::from_millis(600));
+            } else if answer.more {
+                settle(shown, patience);
+            }
         }
         if last.is_empty() {
             last = t!("orders.done").into();
@@ -2435,7 +2805,7 @@ mod mac {
 
     /// All the page if it is short; if not, what is in sight.
     fn read_all() -> Option<Page> {
-        const SHORT: usize = 260;
+        const SHORT: usize = 160;
         let all = touch::read_page(true)?;
         if all.things.len() <= 3 && in_browser() {
             // It is still building what it holds.
@@ -2454,6 +2824,8 @@ mod mac {
         menus: Option<&'a Page>,
         tabs: &'a [Entry],
         front: Option<i32>,
+        /// What is in front is not to be touched.
+        private: bool,
         written: Option<&'a str>,
         picture: Option<(u32, u32)>,
     }
@@ -2475,6 +2847,40 @@ mod mac {
             .ok_or_else(|| t!("orders.left").into())
     }
 
+    /// Before sending something. When you asked for exactly that, B has a moment to stop it.
+    fn sure_to_send(question: String) -> Result<(), String> {
+        const SEND: &str = "envia envialo enviala envialos enviale enviaselo enviaselos enviar manda \
+            mandalo mandala mandale mandaselo mandar publica publicalo publicala publicar responde \
+            respondele send publish post reply submit";
+        const SECONDS: u32 = 4;
+        let asked = state(|s| s.helps.clone()).unwrap_or_default();
+        let asked = arrange::words(&asked);
+        if !asked.iter().any(|w| arrange::has(SEND, w)) || asked.iter().any(|w| w == "no") {
+            return sure(question);
+        }
+        for left in (1..=SECONDS).rev() {
+            show(Bar::Soon(t!("orders.sends_in", seconds = left)));
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_secs(1) {
+                if state(|s| s.stop || s.hold || s.hand) {
+                    return Err(t!("orders.left").into());
+                }
+                sleep(Duration::from_millis(40));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a note is made of what you said, and not of what a page did.
+    fn is_yours(note: &str) -> bool {
+        let mut said = arrange::words(&state(|s| s.helps.clone()).unwrap_or_default());
+        for before in super::said().iter().take(4) {
+            said.extend(arrange::words(&before.words));
+        }
+        let words = arrange::words(note);
+        words.iter().any(|w| w.len() > 3 && said.contains(w))
+    }
+
     /// One step of Claude's, checked here: what it may do does not depend on what a page says.
     fn take(step: Step, seen: &Seen) -> Result<(), String> {
         let gone = || t!("orders.no_longer").to_string();
@@ -2487,7 +2893,16 @@ mod mac {
                 | Step::Open(_)
                 | Step::Wait
                 | Step::Look
+                | Step::Agent { .. }
+                | Step::Tell(..)
+                | Step::StopAgent(_)
+                | Step::Remember(..)
+                | Step::Forget(_)
+                | Step::Learn(_)
         );
+        if !free && seen.private {
+            return Err("what is in front is private".into());
+        }
         if !free && switcher::frontmost().map(|(pid, _)| pid) != seen.front {
             return Err(gone());
         }
@@ -2643,7 +3058,35 @@ mod mac {
             }
             Step::Look => Ok(()),
             Step::Wait => {
-                sleep(Duration::from_millis(1200));
+                sleep(Duration::from_millis(1000));
+                Ok(())
+            }
+            Step::Agent {
+                title,
+                task,
+                skills,
+            } => {
+                crate::brain::start(&title, &task, &skills);
+                Ok(())
+            }
+            Step::Tell(id, text) => crate::brain::tell(id, &text)
+                .then_some(())
+                .ok_or_else(|| "there is no such agent".into()),
+            Step::StopAgent(id) => {
+                crate::brain::stop(id);
+                Ok(())
+            }
+            Step::Remember(about, text) => {
+                let kept = is_yours(&text) && crate::brain::remember(about, &text);
+                kept.then_some(())
+                    .ok_or_else(|| "only what the person said, and no secrets, is kept".into())
+            }
+            Step::Forget(id) => {
+                crate::brain::forget(id);
+                Ok(())
+            }
+            Step::Learn(app) => {
+                crate::brain::learn(&app);
                 Ok(())
             }
         }
@@ -2651,8 +3094,8 @@ mod mac {
 
     /// Enter can send a message or run a command: only a search goes without asking.
     fn send(searches: bool) -> Result<(), String> {
-        if !searches && !confirm(t!("orders.ask_enter").into()) {
-            return Err(t!("orders.left").into());
+        if !searches {
+            sure_to_send(t!("orders.ask_enter").into())?;
         }
         press("return", &[]);
         Ok(())
@@ -2798,6 +3241,7 @@ pub fn sample(bar: Option<&str>) {
             .map(|(n, went)| Said {
                 words: words(n).into(),
                 went,
+                at: Instant::now(),
             })
             .collect();
     });
@@ -3083,6 +3527,10 @@ mod tests {
             ("Vuelve atrás", tab(Which::Back, None)),
             (
                 "Busca vuelos a Cartagena",
+                vec![Order::Seek(crate::arrange::words("vuelos a cartagena"))],
+            ),
+            (
+                "Busca vuelos a Cartagena en Google",
                 browse("https://www.google.com/search?q=vuelos+a+cartagena"),
             ),
             ("Busca la pestaña de GitHub", tab(about("github"), None)),
@@ -3267,6 +3715,40 @@ mod tests {
             hear(phrase).as_deref(),
             Ok([Order::Place(Wish::Steps(steps))]) if steps.len() == 2
         ));
+    }
+
+    #[test]
+    fn some_phrases_are_for_the_brain() {
+        let went = |text| for_brain(text, false);
+        let kept = went("Recuerda que mi emisora es Radio Prueba.");
+        assert!(matches!(kept, Some(Ok(_))));
+        let told = crate::brain::told();
+        assert!(told.contains("Mi emisora es Radio Prueba\n"), "{told}");
+        let secret = went("Recuerda que la clave es 1234");
+        assert!(matches!(secret, Some(Err(_))));
+        assert!(went("Aprende a usar Blender").is_none(), "Claude is off");
+        for other in ["Recuerda", "Recuérdame llamar a Ana", "Abre Spotify"] {
+            assert!(went(other).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn what_is_said_while_claude_works_is_for_what_it_does() {
+        let voice = Voice::now();
+        state(|s| (s.busy, s.helps) = (true, Some("Abre el segundo".into())));
+        clear();
+        assert!(state(|s| s.hold && !s.stop), "it waits for what you say");
+        super::hear("No, el otro".into(), false, true, voice);
+        let (hold, stop, added) = state(|s| (s.hold, s.stop, std::mem::take(&mut s.added)));
+        assert_eq!((hold, stop), (false, false));
+        assert_eq!(added, ["No, el otro"]);
+        super::hear("Para".into(), false, true, voice);
+        assert!(state(|s| s.stop));
+        by_hand();
+        assert!(state(|s| std::mem::take(&mut s.hand)));
+        state(|s| *s = State::default());
+        by_hand();
+        assert!(!state(|s| s.hand), "nobody else had the mouse");
     }
 
     #[test]

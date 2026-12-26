@@ -277,5 +277,8 @@
   "search": "Buscar",
   "hold_run": "Mantén: ejecutar",
   "tab_tv": "Tele",
-  "say_watch": "Di qué quieres ver"
+  "say_watch": "Di qué quieres ver",
+  "tab_brain": "Cerebro",
+  "say_agent": "Di qué necesitas",
+  "say_to_agent": "Dile algo al agente"
 }

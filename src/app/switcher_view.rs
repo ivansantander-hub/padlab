@@ -127,6 +127,10 @@ pub fn show_order(ctx: &egui::Context, bar: &crate::orders::Bar) {
             ];
             bottom_bar(ctx, what, t!("switcher_view.order_sure"), AMBER, &keys);
         }
+        Bar::Soon(what) => {
+            let keys = [("B", RED, t!("switcher_view.legend_cancel"))];
+            bottom_bar(ctx, what, t!("switcher_view.order_soon"), AMBER, &keys);
+        }
         Bar::Done(done) => bottom_bar(ctx, done, t!("switcher_view.order_done"), GREEN, &[]),
         Bar::Failed(why) => bottom_bar(ctx, why, t!("switcher_view.order_failed"), AMBER, &[]),
     }
@@ -381,6 +385,11 @@ pub fn show_jump(ctx: &egui::Context, on: bool, target: Option<crate::jump::Targ
     }) else {
         return;
     };
+    show_frame(ctx, t);
+}
+
+/// A frame around something on the screen.
+pub fn show_frame(ctx: &egui::Context, t: crate::jump::Target) {
     let margin = 5.0;
     #[expect(clippy::cast_possible_truncation, reason = "screen points fit in f32")]
     let (position, size) = (

@@ -86,7 +86,7 @@ Hold LT for a moment and its buttons are listed at the bottom of the screen. LT 
 the same in **Mouse only**.
 
 **X · Orders.** Y writes what you say; X does it: «open Spotify, minimize Edge and turn the volume up».
-All that can be said is in [Voice orders](voice.md) and in the «Voice» tab.
+All that can be said is in [Voice orders](voice.md) and in «Brain › Settings».
 
 **Y · Talk.** The same everywhere: Y starts and Y ends. PadLab opens `claude` in a terminal nobody
 sees (in its own empty folder, with nothing sent to it), holds Space there so Claude's own voice
@@ -167,7 +167,7 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
-| LT | From tab to tab: open sessions, history and [the TV](tv.md), when it is on |
+| LT | From tab to tab: open sessions, [the Brain](brain.md) when the assistant is on, history, and [the TV](tv.md) when it is on |
 | RT | Clicks on what the mouse is over (see [The mouse and the panels](#the-mouse-and-the-panels)) |
 | LT + RT | In a conversation: a screenshot |
 | LT + ← → | The panel at the left, in the middle or at the right |

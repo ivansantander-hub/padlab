@@ -808,6 +808,11 @@ pub(crate) mod mac {
             Some(frame.center())
         }
 
+        /// Where it is on the screen.
+        pub(crate) fn frame_of(&self, at: usize) -> Option<Target> {
+            self.frames.get(at).filter(|f| f.w > 0.0).copied()
+        }
+
         /// Puts the keyboard in a field.
         pub(crate) fn focus(&self, at: usize) -> bool {
             self.does(at, "AXScrollToVisible");

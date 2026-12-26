@@ -248,6 +248,13 @@ pub fn sites(about: &[String]) -> Option<Vec<&'static str>> {
     about.iter().map(|w| site(w).map(|(_, url)| *url)).collect()
 }
 
+/// Whether what to look for says where: «in Google», «on YouTube».
+pub fn names_place(what: &[String]) -> bool {
+    let places = "youtube google internet web";
+    let pair = |w: &[String]| matches!(w, [on, place] if has("en on in", on) && has(places, place));
+    what.len() > 2 && (pair(&what[..2]) || pair(&what[what.len() - 2..]))
+}
+
 /// The address that looks for something: in YouTube if it says so, or in Google.
 pub fn search(what: &[String]) -> String {
     let (mut what, mut youtube) = (what, false);

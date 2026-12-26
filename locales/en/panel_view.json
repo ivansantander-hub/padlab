@@ -277,5 +277,8 @@
   "search": "Search",
   "hold_run": "Hold: run",
   "tab_tv": "TV",
-  "say_watch": "Say what to watch"
+  "say_watch": "Say what to watch",
+  "tab_brain": "Brain",
+  "say_agent": "Say what you need",
+  "say_to_agent": "Say something to the agent"
 }

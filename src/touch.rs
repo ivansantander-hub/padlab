@@ -52,6 +52,27 @@ impl Thing {
             && words.iter().any(|w| crate::arrange::has(SERIOUS, w))
     }
 
+    /// It sends or publishes, and does nothing else that is serious.
+    pub fn only_sends(&self) -> bool {
+        const SENDS: &str = "enviar envia envie send submit publicar publica publish post postear";
+        let name = self.label.rsplit(MENU).next().unwrap_or_default();
+        let words = crate::arrange::words(name);
+        let sends = |w: &String| crate::arrange::has(SENDS, w);
+        let rest = words.iter().filter(|w| !sends(w)).cloned();
+        let rest = Self {
+            label: rest.collect::<Vec<_>>().join(" "),
+            ..self.clone()
+        };
+        self.is_serious() && words.iter().any(sends) && !rest.is_serious()
+    }
+
+    /// The search field of a page, and not the browser's own.
+    pub fn is_page_search(&self) -> bool {
+        let words = crate::arrange::words(&self.label);
+        let own = "direccion direcciones address url pestanas tabs favoritos";
+        self.is_search() && !words.iter().any(|w| crate::arrange::has(own, w))
+    }
+
     pub fn is_search(&self) -> bool {
         const SEARCH: &str = "busca buscar busqueda buscador search direccion address url";
         let words = crate::arrange::words(&self.label);
@@ -192,5 +213,32 @@ mod tests {
         if let Some(at) = best(&words(&about), &page.things) {
             println!("press {at}: {}", page.press(at));
         }
+    }
+
+    #[test]
+    fn sending_is_not_paying_nor_erasing() {
+        let button = |label: &str| Thing {
+            kind: Kind::Button,
+            label: label.into(),
+            value: String::new(),
+            title: false,
+        };
+        assert!(button("Enviar mensaje").only_sends());
+        for other in ["Enviar pago ahora paga", "Submit order", "Eliminar", "Hola"] {
+            assert!(!button(other).only_sends(), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_search_of_a_page_is_not_the_address_bar() {
+        let field = |label: &str| Thing {
+            kind: Kind::Field,
+            label: label.into(),
+            value: String::new(),
+            title: false,
+        };
+        assert!(field("Buscar en la tienda").is_page_search());
+        assert!(!field("Barra de direcciones y de búsqueda").is_page_search());
+        assert!(!field("Nombre").is_page_search());
     }
 }

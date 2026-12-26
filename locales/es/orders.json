@@ -82,5 +82,17 @@
   "ask_point": "¿Hacer clic en «{name}»?",
   "ask_keys": "¿Presionar {keys}?",
   "ask_open": "¿Abrir esta dirección larga de {host}?",
-  "ask_shortcut": "¿Ejecutar el atajo «{name}»?"
+  "ask_shortcut": "¿Ejecutar el atajo «{name}»?",
+  "remembered": "Lo recordaré",
+  "not_remembered": "Eso no lo guardo: parece una clave o un número privado.",
+  "learning": "Un agente está aprendiendo a usar {app}",
+  "go_on": "Tomaste el mouse. ¿Sigo?",
+  "sends_in": "Lo envío en {seconds} s",
+  "sought": "Buscado en esta página",
+  "does_tab": "Voy a «{name}»",
+  "does_open": "Abro {name}",
+  "does_press": "Clic en «{name}»",
+  "does_type": "Escribo en «{name}»",
+  "does_write": "Escribo",
+  "does_look": "Miro la ventana"
 }

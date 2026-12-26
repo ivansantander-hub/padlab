@@ -18,6 +18,7 @@ use crate::ui::{draw, widgets};
 const GUTTER: f32 = 16.0;
 
 mod activity_view;
+mod brain_view;
 mod chat_view;
 mod controller_view;
 mod glass;
@@ -46,7 +47,7 @@ enum Tab {
     Controller,
     Usage,
     Tv,
-    Voice,
+    Brain,
 }
 
 /// The main window's measures, those of the system's own apps.
@@ -74,7 +75,7 @@ const TABS: [Tab; 9] = [
     Tab::Controller,
     Tab::Usage,
     Tab::Tv,
-    Tab::Voice,
+    Tab::Brain,
 ];
 
 impl Tab {
@@ -89,7 +90,7 @@ impl Tab {
             Self::Controller => t!("app.tab_controller"),
             Self::Usage => t!("app.tab_usage"),
             Self::Tv => t!("app.tab_tv"),
-            Self::Voice => t!("app.tab_voice"),
+            Self::Brain => t!("app.tab_voice"),
         }
     }
 
@@ -104,7 +105,7 @@ impl Tab {
             Self::Controller => "keyboard",
             Self::Usage => "chart.bar",
             Self::Tv => "tv",
-            Self::Voice => "mic",
+            Self::Brain => "brain",
         }
     }
 }
@@ -253,6 +254,7 @@ struct TesterApp {
     demo: Option<Demo>,
     /// The TV's code, as it is typed.
     tv_code: String,
+    desk: brain_view::Desk,
     state: InputState,
     rumble: Rumble,
     capabilities: Capabilities,
@@ -435,7 +437,10 @@ impl TesterApp {
         if demo {
             crate::tv::sample();
             crate::orders::sample(None);
+            crate::brain::sample("panel");
         }
+        let part = std::env::args().find_map(|a| a.strip_prefix("--brain=").map(str::to_string));
+        let desk = brain_view::Desk::at(part.as_deref().unwrap_or_default());
         let demo = demo.then(|| Demo::new(&mut state));
         Self {
             gilrs,
@@ -500,6 +505,7 @@ impl TesterApp {
             pad_edit: pad_view::PadEdit::default(),
             usage_period: 0,
             tv_code: String::new(),
+            desk,
             app_names: std::collections::HashMap::new(),
             hooks_checked: None,
             #[cfg(target_os = "macos")]
@@ -851,10 +857,14 @@ impl TesterApp {
             TEXT,
         );
 
+        if self.tab == Tab::Brain {
+            let at = Pos2::new(title.right() + 24.0, rect.center().y - 16.0);
+            self.brain_parts(ui, Rect::from_min_size(at, Vec2::new(420.0, 32.0)));
+        }
         // Status, right aligned.
         let (score, checks) = health(&self.state);
         let right = Rect::from_min_max(
-            Pos2::new(title.right() + 20.0, rect.top()),
+            Pos2::new(title.right() + 470.0, rect.top()),
             Pos2::new(rect.right() - MARGIN, rect.bottom()),
         );
         ui.scope_builder(
@@ -1679,6 +1689,17 @@ impl eframe::App for TesterApp {
             .lock()
             .ok()
             .and_then(|mut s| s.claude.take());
+        let claude = claude.or_else(|| {
+            use crate::claude_hooks::Event;
+            crate::brain::buzz().then(|| {
+                let waits = crate::brain::view().count(crate::brain::State::Asks) > 0;
+                if waits {
+                    Event::NeedsInput
+                } else {
+                    Event::Done
+                }
+            })
+        });
         // A game's own vibration means something else: there the notice on the screen is enough.
         let game = self
             .controller
@@ -1794,7 +1815,7 @@ impl TesterApp {
                     Tab::Controller => self.controller_view(ui, area),
                     Tab::Usage => self.activity_view(ui, area),
                     Tab::Tv => self.tv_view(ui, area),
-                    Tab::Voice => self.voice_view(ui, area),
+                    Tab::Brain => self.brain_view(ui, area),
                 }
             });
         self.draw_toasts(ctx);
@@ -1845,7 +1866,19 @@ impl TesterApp {
             .ok()
             .and_then(|s| Some((s.dictation.clone()?, s.dictation_button, s.ordering)));
         let order = crate::orders::bar().filter(|_| dictation.is_none() && panel.is_none());
-        let anything = panel.is_some()
+        // What the brain says goes in the panel while it is open.
+        let over = panel.is_some() || picker.is_some() || dictation.is_some();
+        let card = crate::brain::card().filter(|_| !over && order.is_none());
+        let pointed = crate::orders::mark().filter(|_| !over);
+        if let Some(card) = &card {
+            brain_view::show_card(ctx, card);
+        }
+        if let Some(target) = pointed {
+            switcher_view::show_frame(ctx, target);
+        }
+        let anything = card.is_some()
+            || pointed.is_some()
+            || panel.is_some()
             || picker.is_some()
             || jump
             || capture.is_some()
@@ -1956,7 +1989,7 @@ pub fn run(demo: bool, tab: &str) -> Result<(), String> {
         "controller" | "mando" => Tab::Controller,
         "usage" | "uso" => Tab::Usage,
         "tv" => Tab::Tv,
-        "voice" => Tab::Voice,
+        "brain" | "voice" => Tab::Brain,
         _ => Tab::Live,
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/icon-256.png"))
