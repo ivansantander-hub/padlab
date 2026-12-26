@@ -31,6 +31,8 @@ pub enum Row {
     Sent,
     Send,
     Mirror,
+    /// Say where each window goes.
+    Windows,
     Pair,
     Other,
 }
@@ -52,6 +54,8 @@ pub enum Outcome {
     Leave,
     /// Listen for what to look for on YouTube.
     Listen,
+    /// Listen for where each window goes.
+    Arrange,
     Do(Command),
 }
 
@@ -73,7 +77,7 @@ pub fn rows(state: &State) -> Vec<Row> {
         rows.push(Row::Send);
     }
     if cfg!(target_os = "macos") {
-        rows.push(Row::Mirror);
+        rows.extend([Row::Mirror, Row::Windows]);
     }
     if state.paired {
         rows.push(Row::Pair);
@@ -129,6 +133,9 @@ impl Remote {
                 Outcome::Stay
             };
         };
+        if on(Control::Y) && matches!(row, Row::Mirror | Row::Windows) {
+            return Outcome::Arrange;
+        }
         if on(Control::Y) {
             return if state.paired {
                 Outcome::Listen
@@ -170,6 +177,7 @@ impl Remote {
                 Outcome::Do(Command::List(None))
             }
             Row::Mirror => Outcome::Do(Command::Mirror),
+            Row::Windows => Outcome::Arrange,
             Row::Pair => {
                 self.go(Page::Code);
                 self.digit = 0;
@@ -319,6 +327,8 @@ mod tests {
         );
     }
 
+    /// Elsewhere there is no such row.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_sides_choose_how_the_screen_is_shared_once_it_is() {
         let mut pad = Pad::new();
@@ -329,6 +339,17 @@ mod tests {
         let other = Outcome::Do(Command::Share { ahead: true });
         assert_eq!(press(&mut pad), other);
         assert_eq!(pad.press(Control::A), Outcome::Do(Command::Mirror));
+    }
+
+    #[test]
+    fn y_moves_windows_on_the_rows_of_the_screen() {
+        let mut pad = Pad::new();
+        for row in [Row::Mirror, Row::Windows] {
+            if rows(&pad.state).contains(&row) {
+                assert_eq!(pad.at(row).press(Control::Y), Outcome::Arrange);
+            }
+        }
+        assert_eq!(pad.at(Row::Volume).press(Control::Y), Outcome::Listen);
     }
 
     #[test]

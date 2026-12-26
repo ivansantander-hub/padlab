@@ -1,0 +1,18 @@
+{
+  "unclear": "I did not get what to move: “{said}”",
+  "no_tv": "There is no other screen. Show the Mac's on the TV first.",
+  "no_permission": "Moving windows needs the Accessibility permission.",
+  "no_window": "{app} has no open windows.",
+  "no_front": "There is no window in front.",
+  "stuck": "It could not be moved: {app}",
+  "only_mac": "Moving windows only works on a Mac.",
+  "swapped": "Windows swapped",
+  "everything": "Everything",
+  "rest": "The rest",
+  "on_tv": "TV",
+  "on_computer": "Mac",
+  "fill": "whole screen",
+  "left": "left",
+  "right": "right",
+  "full": "full screen"
+}

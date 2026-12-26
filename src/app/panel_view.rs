@@ -236,7 +236,10 @@ fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
             list.min.y += STATUS;
         }
         draw_chat(ui, &painter, list, screen, chat, board);
-    } else if matches!(screen.purpose(), Some(Purpose::Search | Purpose::Watch)) {
+    } else if matches!(
+        screen.purpose(),
+        Some(Purpose::Search | Purpose::Watch | Purpose::Arrange)
+    ) {
         let blocks = voice_blocks(&painter, screen, list.width() - 28.0);
         stack(
             &painter,
@@ -1937,6 +1940,7 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
     let what = screen.purpose().map(|p| match p {
         Purpose::Search => t!("panel_view.say_search"),
         Purpose::Watch => t!("panel_view.say_watch"),
+        Purpose::Arrange => t!("panel_view.say_windows"),
         Purpose::After("/btw", _) => t!("panel_view.say_aside"),
         Purpose::After("/rename", _) => t!("panel_view.say_name"),
         Purpose::After(..) => t!("panel_view.say_task"),
@@ -2043,11 +2047,10 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         let phase = voice.talk.view().phase;
         match phase {
             Phase::Listening | Phase::Ready => {
-                let search = matches!(screen.purpose(), Some(Purpose::Search | Purpose::Watch));
-                let label = if search {
-                    t!("panel_view.search")
-                } else {
-                    t!("panel_view.send")
+                let label = match screen.purpose() {
+                    Some(Purpose::Search | Purpose::Watch) => t!("panel_view.search"),
+                    Some(Purpose::Arrange) => t!("panel_view.move_them"),
+                    _ => t!("panel_view.send"),
                 };
                 items.push(("A", GREEN, label));
             }

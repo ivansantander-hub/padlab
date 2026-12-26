@@ -38,7 +38,7 @@ impl Shared {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{now, share};
+pub use mac::{frames, now, share};
 
 #[cfg(not(target_os = "macos"))]
 pub fn now() -> Option<Shared> {
@@ -56,7 +56,11 @@ mod mac {
 
     use objc2_foundation::NSRect;
 
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
     use super::Shared;
+    use crate::arrange::Frame;
 
     type Changes = *mut c_void;
 
@@ -80,15 +84,22 @@ mod mac {
     /// Until the session ends.
     const FOR_SESSION: u32 = 1;
 
+    /// Each screen may have a menu bar of its own, which AppKit only counts on the main one.
+    const MENU_BAR: f64 = 30.0;
+
+    fn online() -> Option<Vec<u32>> {
+        let (mut list, mut count) = ([0_u32; 16], 0_u32);
+        // SAFETY: the list has room for the 16 it asks for.
+        let told = unsafe { CGGetOnlineDisplayList(16, list.as_mut_ptr(), &mut count) };
+        let count = usize::try_from(count).ok()?.min(16);
+        (told == 0).then(|| list[..count].to_vec())
+    }
+
     /// The computer's screen and the TV.
     fn both() -> Option<(u32, u32)> {
-        let (mut list, mut count) = ([0_u32; 16], 0_u32);
-        // SAFETY: the list has room for the 16 it asks for, and the other calls are plain queries.
+        let list = online()?;
+        // SAFETY: plain queries.
         unsafe {
-            if CGGetOnlineDisplayList(16, list.as_mut_ptr(), &mut count) != 0 {
-                return None;
-            }
-            let list = &list[..usize::try_from(count).ok()?.min(16)];
             let tv = *list
                 .iter()
                 .find(|d| CGDisplayVendorNumber(**d) == AIRPLAY)?;
@@ -112,6 +123,67 @@ mod mac {
                 Shared::More
             })
         }
+    }
+
+    /// What the menu bar and the Dock leave free on the computer's screen, and on the other one when
+    /// it is one more: the TV, or a monitor.
+    pub fn frames() -> Option<(Frame, Option<Frame>)> {
+        let free = |id: u32| {
+            // SAFETY: a plain query. It is up to date right after a change; AppKit may not be.
+            let all = unsafe { CGDisplayBounds(id) };
+            let [left, top, right, bottom] = taken(id).unwrap_or([0.0, MENU_BAR, 0.0, 0.0]);
+            Frame {
+                x: all.origin.x + left,
+                y: all.origin.y + top,
+                w: all.size.width - left - right,
+                h: all.size.height - top - bottom,
+            }
+        };
+        let (ours, tv) = both().or_else(monitor)?;
+        // SAFETY: plain queries.
+        let mirrored = unsafe { CGDisplayMirrorsDisplay(ours) + CGDisplayMirrorsDisplay(tv) != 0 };
+        Some((free(ours), (ours != tv && !mirrored).then(|| free(tv))))
+    }
+
+    /// Without AirPlay: the computer's screen and another one, or the same twice.
+    fn monitor() -> Option<(u32, u32)> {
+        let list = online()?;
+        // SAFETY: a plain query.
+        let built_in = |d: &&u32| unsafe { CGDisplayIsBuiltin(**d) != 0 };
+        let ours = *list.iter().find(built_in).or_else(|| list.first())?;
+        Some((ours, *list.iter().find(|d| **d != ours).unwrap_or(&ours)))
+    }
+
+    /// What the menu bar and the Dock take at each edge: left, top, right and bottom.
+    fn taken(id: u32) -> Option<[f64; 4]> {
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: documented NSScreen selectors, which only read; pointers checked.
+            unsafe {
+                let list: *mut AnyObject = msg_send![class!(NSScreen), screens];
+                let list = list.as_ref()?;
+                let count: usize = msg_send![list, count];
+                for i in 0..count {
+                    let screen: *mut AnyObject = msg_send![list, objectAtIndex: i];
+                    let screen = screen.as_ref()?;
+                    let about: *mut AnyObject = msg_send![screen, deviceDescription];
+                    let key = objc2_foundation::NSString::from_str("NSScreenNumber");
+                    let number: *mut AnyObject = msg_send![about.as_ref()?, objectForKey: &*key];
+                    let number: u32 = msg_send![number.as_ref()?, unsignedIntValue];
+                    if number != id {
+                        continue;
+                    }
+                    let all: NSRect = msg_send![screen, frame];
+                    let free: NSRect = msg_send![screen, visibleFrame];
+                    // AppKit counts from the bottom.
+                    let left = free.origin.x - all.origin.x;
+                    let bottom = free.origin.y - all.origin.y;
+                    let right = all.size.width - free.size.width - left;
+                    let top = all.size.height - free.size.height - bottom;
+                    return Some([left, top.max(MENU_BAR), right, bottom]);
+                }
+                None
+            }
+        })
     }
 
     fn change(with: impl FnOnce(Changes) -> bool) -> bool {

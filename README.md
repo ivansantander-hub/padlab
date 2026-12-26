@@ -29,7 +29,7 @@ switcher, jump-to-click and Claude Code voice.
 | 📳 **Rumble** | Eight patterns with live waveforms, motor and strength selection, triggers driving the motors. |
 | 🩺 **Diagnosis** | A guided test, one step at a time, ending in a verdict and a Markdown report. |
 | 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, a panel to approve and answer every Claude Code session, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
-| 📺 **TV control** | Off until you turn it on. The volume, Netflix and Prime Video, YouTube by voice, and your own videos, photos and music on the TV, all with the pad. |
+| 📺 **TV control** | Off until you turn it on. The volume, Netflix and Prime Video, YouTube by voice, your own videos, photos and music, and your windows moved between the Mac and the TV by voice, all with the pad. |
 | 📊 **Usage** | How much of your day goes through keyboard, trackpad, mouse, pad and voice — counts only, never keys. |
 
 <p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="820"><br><sub>Claude panel · every session and its conversation, answered from the couch</sub></p>
