@@ -15,7 +15,7 @@ LB twice opens the panel and LT goes to the TV; RT comes back.
 | ↑ ↓ | Choose a row |
 | ← → | Volume. On YouTube, the previous and the next video; on a file you sent, 30 seconds back and ahead |
 | A | Does the row: pause or go on, open or close an app, choose a file… |
-| Y | Say what to watch: the videos YouTube finds show up, and A puts one on the TV. On the rows of the Mac's screen, say which window goes where |
+| Y | Say what to watch: the videos YouTube finds show up, and A puts one on the TV |
 | X | Takes off what you sent |
 | B | Back |
 
@@ -38,24 +38,8 @@ LB twice opens the panel and LT goes to the TV; RT comes back.
   With it there, the sides change how it is shared, a moment after you stop at one: mirrored at the TV's
   size, mirrored at the Mac's, extended (the TV is one more screen, at the right of the Mac's), or
   extended with the TV as the main one, with the menu bar, the Dock and PadLab's panel. PadLab uses the
-  last one again the next time.
-- **Windows by voice.** Say what goes on each screen, in Spanish or in English, and A moves it. PadLab
-  understands the phrase on the Mac, by itself; Claude only writes down what you say. For example:
-
-  | Say | What it does |
-  |---|---|
-  | «Edge on the TV and Brave on the Mac» | Each one takes its whole screen; one that is there already stays as it is |
-  | «Edge and Brave on the TV» | Side by side |
-  | «Edge on the left», «… on the right», «… full screen», «take Edge out of full screen» | How it is seen, on the screen it is on or on the one you say |
-  | «This window to the TV» | The one in front |
-  | «All the windows of Edge to the TV» | All of them; otherwise, the last one you used |
-  | «Edge on the TV and everything else on the Mac», «everything to the Mac» | Keep the part of the screen they take |
-  | «Swap the windows» | What is on each screen goes to the other |
-
-  An app that is closed opens first. If the screen was mirrored, it becomes extended: mirrored there is
-  no other place to go. It also works with a monitor instead of the TV. It needs the Accessibility
-  permission, and some apps do not take any size. What is not clear moves nothing, and the panel shows
-  what it heard.
+  last one again the next time. Windows go from one screen to the other by voice, with X:
+  [Voice orders](voice.md).
 
 What TVs do not allow over the network is not offered: turning on or off, the arrows of the remote, the
 HDMI input and mute. Tried with a Hisense with VIDAA; others with DIAL and DLNA should do the same.
@@ -71,6 +55,6 @@ linked YouTubes: with one of those anyone could play videos on your TV.
 
 ## Checking it
 
-`padlab --panel=tv` (`tv-screen`, `tv-found`, `tv-files`, `tv-code`, `windows`) and `padlab --demo --tab=tv` show it with
+`padlab --panel=tv` (`tv-found`, `tv-files`, `tv-code`) and `padlab --demo --tab=tv` show it with
 samples. `cargo test -- --ignored finds_` looks for the TVs of your network, only reading them, and
-searches YouTube. `PADLAB_SAY="Notes on the TV" cargo test -- --ignored moves_real_windows` moves windows.
+searches YouTube.

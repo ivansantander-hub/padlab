@@ -872,6 +872,16 @@ pub(crate) mod mac {
             }
         }
 
+        pub(crate) fn minimize(&self) -> bool {
+            set_bool(self.0.0, "AXMinimized", true) == 0
+        }
+
+        /// With its close button, so it can offer to save.
+        pub(crate) fn close(&self) -> bool {
+            let button = attribute(self.0.0, "AXCloseButton");
+            button.is_some_and(|b| perform(b.0, "AXPress") == 0)
+        }
+
         /// Above the other windows of its app.
         pub(crate) fn raise(&self) {
             perform(self.0.0, "AXRaise");
@@ -1232,7 +1242,9 @@ pub(crate) mod mac {
             .into_iter()
             .filter(|w| {
                 let role = string_attribute(w.0, "AXSubrole");
-                role.is_empty() || role == "AXStandardWindow"
+                // In the Dock, a window says it is a dialog.
+                let docked = role == "AXDialog" && bool_attribute(w.0, "AXMinimized");
+                role.is_empty() || role == "AXStandardWindow" || docked
             })
             .collect()
     }
@@ -1495,6 +1507,13 @@ return out"#
         } else {
             Err(t!("switcher.activate_refused").into())
         }
+    }
+
+    /// Hides an app, as ⌘H does, or shows it again.
+    pub(crate) fn hide(pid: i32, on: bool) -> bool {
+        // SAFETY: creates the app element (+1, released by `Cf`).
+        let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
+        set_bool(app.0, "AXHidden", on) == 0
     }
 
     /// Whether the app with this pid is still open.

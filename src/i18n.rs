@@ -141,6 +141,8 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "commands",
     "shot",
     "arrange",
+    "orders",
+    "voice_view",
     "tv",
     "tv_view",
 );

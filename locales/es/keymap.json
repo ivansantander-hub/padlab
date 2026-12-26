@@ -28,7 +28,7 @@
   "label_click_drag": "Clic (mantén para arrastrar)",
   "label_jump_mode": "Modo salto: la cruceta salta entre botones y enlaces",
   "label_paste": "Pegar",
-  "label_voice_control": "Órdenes por voz (Control por voz)",
+  "label_voice_control": "Control por voz de macOS",
   "label_copy": "Copiar",
   "label_ctrl_c_cancel": "Ctrl+C · cancelar",
   "label_approve_option_1": "1 · aprobar (opción 1)",
@@ -51,5 +51,7 @@
   "key_end": "Fin",
   "label_erase_word": "Borrar palabra (mantén: seguir borrando)",
   "kind_screenshot": "Capturar pantalla",
-  "label_screenshot": "Capturar"
+  "label_screenshot": "Capturar",
+  "kind_order": "Orden por voz para el Mac",
+  "label_voice_order": "Orden por voz"
 }

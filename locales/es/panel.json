@@ -31,6 +31,5 @@
   "sample_task": "Revisa si las pruebas pasaron",
   "sample_task_when": "Every day at 7:03 AM",
   "sample_aside": "¿Qué diferencia hay entre una sesión y un token?",
-  "voice_needs_claude": "La voz necesita Claude Code instalado.",
-  "sample_windows": "Edge a la tele y Brave en el Mac"
+  "voice_needs_claude": "La voz necesita Claude Code instalado."
 }

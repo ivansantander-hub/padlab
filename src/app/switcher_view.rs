@@ -16,7 +16,7 @@ use crate::switcher::{AppInfo, Entry, EntryKind, ICON, Picker, Target};
 use crate::ui::glyphs;
 use crate::ui::symbols::symbol;
 use crate::ui::theme::{
-    self, AMBER, BLUE, BORDER, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
+    self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
 /// Room around the card for its shadow (the window is transparent).
@@ -88,7 +88,12 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
 const DICTATED_LINES: f32 = 5.0;
 
 /// What Claude hears while you dictate in any app.
-pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View, button: &'static str) {
+pub fn show_dictation(
+    ctx: &egui::Context,
+    view: &crate::talk::View,
+    button: &'static str,
+    order: bool,
+) {
     use crate::talk::Phase;
 
     let (label, color) = match view.phase {
@@ -96,12 +101,52 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View, button: &'s
         Phase::Opening | Phase::Trust => (t!("switcher_view.dictation_opening"), MUTED),
         _ => (t!("switcher_view.dictation_writing"), AMBER),
     };
-    let text = ctx.fonts_mut(|f| f.layout(view.text.clone(), theme::semibold(16.0), TEXT, 640.0));
+    let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
+    if order {
+        let does = (button, BLUE, t!("switcher_view.order_do"));
+        bottom_bar(ctx, &view.text, label, color, &[does, cancel]);
+    } else {
+        let keys = [
+            ("A", GREEN, t!("switcher_view.dictation_send")),
+            (button, AMBER, t!("switcher_view.dictation_insert")),
+            cancel,
+        ];
+        bottom_bar(ctx, &view.text, label, color, &keys);
+    }
+}
+
+/// What became of an order.
+pub fn show_order(ctx: &egui::Context, bar: &crate::orders::Bar) {
+    use crate::orders::Bar;
+
+    match bar {
+        Bar::Doing(said) => bottom_bar(ctx, said, t!("switcher_view.order_doing"), CYAN, &[]),
+        Bar::Asks(what) => {
+            let keys = [
+                ("A", GREEN, t!("switcher_view.order_yes")),
+                ("B", RED, t!("switcher_view.legend_cancel")),
+            ];
+            bottom_bar(ctx, what, t!("switcher_view.order_sure"), AMBER, &keys);
+        }
+        Bar::Done(done) => bottom_bar(ctx, done, t!("switcher_view.order_done"), GREEN, &[]),
+        Bar::Failed(why) => bottom_bar(ctx, why, t!("switcher_view.order_failed"), AMBER, &[]),
+    }
+}
+
+/// A text at the bottom of the screen, with a line below that says how it goes.
+fn bottom_bar(
+    ctx: &egui::Context,
+    text: &str,
+    label: &str,
+    color: Color32,
+    keys: &[(&'static str, Color32, &str)],
+) {
+    let text = ctx.fonts_mut(|f| f.layout(text.to_string(), theme::semibold(16.0), TEXT, 640.0));
     let line = 21.0;
     let seen = text.size().y.min(DICTATED_LINES * line);
     let size = Vec2::new(
         680.0,
-        58.0 + if view.text.is_empty() {
+        58.0 + if text.text().is_empty() {
             0.0
         } else {
             seen + 12.0
@@ -139,17 +184,10 @@ pub fn show_dictation(ctx: &egui::Context, view: &crate::talk::View, button: &'s
                         theme::semibold(14.0),
                         color,
                     );
-                    let keys =
-                        Rect::from_min_max(Pos2::new(foot.max.x - 460.0, foot.min.y), foot.max);
-                    legend(
-                        &painter,
-                        keys,
-                        &[
-                            ("A", GREEN, t!("switcher_view.dictation_send")),
-                            (button, AMBER, t!("switcher_view.dictation_insert")),
-                            ("B", RED, t!("switcher_view.legend_cancel")),
-                        ],
-                    );
+                    let wide = 154.0 * keys.len() as f32;
+                    let right =
+                        Rect::from_min_max(Pos2::new(foot.max.x - wide, foot.min.y), foot.max);
+                    legend(&painter, right, keys);
                 });
         },
     );

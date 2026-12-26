@@ -55,16 +55,17 @@ pub fn voice(on: bool) {
     std::thread::spawn(move || apply(on));
 }
 
+static TURN: Mutex<()> = Mutex::new(());
+
 /// What [`voice`] does, on the calling thread. Returns what it did.
 pub fn apply(on: bool) -> &'static str {
     // Asking for the player takes a moment: a voice that is over at once waits for its pause.
-    static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock();
     if on {
         if !mac::media_playing() || mac::player() != Some(true) {
             return "nothing playing";
         }
-        mac::play_pause();
+        mac::press(mac::PLAY);
         if let Ok(mut paused) = PAUSED.lock() {
             *paused = Some(Instant::now());
         }
@@ -82,8 +83,55 @@ pub fn apply(on: bool) -> &'static str {
             Some(true) if since.elapsed() > SETTLE => return "already playing again",
             Some(_) => {}
         }
-        mac::play_pause();
+        mac::press(mac::PLAY);
         "resumed"
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Track {
+    Pause,
+    Play,
+    Next,
+    Previous,
+}
+
+/// Does it with what plays. The voice that asked for it had paused it: after a pause it stays so.
+/// Returns false when there is nothing to do it with.
+pub fn track(order: Track) -> bool {
+    let ours = if order == Track::Pause {
+        let _turn = TURN.lock();
+        PAUSED.lock().ok().and_then(|mut p| p.take()).is_some()
+    } else {
+        apply(false) == "resumed"
+    };
+    match order {
+        Track::Pause | Track::Play if ours => true,
+        Track::Pause => {
+            let plays = mac::player() == Some(true);
+            if plays {
+                mac::press(mac::PLAY);
+            }
+            plays
+        }
+        Track::Play => {
+            // Without a player macOS opens Music, which is what was asked for.
+            if mac::player() != Some(true) {
+                mac::press(mac::PLAY);
+            }
+            true
+        }
+        Track::Next | Track::Previous => {
+            let there = ours || mac::player().is_some();
+            if there {
+                mac::press(if order == Track::Next {
+                    mac::NEXT
+                } else {
+                    mac::PREVIOUS
+                });
+            }
+            there
+        }
     }
 }
 
@@ -269,14 +317,18 @@ mod mac {
         super::answer(&String::from_utf8_lossy(&said.stdout))
     }
 
-    /// Presses and releases the media play/pause key (NX_KEYTYPE_PLAY).
-    pub fn play_pause() {
-        const PLAY: isize = 16;
+    /// The media keys: `NX_KEYTYPE_PLAY` and the ones beside it.
+    pub const PLAY: isize = 16;
+    pub const NEXT: isize = 17;
+    pub const PREVIOUS: isize = 18;
+
+    /// Presses and releases a media key.
+    pub fn press(key: isize) {
         const SYSTEM_DEFINED: usize = 14;
         const MEDIA_KEY: i16 = 8;
         for down in [true, false] {
             let flags: usize = if down { 0xa00 } else { 0xb00 };
-            let data1: isize = (PLAY << 16) | (if down { 0xa } else { 0xb } << 8);
+            let data1: isize = (key << 16) | (if down { 0xa } else { 0xb } << 8);
             autoreleasepool(|_| {
                 // SAFETY: documented NSEvent / CGEvent calls; pointers checked.
                 unsafe {
@@ -314,7 +366,10 @@ mod mac {
     pub fn media_playing() -> bool {
         false
     }
-    pub fn play_pause() {}
+    pub const PLAY: isize = 16;
+    pub const NEXT: isize = 17;
+    pub const PREVIOUS: isize = 18;
+    pub fn press(_key: isize) {}
     pub fn player() -> Option<bool> {
         None
     }

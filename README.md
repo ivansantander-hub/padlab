@@ -29,7 +29,7 @@ switcher, jump-to-click and Claude Code voice.
 | 📳 **Rumble** | Eight patterns with live waveforms, motor and strength selection, triggers driving the motors. |
 | 🩺 **Diagnosis** | A guided test, one step at a time, ending in a verdict and a Markdown report. |
 | 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, a panel to approve and answer every Claude Code session, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
-| 📺 **TV control** | Off until you turn it on. The volume, Netflix and Prime Video, YouTube by voice, your own videos, photos and music, and your windows moved between the Mac and the TV by voice, all with the pad. |
+| 📺 **TV control** | Off until you turn it on. The volume, Netflix and Prime Video, YouTube by voice, and your own videos, photos and music on the TV, all with the pad. |
 | 📊 **Usage** | How much of your day goes through keyboard, trackpad, mouse, pad and voice — counts only, never keys. |
 
 <p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="820"><br><sub>Claude panel · every session and its conversation, answered from the couch</sub></p>
@@ -51,6 +51,7 @@ switcher, jump-to-click and Claude Code voice.
 |---|---|
 | **A / B** | Enter / Esc |
 | **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
+| **X** | Voice orders for the Mac: open, close, minimize or move windows to the TV, volume, music, screenshot; X again does it |
 | **X twice** | In Orca, removes the selected Claude Code session |
 | **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |
@@ -63,7 +64,7 @@ switcher, jump-to-click and Claude Code voice.
 
 Every button is editable in the app and saved as readable JSON. Full guide:
 **[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)** ·
-the TV: **[docs/tv.md](docs/tv.md)**.
+the TV: **[docs/tv.md](docs/tv.md)** · voice orders: **[docs/voice.md](docs/voice.md)**.
 
 Not an Xbox pad? The buttons on the screen follow the one you hold (PlayStation, Nintendo, retro
 pads…) or the names, colors and pictures you give them, and what it lacks is done by holding another
@@ -96,7 +97,7 @@ Requires macOS. Input goes through gilrs (IOKit HID), rumble through Core Haptic
 The code stays portable and CI builds and tests it on Windows and Linux too, but the app has not
 been tried on those systems. There, the tester (live, precision, rumble, diagnosis) and the basic
 controller mode (keys, mouse, scroll through enigo; on Linux, X11) should work; the switcher, jump
-mode, dictation, pausing media, the usage tab and the menu bar are macOS only. Linux needs
+mode, dictation, voice orders, pausing media, the usage tab and the menu bar are macOS only. Linux needs
 `libudev-dev` plus the usual X11/Wayland and GL development packages.
 
 </details>

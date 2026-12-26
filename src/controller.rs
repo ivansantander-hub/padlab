@@ -43,6 +43,8 @@ pub struct Config {
     pub dictation_language: String,
     /// Control the TV from the panel.
     pub tv: bool,
+    /// Orders for the Mac, said with X.
+    pub voice_orders: bool,
 }
 
 impl Default for Config {
@@ -59,6 +61,7 @@ impl Default for Config {
             claude_dictation: true,
             dictation_language: String::new(),
             tv: false,
+            voice_orders: true,
         }
     }
 }
@@ -117,6 +120,9 @@ impl Config {
             if let Some(language) = v["dictation_language"].as_str() {
                 config.dictation_language = language.to_string();
             }
+            if let Some(on) = v["voice_orders"].as_bool() {
+                config.voice_orders = on;
+            }
             if let Some(on) = v["tv"].as_bool() {
                 config.tv = on;
             }
@@ -140,6 +146,7 @@ impl Config {
             "enabled": self.enabled,
             "profile": self.profile,
             "tv": self.tv,
+            "voice_orders": self.voice_orders,
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -166,6 +173,8 @@ pub struct Status {
     pub dictation: Option<crate::talk::View>,
     /// The button that started it, which also ends it.
     pub dictation_button: &'static str,
+    /// It is an order for the Mac, not a text.
+    pub ordering: bool,
     /// Claude voice is listening (Space is being held by the pad).
     pub voice: bool,
     /// Voice just started or stopped; the UI confirms it with a rumble.
@@ -339,6 +348,22 @@ impl Controller {
             s.dictation = Some(view);
             s.dictation_button = "Y";
         });
+    }
+
+    /// Shows the bar of the orders without the pad (`--order=listening|asks|done|failed`).
+    pub fn preview_order(&self, bar: &str) {
+        crate::orders::sample(Some(bar));
+        if bar == "listening" {
+            let view = crate::talk::View {
+                phase: crate::talk::Phase::Listening,
+                text: t!("orders.example_many").into(),
+            };
+            report(&self.status, |s| {
+                s.dictation = Some(view);
+                s.dictation_button = "X";
+                s.ordering = true;
+            });
+        }
     }
 
     /// Shows the choice of what to capture, or what LT does, without the pad (`--capture` and
@@ -695,6 +720,8 @@ fn perform(enigo: &mut Enigo, act: &Act, direction: Direction) -> Result<(), Str
         }
         Act::Dictation => return dictation(enigo),
         Act::VoiceControl => return voice_control(enigo),
+        // Handled by the run loop too.
+        Act::Order => Ok(()),
         Act::VoiceToggle => Ok(()), // handled by the run loop, which owns the held state
     };
     result.map_err(|e| e.to_string())
@@ -1999,6 +2026,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut capturing: Option<crate::panel::Selection> = None;
     let mut rt_armed = false;
     let mut dictating: Option<crate::dictation::Dictation> = None;
+    // What is being said is an order for the Mac.
+    let mut ordering = false;
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -2174,6 +2203,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if dictating.take().is_some() {
                 dictation_over(status, cfg.pause_media);
             }
+            if crate::orders::asks() {
+                crate::orders::clear();
+            }
+            x_tap = None;
             send_at = None;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
@@ -2253,6 +2286,20 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
 
+        // An order that closes several things waits for a yes.
+        if !panel_open && !picker_open && dictating.is_none() && crate::orders::asks() {
+            let on = |control: Control| pressed.contains(&control);
+            if on(Control::A) || on(Control::B) {
+                crate::orders::answer(on(Control::A));
+                pressed.retain(|c| !matches!(c, Control::A | Control::B));
+            }
+        }
+        for act in crate::orders::keys() {
+            if let Err(error) = perform(e, &act, Direction::Press) {
+                report(status, |s| s.error = Some(error));
+            }
+        }
+
         // While Claude writes down what you say, its buttons are taken; the rest works as always.
         if let Some(d) = &mut dictating {
             use crate::dictation::{Outcome, Wish};
@@ -2260,7 +2307,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if !panel_open && !picker_open {
                 let ends = |c: &Control| {
                     let action = profile.action(*c, layer);
-                    action.is_some_and(|b| b.act == Act::Dictation)
+                    action.is_some_and(|b| {
+                        if ordering {
+                            b.act == Act::Order
+                        } else {
+                            b.act == Act::Dictation
+                        }
+                    })
                 };
                 let enters = |c: &Control| {
                     let action = profile.action(*c, layer);
@@ -2280,7 +2333,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
                 let speaks = |c: &Control| {
                     let action = profile.action(*c, layer);
-                    action.is_some_and(|b| b.act == Act::VoiceToggle)
+                    action.is_some_and(|b| {
+                        matches!(b.act, Act::VoiceToggle | Act::Dictation | Act::Order)
+                    })
                 };
                 pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c) && !enters(c));
             }
@@ -2298,8 +2353,31 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             });
             if outcome != Outcome::Going {
                 dictating = None;
-                dictation_over(status, cfg.pause_media);
+                let order = std::mem::take(&mut ordering);
+                let heard = order && matches!(outcome, Outcome::Write { .. });
+                // The order itself lets the music go on.
+                dictation_over(status, cfg.pause_media && !heard);
                 let said = match outcome {
+                    // Half an order is not done.
+                    Outcome::Write { text, cut: true } if order => {
+                        if cfg.pause_media {
+                            crate::media::voice(false);
+                        }
+                        crate::orders::fail(&text, t!("orders.cut").into());
+                        None
+                    }
+                    Outcome::Write { text, .. } if order => {
+                        crate::orders::hear(text, cfg.pause_media);
+                        None
+                    }
+                    Outcome::Silent if order => {
+                        crate::orders::fail("", t!("orders.silent").into());
+                        None
+                    }
+                    Outcome::Failed if order => {
+                        crate::orders::fail("", t!("orders.no_voice").into());
+                        None
+                    }
                     Outcome::Write { text, cut } => match insert(e, &text) {
                         // Half a message is not sent.
                         Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
@@ -2791,17 +2869,35 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     && direction == Direction::Press
                     // The same button ends the one macOS is taking instead.
                     && !crate::activity::macos_dictates();
-                // Claude is already listening, in its terminal.
-                if claude && voice_next.is_some() {
+                let order = act == Act::Order && direction == Direction::Press;
+                if act == Act::Order && !(order && cfg.voice_orders) {
                     return;
                 }
-                if claude && dictating.is_none() {
-                    dictating = crate::dictation::Dictation::start(&cfg.dictation_language);
+                if order && !cfg!(target_os = "macos") {
+                    crate::orders::fail("", t!("orders.only_mac").into());
+                    return;
                 }
-                let claude = claude && dictating.is_some();
+                // Claude is already listening, in its terminal.
+                if (claude || order) && voice_next.is_some() {
+                    return;
+                }
+                if (claude || order) && dictating.is_none() {
+                    dictating = crate::dictation::Dictation::start(&cfg.dictation_language);
+                    ordering = order && dictating.is_some();
+                    if order {
+                        crate::orders::clear();
+                    }
+                }
+                if order && dictating.is_none() {
+                    crate::orders::fail("", t!("orders.no_voice").into());
+                    return;
+                }
+                let claude = (claude || order) && dictating.is_some();
                 if claude {
                     sends = false;
-                    report(status, |s| s.dictation_button = control.token());
+                    report(status, |s| {
+                        (s.dictation_button, s.ordering) = (control.token(), ordering);
+                    });
                     if cfg.pause_media {
                         crate::media::voice(true);
                     }
@@ -2838,8 +2934,17 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             lb_tap = None;
             run(Control::Lb, Direction::Press, None);
         }
+        // In Orca, an X alone gives its order once a second one did not come.
+        if x_tap.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
+            x_tap = None;
+            let order = profile.action(Control::X, false);
+            if !layer && order.is_some_and(|b| b.act == Act::Order) {
+                run(Control::X, Direction::Press, None);
+            }
+        }
         for control in &pressed {
-            let free = profile.action(*control, layer).is_none();
+            let action = profile.action(*control, layer);
+            let free = action.is_none_or(|b| b.act == Act::Order);
             if *control == Control::X && free && front_bundle == crate::switcher::ORCA {
                 let twice = x_tap
                     .take()
