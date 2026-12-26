@@ -942,7 +942,9 @@ impl Screen {
             return self.chat_input(board, keys, side, now);
         }
         // Held, LT is for what it does with the other buttons.
-        self.lt_alone = (self.lt_alone || keys.lt) && keys.pressed.is_empty() && keys.moved == 0;
+        // It comes as a button too.
+        let others = keys.pressed.iter().any(|c| *c != Control::Lt);
+        self.lt_alone = (self.lt_alone || keys.lt) && !others && keys.moved == 0;
         if self.view == View::Open && self.lt_alone && !keys.lt && !keys.layer {
             self.lt_alone = false;
             if self.tv {
@@ -3551,7 +3553,13 @@ mod tests {
     #[test]
     fn lt_alone_goes_to_the_tv_and_rt_comes_back() {
         let pull = |pad: &mut Pad, then: Option<Control>| {
+            // A pad says it as a button first, and then how far it went.
             pad.keys(Keys {
+                pressed: &[Control::Lt],
+                ..Keys::default()
+            });
+            pad.keys(Keys {
+                pressed: &[Control::Lt],
                 lt: true,
                 layer: true,
                 ..Keys::default()
