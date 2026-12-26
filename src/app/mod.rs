@@ -1717,6 +1717,7 @@ impl eframe::App for TesterApp {
         if window {
             self.sections(ui);
         }
+        self.pace.letters(ctx);
         #[cfg(target_os = "macos")]
         let panel = {
             let ready = self.spaces.ready();

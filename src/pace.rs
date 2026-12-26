@@ -160,6 +160,12 @@ pub struct Pace {
     painted: Option<Instant>,
     /// When it last gave memory back.
     gave: Option<Instant>,
+    /// Asked in this frame to paint the hidden window; the next one is.
+    asking: bool,
+    /// Asked in the one before: this frame is painted.
+    asked: bool,
+    /// The hidden main window kept letters that it did not paint.
+    behind: bool,
 }
 
 impl Pace {
@@ -176,6 +182,7 @@ impl Pace {
             let loaded = LOADED.swap(false, Ordering::Relaxed);
             if !seen && asks(panel, loaded, self.painted.map(|at| now - at)) {
                 self.painted = Some(now);
+                self.asking = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
         } else {
@@ -183,9 +190,32 @@ impl Pace {
         }
     }
 
+    /// All windows share one picture with every letter, and egui gives its changes to the one that
+    /// is drawn. A hidden one keeps them until it is painted, and by then they are old: they would
+    /// spoil the letters of every panel. After that has happened, everyone gets the whole picture.
+    pub fn letters(&self, ctx: &egui::Context) {
+        if self.behind {
+            let whole = ctx.fonts(|f| f.image());
+            let options = egui::epaint::TextureAtlas::texture_options();
+            let whole = egui::epaint::ImageDelta::full(whole, options);
+            let textures = ctx.tex_manager();
+            textures.write().set(egui::TextureId::default(), whole);
+        }
+    }
+
     /// After each frame.
     pub fn after(&mut self, ctx: &egui::Context, shown: Shown) {
         MEASURES.store(shown.window && shown.measures, Ordering::Relaxed);
+        let painted = shown.window || std::mem::replace(&mut self.asked, self.asking);
+        self.asking = false;
+        // A panel takes them when there is one.
+        self.behind |= !painted && !shown.panel;
+        self.letters(ctx);
+        if painted {
+            self.behind = false;
+        } else if self.behind {
+            loaded();
+        }
         let ago = |at: &AtomicU64| {
             let at = at.load(Ordering::Relaxed);
             (at > 0).then(|| millis().saturating_sub(at))
@@ -234,6 +264,41 @@ mod tests {
         assert!(asks(true, true, lately));
         assert!(asks(true, false, Some(Duration::from_secs(2))));
         assert!(asks(false, false, lately));
+    }
+
+    #[test]
+    fn letters_a_hidden_window_kept_never_spoil_a_panel() {
+        let whole = |pace: &mut Pace, shown| {
+            let ctx = egui::Context::default();
+            // The first frame gives the whole picture anyway.
+            ctx.run_ui(egui::RawInput::default(), |_| {})
+                .textures_delta
+                .clear();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pace.after(ui.ctx(), shown));
+            let letters = out.textures_delta.set.get(&egui::TextureId::default());
+            let whole = letters.is_some_and(|l| l.iter().any(egui::epaint::ImageDelta::is_whole));
+            out.textures_delta.clear();
+            whole
+        };
+        let hidden = Shown::default();
+        let panel = Shown {
+            panel: true,
+            ..hidden
+        };
+        let window = Shown {
+            window: true,
+            ..hidden
+        };
+        let mut pace = Pace::default();
+        assert!(!whole(&mut pace, window));
+        assert!(!whole(&mut pace, panel));
+        // The panel closes, and nobody paints that frame.
+        assert!(whole(&mut pace, hidden));
+        assert!(whole(&mut pace, panel));
+        // Painted at last, with the right ones.
+        pace.asked = true;
+        assert!(whole(&mut pace, panel));
+        assert!(!whole(&mut pace, panel));
     }
 
     #[test]
