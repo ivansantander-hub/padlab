@@ -845,7 +845,8 @@ impl TesterApp {
         }
     }
 
-    /// The toolbar: the section's name and the state of the pad.
+    /// The toolbar: the section's name and the state of the pad. Nothing to click goes here: macOS
+    /// keeps the clicks on it, to move the window.
     fn header(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
         let painter = ui.painter().clone();
@@ -857,10 +858,6 @@ impl TesterApp {
             TEXT,
         );
 
-        if self.tab == Tab::Brain {
-            let at = Pos2::new(title.right() + 24.0, rect.center().y - 16.0);
-            self.brain_parts(ui, Rect::from_min_size(at, Vec2::new(420.0, 32.0)));
-        }
         // Status, right aligned.
         let (score, checks) = health(&self.state);
         let right = Rect::from_min_max(
