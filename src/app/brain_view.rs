@@ -228,7 +228,6 @@ fn draw_agent(
     agent: &Agent,
     ask: Option<&Ask>,
 ) {
-    const OPTION: f32 = 38.0;
     let left = list.min.x + 14.0;
     let wide = list.width() - 28.0;
     mark(
@@ -250,71 +249,65 @@ fn draw_agent(
         theme::semibold(13.0),
         color(agent.state),
     );
-    if let Some(answer) = &remote.answer {
-        let room = Rect::from_min_max(Pos2::new(list.min.x, list.min.y + 40.0), list.max);
-        super::chat_view::draw_lines(ui, painter, room, answer, false);
-        return;
-    }
-    let mut y = list.min.y + 42.0;
-    let mut write = |text: &str, font: egui::FontId, tone: Color32, most: f32, gap: f32| {
-        let room = Vec2::new(wide, most.min(list.max.y - y));
-        if room.y > 8.0 {
-            y += wrapped(painter, Pos2::new(left, y), text, font, tone, room) + gap;
-        }
-        y
-    };
-    if agent.task != agent.title {
-        write(&agent.task, theme::regular(13.5), MUTED, 54.0, 14.0);
-    }
+    let mut room = Rect::from_min_max(Pos2::new(list.min.x, list.min.y + 40.0), list.max);
     if let Some(ask) = ask {
-        let from = write(&ask.text, theme::semibold(16.0), TEXT, 84.0, 10.0);
-        let high = (OPTION * ask.options.len() as f32).min(list.max.y - from);
-        let area = Rect::from_min_size(Pos2::new(list.min.x, from), Vec2::new(list.width(), high));
-        let heights = vec![(0.0, OPTION); ask.options.len()];
-        let at = remote.at.min(ask.options.len().saturating_sub(1));
-        scrolled(
-            ui,
-            painter,
-            area,
-            "brain-ask",
-            &heights,
-            at,
-            false,
-            |i, rect| {
-                let place = Pos2::new(rect.min.x + 16.0, rect.center().y);
-                let text = elide(&ask.options[i], 76);
-                painter.text(
-                    place,
-                    Align2::LEFT_CENTER,
-                    text,
-                    theme::semibold(14.5),
-                    TEXT,
-                );
-            },
-        );
-        y = from + high + 14.0;
+        room.max.y = draw_question(ui, painter, room, ask, remote.at) - 8.0;
     }
-    let room = ((list.max.y - y - 22.0) / 24.0).max(0.0) as usize;
-    if room == 0 || agent.steps.is_empty() {
-        return;
+    if let Some(chat) = &remote.chat {
+        let (shown, works) = match &chat.reader {
+            Some(reader) => (&**reader, false),
+            None => (chat, agent.state == State::Working),
+        };
+        super::chat_view::draw_lines(ui, painter, room, shown, works);
     }
-    let title = Pos2::new(left, y + 8.0);
-    let font = theme::semibold(12.5);
-    painter.text(
-        title,
-        Align2::LEFT_CENTER,
-        t!("brain_view.steps"),
-        font,
-        FAINT,
+}
+
+/// What it asks, under its conversation. Where it starts.
+fn draw_question(ui: &Ui, painter: &Painter, room: Rect, ask: &Ask, at: usize) -> f32 {
+    const OPTION: f32 = 38.0;
+    /// It leaves as much for what was said before.
+    const MOST: f32 = 0.6;
+    let left = room.min.x + 14.0;
+    let font = theme::semibold(16.0);
+    let wide = room.width() - 28.0;
+    let text = painter.layout(ask.text.clone(), font.clone(), TEXT, wide);
+    let text = text.size().y.min(104.0);
+    let options = OPTION * ask.options.len() as f32;
+    let high = options.min(room.height() * MOST - text);
+    let top = room.max.y - high - text - 12.0;
+    painter.hline(
+        room.x_range(),
+        top - 4.0,
+        Stroke::new(1.0_f32, theme::BORDER),
     );
-    let from = agent.steps.len().saturating_sub(room);
-    steps(
+    let size = Vec2::new(wide, text);
+    wrapped(
         painter,
-        Pos2::new(left, y + 32.0),
-        &agent.steps[from..],
-        agent.state,
-        80,
+        Pos2::new(left, top + 4.0),
+        &ask.text,
+        font,
+        TEXT,
+        size,
     );
+    let area = Rect::from_min_max(Pos2::new(room.min.x, room.max.y - high), room.max);
+    let heights = vec![(0.0, OPTION); ask.options.len()];
+    let at = at.min(ask.options.len().saturating_sub(1));
+    scrolled(
+        ui,
+        painter,
+        area,
+        "brain-ask",
+        &heights,
+        at,
+        false,
+        |i, rect| {
+            let place = Pos2::new(rect.min.x + 16.0, rect.center().y);
+            let text = elide(&ask.options[i], 76);
+            let font = theme::semibold(14.5);
+            painter.text(place, Align2::LEFT_CENTER, text, font, TEXT);
+        },
+    );
+    top
 }
 
 /// The last ones of a list of steps, the one being done with a ring.
@@ -366,8 +359,14 @@ pub(super) fn buttons(remote: &Remote) -> Buttons {
         t!("brain_view.b_new")
     };
     let mut items = Vec::new();
-    if remote.answer.is_some() {
+    if remote.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
+        return vec![("L", MUTED, t!("panel_view.scroll")), back];
+    }
+    if remote.open {
         items.push(("L", MUTED, t!("panel_view.scroll")));
+        if view.asks.contains_key(&agent.id) {
+            items.push(("→", MUTED, t!("brain_view.b_change")));
+        }
     }
     items.extend(does.map(|does| ("A", GREEN, does)));
     items.extend([("Y", AMBER, talk), ("X", BLUE, ends), back]);

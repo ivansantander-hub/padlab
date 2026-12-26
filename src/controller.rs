@@ -1203,7 +1203,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             let agents = crate::subagents::list(&file);
             let name = agents.into_iter().find(|a| a.file == file).map(|a| a.name);
             with_panel(&status, |p| {
-                if let Some(chat) = &mut p.chat {
+                if let Some(chat) = p.showing_mut() {
                     let name = name.unwrap_or_default();
                     let agent = crate::panel::Chat::of_agent(file, name, page);
                     chat.reader = Some(Box::new(agent));
@@ -1224,7 +1224,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             Ok(Some((text, whole))) => {
                 let page = crate::page::Page::of_file(&file, &text);
                 with_panel(&status, |p| {
-                    if let Some(chat) = &mut p.chat {
+                    if let Some(chat) = p.showing_mut() {
                         let read = crate::panel::Chat::of_file(file, page);
                         chat.reader = Some(Box::new(read));
                         p.note = (!whole).then(|| t!("controller.file_cut").into());
@@ -1565,11 +1565,37 @@ fn read_chat(status: &Mutex<Status>) {
     });
 }
 
+/// Reads the conversation of the brain's agent on screen again if it grew.
+fn read_brain(status: &Mutex<Status>) {
+    let open = with_panel(status, |p| {
+        let chat = p.agents.chat.as_ref()?;
+        Some((p.agents.id?, chat.id.clone(), chat.file.clone(), chat.read))
+    });
+    let Some((agent, id, known, read)) = open.flatten() else {
+        return;
+    };
+    let Some(file) = known.clone().or_else(|| crate::brain::transcript(agent)) else {
+        return;
+    };
+    let size = file.metadata().map_or(0, |m| m.len()) + crate::subagents::trace(&file);
+    if known.is_some() && size == read {
+        return;
+    }
+    let page = crate::history::read(&file);
+    with_panel(status, |p| {
+        if let Some(chat) = p.agents.chat.as_mut().filter(|c| c.id == id) {
+            (chat.file, chat.read) = (Some(file), size);
+            chat.set_page(page);
+        }
+    });
+    crate::pace::wake();
+}
+
 /// Reads the subagent on screen again if it said more.
 fn read_agent(status: &Mutex<Status>) {
     let size = |f: &Path| f.metadata().map_or(0, |m| m.len());
     let open = with_panel(status, |p| {
-        let agent = p.chat.as_mut()?.reader.as_mut()?;
+        let agent = p.showing_mut()?.reader.as_mut()?;
         agent.agent.as_ref()?;
         let file = agent.file.clone()?;
         let now = size(&file);
@@ -1578,7 +1604,7 @@ fn read_agent(status: &Mutex<Status>) {
     let Some(file) = open.flatten() else { return };
     let page = crate::history::read(&file);
     with_panel(status, |p| {
-        let agent = p.chat.as_mut().and_then(|c| c.reader.as_mut());
+        let agent = p.showing_mut().and_then(|c| c.reader.as_mut());
         if let Some(agent) = agent.filter(|a| a.file.as_ref() == Some(&file)) {
             agent.set_page(page);
         }
@@ -1616,6 +1642,7 @@ fn watch_claude(status: &Arc<Mutex<Status>>) {
                 if watching {
                     sync_sessions(&sync_status);
                     read_chat(&sync_status);
+                    read_brain(&sync_status);
                     read_agent(&sync_status);
                 }
             }

@@ -258,26 +258,26 @@ fn an_agent_from_beginning_to_end() {
         press(&mut remote, Control::X),
         Outcome::Do(Command::Dismiss(id))
     );
-    // What it answered is read as a conversation: from its start, down to its end.
+    // Its conversation scrolls.
     change(|b| {
         let agent = b.saved.agents.iter_mut().find(|a| a.id == id);
         agent.expect("it is there").said = "Uno\n\n`dos`\n\nhttps://a.co".into();
     });
     press(&mut remote, Control::A);
-    let chat = remote.answer.clone().expect("it has what to read");
+    let chat = remote.chat.clone().expect("it has what to read");
     if let Ok(mut laid) = chat.laid.lock() {
         laid.page = chat.page.as_ref().map_or(0, crate::panel::page_id);
         laid.reach = 500.0;
     }
-    let down = crate::panel::Keys {
-        moved: 1,
+    let up = crate::panel::Keys {
+        moved: -1,
         ..Default::default()
     };
-    remote.input(&view(), &down);
-    let scroll = remote.answer.as_ref().map(|c| c.scroll);
+    remote.input(&view(), &up);
+    let scroll = remote.chat.as_ref().map(|c| c.scroll);
     assert!(scroll.is_some_and(|s| s > 0.0 && s < 500.0), "{scroll:?}");
     assert_eq!(press(&mut remote, Control::B), Outcome::Stay);
-    assert!(!remote.open && remote.answer.is_none());
+    assert!(!remote.open && remote.chat.is_none());
     dismiss(id);
     assert!(view().saved.agents.iter().all(|a| a.id != id));
     remote.input(&view(), &crate::panel::Keys::default());

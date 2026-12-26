@@ -355,12 +355,10 @@ impl Chat {
         }
     }
 
-    /// What an agent of the brain answered, from its start.
-    pub fn of_answer(id: String, page: Page) -> Self {
+    /// The conversation of an agent of the brain, from its end.
+    pub fn of_brain(id: String) -> Self {
         Chat {
             id,
-            page: Some(Arc::new(page)),
-            scroll: f32::MAX,
             ..Chat::default()
         }
     }
@@ -462,7 +460,7 @@ impl Chat {
     }
 
     /// Uses a thing: here, or with a task.
-    fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
+    pub fn act(&mut self, thing: Thing, now: Instant) -> Option<Task> {
         match thing {
             Thing::Picture(file) => {
                 self.viewer = Some(Viewer::new(file, now));
@@ -523,6 +521,14 @@ fn is_same(one: &Thing, other: &Thing) -> bool {
     }
 }
 
+/// The conversation on screen, apart from the rest of the panel.
+fn reading<'a>(
+    chat: &'a mut Option<Chat>,
+    agents: &'a mut crate::brain::remote::Remote,
+) -> Option<&'a mut Chat> {
+    chat.as_mut().or(agents.chat.as_mut())
+}
+
 fn side(keys: Keys) -> i32 {
     let on = |control: Control| i32::from(keys.pressed.contains(&control));
     on(Control::Right) - on(Control::Left)
@@ -535,7 +541,7 @@ fn picture((at, thing): (usize, &Thing)) -> Option<(usize, &PathBuf)> {
     }
 }
 
-fn copy(thing: &Thing) -> Task {
+pub fn copy(thing: &Thing) -> Task {
     match thing {
         Thing::Link(text) | Thing::Code(text) => Task::Copy(text.clone()),
         Thing::File(file) => Task::Copy(file.to_string_lossy().into_owned()),
@@ -973,11 +979,11 @@ impl Screen {
             self.zone_input(keys, now);
             return None;
         }
-        if self.chat.as_ref().is_some_and(|c| c.viewer.is_some()) {
+        if self.showing().is_some_and(|c| c.viewer.is_some()) {
             self.viewer_input(keys, now);
             return None;
         }
-        if self.chat.as_ref().is_some_and(|c| c.reader.is_some()) {
+        if self.showing().is_some_and(|c| c.reader.is_some()) {
             self.reader_input(keys, side(keys), now);
             if let Some(told) = self.tell.take() {
                 return self.write(board, String::new(), First::Text(told), None);
@@ -1374,10 +1380,21 @@ impl Screen {
         page.answer().map(String::from)
     }
 
+    /// The conversation on screen: a session's, or an agent's of the brain.
+    pub fn showing(&self) -> Option<&Chat> {
+        self.chat.as_ref().or(self.agents.chat.as_ref())
+    }
+
+    pub fn showing_mut(&mut self) -> Option<&mut Chat> {
+        reading(&mut self.chat, &mut self.agents)
+    }
+
     /// A file is read as a conversation is; B closes it.
     fn reader_input(&mut self, keys: Keys, side: i32, now: Instant) {
         let on = |control: Control| keys.pressed.contains(&control);
-        let Some(chat) = &mut self.chat else { return };
+        let Some(chat) = reading(&mut self.chat, &mut self.agents) else {
+            return;
+        };
         let Some(file) = &mut chat.reader else {
             return;
         };
@@ -1429,7 +1446,9 @@ impl Screen {
     /// The triggers zoom, the stick moves over it, and ← → go to the other pictures.
     fn viewer_input(&mut self, keys: Keys, now: Instant) {
         let on = |control: Control| keys.pressed.contains(&control);
-        let Some(chat) = &mut self.chat else { return };
+        let Some(chat) = reading(&mut self.chat, &mut self.agents) else {
+            return;
+        };
         let Some(viewer) = &mut chat.viewer else {
             return;
         };
@@ -2257,9 +2276,7 @@ impl Screen {
             Outcome::Leave => self.go(View::Open),
             Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
             Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
-            Outcome::Use(thing @ Thing::Code(_)) => self.tasks.push(copy(&thing)),
-            Outcome::Use(thing) => self.tasks.push(Task::Visit(thing)),
-            Outcome::Copy(text) => self.tasks.push(Task::Copy(text)),
+            Outcome::Use(task) => self.tasks.push(task),
         }
     }
 

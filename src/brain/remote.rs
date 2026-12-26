@@ -1,11 +1,13 @@
 //! The brain's part of the panel: which agent is chosen, and what each button does. It only
 //! decides; [`super`] does it and `brain_view` draws it.
 
+use std::time::Instant;
+
 use super::{State, View};
 use crate::history::Line;
 use crate::input::Control;
-use crate::page::{Page, Thing};
-use crate::panel::{Chat, Keys};
+use crate::page::Page;
+use crate::panel::{Chat, Keys, Task, copy};
 
 #[derive(Clone, Debug, Default)]
 pub struct Remote {
@@ -15,8 +17,8 @@ pub struct Remote {
     pub open: bool,
     /// The option chosen of what it asks.
     pub at: usize,
-    /// What the open one answered, read as a conversation is.
-    pub answer: Option<Chat>,
+    /// The conversation of the open one.
+    pub chat: Option<Chat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +49,7 @@ impl Command {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Stay,
     /// Out of the brain.
@@ -55,9 +57,8 @@ pub enum Outcome {
     /// Listen for a task, or for something for this agent.
     Listen(Option<u64>),
     Do(Command),
-    /// A link, code or file of the answer.
-    Use(Thing),
-    Copy(String),
+    /// What a link, a piece of code or a file of the conversation needs.
+    Use(Task),
 }
 
 impl Remote {
@@ -77,23 +78,29 @@ impl Remote {
         }
     }
 
-    /// Keeps at hand what the open agent answered, from its start.
+    /// Keeps at hand the conversation of the open agent. Until its file is read, what is known.
     pub fn read(&mut self, view: &View) {
         let agent = view.agents().into_iter().find(|a| Some(a.id) == self.id);
-        let over = |a: &&super::Agent| a.state.is_over() && !a.said.is_empty();
-        let Some(agent) = agent.filter(|_| self.open).filter(over) else {
-            self.answer = None;
+        let Some(agent) = agent.filter(|_| self.open) else {
+            self.chat = None;
             return;
         };
-        let id = format!("{}-{}", agent.id, agent.ended.unwrap_or_default());
-        if self.answer.as_ref().is_some_and(|c| c.id == id) {
-            return;
+        let id = agent.id.to_string();
+        let chat = self.chat.take().filter(|c| c.id == id);
+        let mut chat = chat.unwrap_or_else(|| Chat::of_brain(id));
+        let known = agent.steps.len() as u64 * 16 + agent.state as u64 + 1;
+        if chat.file.is_none() && chat.read != known {
+            let mut lines = vec![Line::You(agent.task.clone())];
+            if !agent.steps.is_empty() {
+                lines.push(Line::Work(agent.steps.join(" · ")));
+            }
+            if !agent.said.is_empty() {
+                lines.push(Line::Claude(agent.said.clone()));
+            }
+            chat.read = known;
+            chat.set_page(Page::new(lines, None));
         }
-        let mut lines = vec![Line::Claude(agent.said.clone())];
-        if !agent.steps.is_empty() {
-            lines.push(Line::Work(agent.steps.join(" · ")));
-        }
-        self.answer = Some(Chat::of_answer(id, Page::new(lines, None)));
+        self.chat = Some(chat);
     }
 
     pub fn input(&mut self, view: &View, keys: &Keys) -> Outcome {
@@ -144,26 +151,25 @@ impl Remote {
             }
             return Outcome::Stay;
         }
-        if let Some(chat) = &mut self.answer {
+        let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
+        let ask = view.asks.get(&id);
+        if let Some(chat) = &mut self.chat {
             chat.point(keys.mouse);
             chat.scroll_by(keys.moved);
-            let side = i32::from(on(Control::Right)) - i32::from(on(Control::Left));
-            if side != 0 {
+            if side != 0 && ask.is_none() {
                 chat.step(side);
             }
             if keys.layer && on(Control::Y) {
                 let whole = || chat.page.as_ref()?.answer().map(String::from);
-                return match chat.thing() {
-                    Some(thing @ Thing::Code(_)) => Outcome::Use(thing.clone()),
-                    Some(Thing::Link(link)) => Outcome::Copy(link.clone()),
-                    _ => whole().map_or(Outcome::Stay, Outcome::Copy),
-                };
+                let task = chat.thing().map(copy).or_else(|| whole().map(Task::Copy));
+                return task.map_or(Outcome::Stay, Outcome::Use);
             }
             let clicks = keys.rt && !keys.layer && chat.pointed;
             if (on(Control::A) || clicks)
-                && let Some(thing) = chat.thing()
+                && let Some(thing) = chat.thing().cloned()
             {
-                return Outcome::Use(thing.clone());
+                let task = chat.act(thing, Instant::now());
+                return task.map_or(Outcome::Stay, Outcome::Use);
             }
             if on(Control::B) && chat.focus.take().is_some() {
                 return Outcome::Stay;
@@ -173,9 +179,9 @@ impl Remote {
             self.open = false;
         } else if on(Control::Y) {
             return Outcome::Listen(Some(id));
-        } else if let Some(ask) = view.asks.get(&id) {
+        } else if let Some(ask) = ask {
             let last = ask.options.len().saturating_sub(1);
-            self.at = self.at.saturating_add_signed(keys.moved as isize).min(last);
+            self.at = self.at.saturating_add_signed(side as isize).min(last);
             if on(Control::A) {
                 return Outcome::Do(Command::Answer(id, std::mem::take(&mut self.at)));
             }

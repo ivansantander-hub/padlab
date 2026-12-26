@@ -472,6 +472,14 @@ pub fn stop(id: u64) {
 }
 
 /// Forgets one that ended.
+/// The file of an agent's conversation. One that learns answers for PadLab, not to be read.
+pub fn transcript(id: u64) -> Option<std::path::PathBuf> {
+    let agent = brain(|b| b.saved.agents.iter().find(|a| a.id == id).cloned())?;
+    let session = agent.session.filter(|_| agent.learns.is_none())?;
+    let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
+    crate::history::find(&accounts.first()?.config, &session)
+}
+
 pub fn dismiss(id: u64) {
     change(|b| {
         b.saved.agents.retain(|a| a.id != id || !a.state.is_over());

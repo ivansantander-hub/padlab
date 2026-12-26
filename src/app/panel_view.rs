@@ -57,7 +57,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>,
         show_zone(ctx, selection, false);
         return;
     }
-    if let Some(viewer) = panel.chat.as_ref().and_then(|c| c.viewer.as_ref()) {
+    if let Some(viewer) = panel.showing().and_then(|c| c.viewer.as_ref()) {
         whole_screen(ctx, |ui, _| {
             draw_viewer(ui, viewer, panel.note.as_deref());
         });
