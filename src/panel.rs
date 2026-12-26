@@ -22,6 +22,7 @@ use crate::shot::{Shot, Source, Zone};
 use crate::status::{Checks, EFFORTS, Mode, Pull, Status};
 use crate::switcher::TerminalApp;
 use crate::talk::{Back, First, Phase, Place, Talk, Way};
+use crate::tv::remote::Remote;
 
 /// How soon a second A goes to the terminal.
 const DOUBLE_A: Duration = Duration::from_millis(350);
@@ -41,6 +42,8 @@ pub enum View {
     History,
     New,
     Browse,
+    /// The TV, when its module is on.
+    Tv,
 }
 
 /// What was pressed since the last look.
@@ -118,6 +121,7 @@ pub enum Task {
     Scheduled,
     /// Find the conversations where this was said.
     Search(String),
+    Tv(crate::tv::Command),
 }
 
 /// Choosing a part of the screen, as with a mouse.
@@ -217,6 +221,8 @@ const ROUTINES: &str = "https://claude.ai/code/routines";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Search,
+    /// To find it on YouTube and put it on the TV.
+    Watch,
     /// It goes after this command, in this session.
     After(&'static str, String),
 }
@@ -638,6 +644,11 @@ pub struct Screen {
     tell: Option<String>,
     /// Something to know, until the next press.
     pub note: Option<String>,
+    /// Whether the TV has its part here, and what is chosen in it.
+    pub tv: bool,
+    pub remote: Remote,
+    /// LT went down and nothing else since: letting it go is a step to the left.
+    lt_alone: bool,
     tasks: Vec<Task>,
 }
 
@@ -846,6 +857,10 @@ impl Screen {
         if matches!(view, View::History | View::New) {
             self.tasks.push(Task::History);
         }
+        if view == View::Tv {
+            self.tasks
+                .push(Task::Tv(crate::tv::Command::Look { anew: false }));
+        }
     }
 
     /// Whether this X is the second one; the first only asks.
@@ -916,7 +931,7 @@ impl Screen {
         let side = side(keys);
         if on(Control::View) && !keys.layer && self.chat.is_none() {
             if matches!(self.view, View::Open | View::History) {
-                self.ask_search();
+                self.ask_here(Purpose::Search);
             }
             return None;
         }
@@ -926,8 +941,22 @@ impl Screen {
         if self.chat.is_some() {
             return self.chat_input(board, keys, side, now);
         }
+        // Held, LT is for what it does with the other buttons.
+        self.lt_alone = (self.lt_alone || keys.lt) && keys.pressed.is_empty() && keys.moved == 0;
+        if self.view == View::Open && self.lt_alone && !keys.lt && !keys.layer {
+            self.lt_alone = false;
+            if self.tv {
+                self.go(View::Tv);
+                return None;
+            }
+        }
+        if self.view == View::Tv && keys.rt {
+            self.go(View::Open);
+            return None;
+        }
         if matches!(self.view, View::Open | View::History) {
             if keys.lt && self.view != View::Open {
+                self.lt_alone = false;
                 self.go(View::Open);
                 return None;
             }
@@ -968,6 +997,10 @@ impl Screen {
             }
             View::Browse => {
                 self.browse_input(keys, side);
+                None
+            }
+            View::Tv => {
+                self.tv_input(keys, side);
                 None
             }
         }
@@ -1762,13 +1795,16 @@ impl Screen {
         self.listen(To::Words(purpose), &job.config, Path::new(&job.cwd));
     }
 
-    fn ask_search(&mut self) {
+    /// Listens to a phrase that belongs to no session.
+    fn ask_here(&mut self, purpose: Purpose) {
         let config = self.accounts.first().map(|a| a.config.clone());
         let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
         if let (Some(config), Some(folder)) = (config, folder) {
             // An empty folder of its own, as for dictating in any app.
             let _ = std::fs::create_dir_all(&folder);
-            self.listen(To::Words(Purpose::Search), &config, &folder);
+            self.listen(To::Words(purpose), &config, &folder);
+        } else {
+            self.note = Some(t!("panel.voice_needs_claude").into());
         }
     }
 
@@ -1784,6 +1820,10 @@ impl Screen {
                     list: None,
                 });
                 self.tasks.push(Task::Search(words));
+            }
+            Purpose::Watch => {
+                self.remote.searching();
+                self.tasks.push(Task::Tv(crate::tv::Command::Search(words)));
             }
             Purpose::After(command, id) => {
                 // A name is not a sentence.
@@ -2095,6 +2135,16 @@ impl Screen {
                 self.view = View::New;
                 self.focus_folder(Some(&path));
             }
+        }
+    }
+
+    fn tv_input(&mut self, keys: Keys, side: i32) {
+        use crate::tv::remote::Outcome;
+        match self.remote.input(&crate::tv::state(), &keys, side) {
+            Outcome::Stay => {}
+            Outcome::Leave => self.go(View::Open),
+            Outcome::Listen => self.ask_here(Purpose::Watch),
+            Outcome::Do(command) => self.tasks.push(Task::Tv(command)),
         }
     }
 
@@ -2417,6 +2467,19 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
+        "tv" | "tv-found" | "tv-files" | "tv-code" => {
+            use crate::tv::remote::{Page, Row};
+            crate::tv::sample();
+            (screen.view, screen.tv) = (View::Tv, true);
+            (screen.remote.page, screen.remote.row) = match kind {
+                "tv-found" => (Page::Found, Row::Say),
+                "tv-files" => (Page::Files, Row::Send),
+                "tv-code" => (Page::Code, Row::Pair),
+                _ => (Page::Rows, Row::Volume),
+            };
+            (screen.remote.at, screen.remote.digit) = (1, 3);
+            screen.remote.code = [4, 8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        }
         "found" => {
             screen.view = View::History;
             screen.found = Some(Found {
@@ -3483,6 +3546,40 @@ mod tests {
         assert!(pad.screen.voice.is_none(), "Y does not listen");
         assert_eq!(with_lt(&mut pad, Control::A), [Task::Paste]);
         assert_eq!(with_lt(&mut pad, Control::A), [Task::Paste], "not two As");
+    }
+
+    #[test]
+    fn lt_alone_goes_to_the_tv_and_rt_comes_back() {
+        let pull = |pad: &mut Pad, then: Option<Control>| {
+            pad.keys(Keys {
+                lt: true,
+                layer: true,
+                ..Keys::default()
+            });
+            let pressed: Vec<_> = then.into_iter().collect();
+            pad.keys(Keys {
+                pressed: &pressed,
+                layer: true,
+                ..Keys::default()
+            });
+            pad.keys(Keys::default());
+        };
+        let mut pad = Pad::new(two());
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Open, "the module is off");
+        pad.screen.tv = true;
+        pull(&mut pad, Some(Control::Rb));
+        assert_eq!(pad.screen.view, View::Open, "LT was for the other button");
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Tv);
+        let look = crate::tv::Command::Look { anew: false };
+        assert_eq!(pad.screen.take_tasks(), [Task::Tv(look)]);
+        trigger(&mut pad, true);
+        assert_eq!(pad.screen.view, View::Open);
+        trigger(&mut pad, true);
+        assert_eq!(pad.screen.view, View::History);
+        pull(&mut pad, None);
+        assert_eq!(pad.screen.view, View::Open, "one step at a time");
     }
 
     #[test]

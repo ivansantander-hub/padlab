@@ -29,6 +29,7 @@ switcher, jump-to-click and Claude Code voice.
 | 📳 **Rumble** | Eight patterns with live waveforms, motor and strength selection, triggers driving the motors. |
 | 🩺 **Diagnosis** | A guided test, one step at a time, ending in a verdict and a Markdown report. |
 | 🕹️ **Controller** | The pad drives your Mac: keys, mouse, scroll, a panel to approve and answer every Claude Code session, an app/window/tab switcher, jump-to-click, Claude Code voice and vibration when Claude finishes. |
+| 📺 **TV control** | Off until you turn it on. The volume, Netflix and Prime Video, YouTube by voice, and your own videos, photos and music on the TV, all with the pad. |
 | 📊 **Usage** | How much of your day goes through keyboard, trackpad, mouse, pad and voice — counts only, never keys. |
 
 <p align="center"><img src="docs/screenshots/claude-panel.png" alt="Claude panel" width="820"><br><sub>Claude panel · every session and its conversation, answered from the couch</sub></p>
@@ -55,12 +56,14 @@ switcher, jump-to-click and Claude Code voice.
 | **Left stick** | Scroll, also sideways |
 | **Hold LB** | Switcher: open apps, windows, browser tabs, Orca terminals — and apps not open yet, A to Z |
 | **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |
+| **LB twice, then LT** | The TV, when «TV control» is on: ← → volume, Y to say what to watch |
 | **R3** | Jump mode: the d-pad hops between clickable elements |
 | **Hold LT** | Second layer: copy (Y), paste (A), erase (X), screenshot (RT), Ctrl+C, page up/down, tabs, Voice Control |
 | **View + Menu** | Turn controller mode on/off. In a game, where PadLab leaves the pad alone, hold them to open the Claude panel |
 
 Every button is editable in the app and saved as readable JSON. Full guide:
-**[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)**.
+**[docs/controller.md](docs/controller.md)** · usage tracking: **[docs/usage.md](docs/usage.md)** ·
+the TV: **[docs/tv.md](docs/tv.md)**.
 
 Not an Xbox pad? The buttons on the screen follow the one you hold (PlayStation, Nintendo, retro
 pads…) or the names, colors and pictures you give them, and what it lacks is done by holding another

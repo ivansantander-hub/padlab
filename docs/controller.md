@@ -163,7 +163,7 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
-| LT / RT | Open sessions / history. In a conversation, RT takes a screenshot |
+| LT / RT | Open sessions / history; LT once more for [the TV](tv.md), when it is on. In a conversation, RT takes a screenshot |
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
@@ -333,7 +333,7 @@ a new one with `claude attach`.
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
-`aside|search|found`, or the path of a saved conversation) shows the panel with samples.
+`aside|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in
 [design.md](design.md).
