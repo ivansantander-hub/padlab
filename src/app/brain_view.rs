@@ -45,12 +45,13 @@ fn fact(agent: &Agent) -> String {
 /// What it does now, what it asks or what it answered.
 fn line(agent: &Agent, ask: Option<&Ask>) -> String {
     let step = agent.steps.last().map(String::as_str);
+    let said = crate::page::plain(&brain::cut(&agent.said, 300));
     let text = match (agent.state, ask) {
         (_, Some(ask)) => &ask.text,
         (State::Working, _) => step.unwrap_or(t!("brain_view.starts")),
         (State::Queued, _) => &agent.task,
         _ if agent.said.is_empty() => step.unwrap_or(&agent.task),
-        _ => &agent.said,
+        _ => &said,
     };
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -249,6 +250,11 @@ fn draw_agent(
         theme::semibold(13.0),
         color(agent.state),
     );
+    if let Some(answer) = &remote.answer {
+        let room = Rect::from_min_max(Pos2::new(list.min.x, list.min.y + 40.0), list.max);
+        super::chat_view::draw_lines(ui, painter, room, answer, false);
+        return;
+    }
     let mut y = list.min.y + 42.0;
     let mut write = |text: &str, font: egui::FontId, tone: Color32, most: f32, gap: f32| {
         let room = Vec2::new(wide, most.min(list.max.y - y));
@@ -287,8 +293,6 @@ fn draw_agent(
             },
         );
         y = from + high + 14.0;
-    } else if !agent.said.is_empty() && agent.state.is_over() {
-        write(&agent.said, theme::regular(15.0), TEXT, 230.0, 14.0);
     }
     let room = ((list.max.y - y - 22.0) / 24.0).max(0.0) as usize;
     if room == 0 || agent.steps.is_empty() {
@@ -362,6 +366,9 @@ pub(super) fn buttons(remote: &Remote) -> Buttons {
         t!("brain_view.b_new")
     };
     let mut items = Vec::new();
+    if remote.answer.is_some() {
+        items.push(("L", MUTED, t!("panel_view.scroll")));
+    }
     items.extend(does.map(|does| ("A", GREEN, does)));
     items.extend([("Y", AMBER, talk), ("X", BLUE, ends), back]);
     items
@@ -746,7 +753,8 @@ impl TesterApp {
             .show(ui, |ui| {
                 if !agent.said.is_empty() && ask.is_none() {
                     told(ui, t!("brain_view.answer"));
-                    let said = RichText::new(&agent.said).font(theme::regular(14.0));
+                    let said =
+                        RichText::new(crate::page::plain(&agent.said)).font(theme::regular(14.0));
                     ui.add(egui::Label::new(said.color(TEXT)).selectable(true));
                 }
                 if !agent.steps.is_empty() {

@@ -59,5 +59,6 @@
   "sample_said": "The museum opens on Saturday from 9 a.m. to 5 p.m. It is free until noon.",
   "sample_question": "Serious or friendly?",
   "sample_serious": "Serious",
-  "sample_warm": "Friendly"
+  "sample_warm": "Friendly",
+  "sample_more": "## Hours\n\n| Day | Opens | Closes |\n|---|---|---|\n| Tuesday to Friday | 9 a.m. | 6 p.m. |\n| Saturday | 9 a.m. | 5 p.m. |\n| Sunday | 10 a.m. | 4 p.m. |\n\n## What to see first\n\n1. **The map room**, which closes an hour earlier.\n2. **The engraving workshop**, only at 11 a.m.\n3. **The terrace**, over the river.\n\n## Getting there\n\n- By metro, two streets from the station.\n- By bike: there is a place for it at the entrance.\n- By car, the parking lot is full before 10.\n\nThe museum's page: https://example.com/museum\n\n> It does not open on Mondays, and holidays have other hours."
 }

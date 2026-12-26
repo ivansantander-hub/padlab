@@ -27,7 +27,7 @@ pub const MOST: usize = 3;
 const KEPT: usize = 12;
 const STEPS: usize = 40;
 /// How much of what an agent answers is kept.
-const SAID: usize = 4000;
+const SAID: usize = 20_000;
 /// What is remembered, and how long each thing may be.
 const NOTES: usize = 200;
 const NOTE: usize = 240;
@@ -284,7 +284,7 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-fn cut(text: &str, most: usize) -> String {
+pub fn cut(text: &str, most: usize) -> String {
     text.trim().chars().take(most).collect()
 }
 

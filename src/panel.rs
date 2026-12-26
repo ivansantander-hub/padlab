@@ -355,6 +355,16 @@ impl Chat {
         }
     }
 
+    /// What an agent of the brain answered, from its start.
+    pub fn of_answer(id: String, page: Page) -> Self {
+        Chat {
+            id,
+            page: Some(Arc::new(page)),
+            scroll: f32::MAX,
+            ..Chat::default()
+        }
+    }
+
     /// Something about the conversation, from its start.
     pub fn about(about: About, page: Page) -> Self {
         Chat {
@@ -415,7 +425,7 @@ impl Chat {
     }
 
     /// What the mouse goes over is in focus, until it leaves it. A mouse at rest chooses nothing.
-    fn point(&mut self, mouse: Option<(f32, f32)>) {
+    pub fn point(&mut self, mouse: Option<(f32, f32)>) {
         let before = std::mem::replace(&mut self.mouse, mouse);
         let (Some((x, y)), Some(before)) = (mouse, before) else {
             return;
@@ -438,7 +448,7 @@ impl Chat {
         }
     }
 
-    fn scroll_by(&mut self, steps: i32) {
+    pub fn scroll_by(&mut self, steps: i32) {
         let Ok(laid) = self.laid.lock() else { return };
         let drawn = self.page.as_ref().is_some_and(|p| page_id(p) == laid.page);
         if drawn {
@@ -472,7 +482,7 @@ impl Chat {
 
     /// Puts in focus the next thing (1) or the one before (-1): the first time, one in view.
     /// `false` when there is none.
-    fn step(&mut self, side: i32) -> bool {
+    pub fn step(&mut self, side: i32) -> bool {
         let Ok(laid) = self.laid.lock() else {
             return true;
         };
@@ -2247,6 +2257,9 @@ impl Screen {
             Outcome::Leave => self.go(View::Open),
             Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
             Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
+            Outcome::Use(thing @ Thing::Code(_)) => self.tasks.push(copy(&thing)),
+            Outcome::Use(thing) => self.tasks.push(Task::Visit(thing)),
+            Outcome::Copy(text) => self.tasks.push(Task::Copy(text)),
         }
     }
 
@@ -2577,11 +2590,15 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
-        "brain" | "brain-agent" => {
+        "brain" | "brain-agent" | "brain-done" => {
             crate::brain::sample("panel");
             (screen.view, screen.brain) = (View::Brain, true);
-            let first = crate::brain::view().agents().first().map(|a| a.id);
-            (screen.agents.id, screen.agents.open) = (first, kind == "brain-agent");
+            let view = crate::brain::view();
+            let done = kind == "brain-done";
+            let shown = |a: &&&crate::brain::Agent| !done || a.state.is_over();
+            screen.agents.id = view.agents().iter().find(shown).map(|a| a.id);
+            screen.agents.open = kind != "brain";
+            screen.agents.read(&view);
         }
         "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};
