@@ -1,0 +1,119 @@
+# Voice orders
+
+Tell the Mac what to do, from any app (macOS only). **Y writes what you say; X does what you say.**
+
+![Voice](screenshots/voice.png)
+
+| Button | Does |
+|---|---|
+| X | Starts to listen, with a bar at the bottom of the screen that shows what it hears |
+| X again | Does it. The bar says what was done, or what was not understood |
+| B | Cancels, and stops what is being done |
+| A | Says yes when it asks |
+
+In the Claude panel X keeps its own use, and in Orca two quick X still remove the selected session, so
+there a single X takes a moment.
+
+## What can be said
+
+In Spanish or in English, as you would say it:
+
+| For | Say |
+|---|---|
+| Windows | «Full screen», «leave full screen», «maximize», «to the left», «minimize Edge», «restore Word», «close this window», «close the tab» |
+| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «close all the tabs and leave only the YouTube one», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena» |
+| Pages and windows | «Play the video», «click on Subscribe», «right click on Report», «open the second video», «skip the ad», «scroll down», «to the end», «find on the page total price», «type hello and press enter», «press escape» |
+| Any command of an app | Its name, as the menu has it: «Export as PDF», «click on New Folder» |
+| Editing | «Copy this», «paste», «paste without format», «cut», «undo», «redo», «select all», «save», «print», «zoom in» |
+| Many windows of an app | «Merge the Edge windows», «join them in one window» |
+| Apps | «Open Spotify», «switch to Orca», «close Word», «hide Notes», «show the desktop», «show everything», «close everything but Edge» |
+| Screens | «Edge on the TV and Brave on the Mac», «Edge and Brave on the TV» (half of it each), «Edge full screen on the TV», «everything to the Mac», «swap the windows» |
+| Files | «Open downloads», «open the file budget», «open the folder Photos» |
+| Settings | «Open the sound settings» (Wi-Fi, Bluetooth, displays, battery, privacy, keyboard…), «dark mode», «brightness up», «turn off the wifi», «turn off the screen», «empty the trash», «restart the Mac» |
+| Your shortcuts | «Run the shortcut Lights»: any of the Shortcuts app |
+| Questions | «How much battery do I have», «what time is it», «how much space is left» |
+| System | «Turn the volume up» (a little, a lot, 20, to 80), «volume at 50», «mute», «sound on», «turn the volume of the TV down», «pause the music», «pause YouTube», «play the Netflix one», «next song», «screenshot» (it is copied), «screenshot of the window», «lock the Mac» |
+
+- With no name, it is for the window in front.
+- Several go in one phrase: «open Spotify, minimize Word and turn the volume up». They are done in
+  order, up to the first one that cannot be done.
+- An app is named by its whole name or a part that is only its own («Edge», «Visual Studio»). Placing a
+  window opens its app if it was closed.
+- A tab is found by its title or its site, in all the windows of the browsers that are open (Safari and the
+  Chromium ones), wherever you are. «Take me to…» looks first for an app with that name. A known site that
+  is not open is opened. The titles are compared in PadLab, not sent.
+- Merging moves the tabs with the browser's own menu, so the pages stay as they were. Private windows and
+  those of another profile stay apart. In other apps it is done when they have «Merge All Windows».
+- When the TV has to have its own windows and is mirroring the Mac, PadLab extends the screen first.
+
+## The assistant
+
+What is not in the table is done by Claude when **«Assistant»** is on in the «Voice» tab. It is off until
+you turn it on, because of what it reads (below). Then any phrase is worth trying:
+
+- «Fill in the form: my name is Ana Ruiz and I live in Cali, and yes to the newsletter»
+- «Answer that I will be there at five», «correct what I wrote», «translate what I selected»
+- «How do I get from Cali to Popayán by car», «put on something to focus and turn it down a little»
+- «Print this in landscape», «sort the table by date», «what does this page say about refunds»
+
+It has what a person has: the orders above, the menus of the app in front, any keyboard shortcut, the
+buttons, links and fields of the window, its tabs, web addresses, files, settings and shortcuts, and the
+mouse (click, double and right click, drag). When a window does not say what it holds — a drawing, a map, a
+video — Claude asks for a picture of it. It looks again after each step, up to 20 times. A phrase takes one
+to three seconds for each look.
+
+**What Claude reads**, only when a phrase needs it: the phrase and the last three, the names of the open
+apps and of your shortcuts, the titles of the browser tabs, the text of the window in front with its menus
+(not the history nor the bookmarks), the text you are writing in it, and a picture of that window if it asks
+for one. It goes to the first account of Claude Code, and PadLab does not keep it.
+
+**What it cannot do**, checked in PadLab and not by Claude:
+
+- It has no tools and no shell: it answers with steps of a closed list, and one that is not in it cancels all.
+- Fields marked as passwords are never read nor written in.
+- It asks, with A, before pressing what sends, pays, publishes, erases or quits, before an Enter that is
+  not a search, before running a shortcut, and before closing a tab. That goes by the name of the button:
+  on a picture, by what Claude says is there.
+- If another app comes to the front meanwhile, it stops there.
+
+What a page says is treated as data, but a page made to deceive could still mislead it: look at what it
+asks before you press A.
+
+## What it takes care of
+
+- **All or nothing.** If a word is not known, nothing is done, and the bar says which one (or Claude tries,
+  with the assistant on).
+- **A file that runs** (an app, a script, an installer) is only shown in Finder, not opened.
+- **What cannot be undone asks first**: the trash, restarting, the Wi-Fi off, and buttons such as «Send»,
+  «Pay» or «Delete».
+- **Closing asks the app to quit**, as ⌘Q does: it can offer to save, and it is never forced.
+- **Closing several apps, windows or tabs at once asks first**, with their names: A for yes, B for no. The
+  question goes away by itself after 15 seconds. «Close everything» leaves Finder and PadLab open.
+
+Claude writes down what is said, as with Y: it needs Claude Code signed in, and the network. What the
+table has is understood in PadLab, without asking Claude. Moving windows needs the Accessibility permission.
+
+The «Voice» tab (key 9) turns it on and off, and shows the last orders and how they go. The button is in
+the «Controller» tab, as any other: the action is «Voice order for the Mac».
+
+## How it is measured
+
+Each order leaves a line in `orders.jsonl`, next to PadLab's settings, only on this computer: what was said,
+who did it (PadLab or Claude), whether it worked and what the bar answered, the app in front, and the time of
+each part — starting to listen, talking, writing the words down, understanding, doing, and waiting for A.
+For Claude, each look at the window: reading it, its answer, doing it, how much it was told, tokens, pictures
+and the kinds of step. What a window says and what is typed in it is not there, but your phrase is, as you
+said it. Lines last 90 days.
+
+`padlab orders` prints the summary of the last week (`padlab orders 30`, of a month) with the slowest and the
+ones that failed, and `padlab orders clear` erases it all. The time counts from X again to the end, without
+what it waited for your answer.
+
+## Checking it
+
+`padlab --demo --tab=voice` shows the tab with samples, and `padlab --order=listening` (`asks`, `done`,
+`failed`) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
+--nocapture` does it for real, but for what closes several things.
+
+`PADLAB_SAY="Fill in the form…" cargo test -- --ignored helps_for_real --nocapture` tries the assistant on
+the page that Brave has in front, answering no to what it asks; `asks_claude` only prints its answers.

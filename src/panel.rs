@@ -223,8 +223,6 @@ pub enum Purpose {
     Search,
     /// To find it on YouTube and put it on the TV.
     Watch,
-    /// To move windows between the screens.
-    Arrange,
     /// It goes after this command, in this session.
     After(&'static str, String),
 }
@@ -1829,9 +1827,6 @@ impl Screen {
                 self.remote.searching();
                 self.tasks.push(Task::Tv(crate::tv::Command::Search(words)));
             }
-            Purpose::Arrange => self
-                .tasks
-                .push(Task::Tv(crate::tv::Command::Arrange(words))),
             Purpose::After(command, id) => {
                 // A name is not a sentence.
                 let words = match command {
@@ -2151,7 +2146,6 @@ impl Screen {
             Outcome::Stay => {}
             Outcome::Leave => self.go(View::Open),
             Outcome::Listen => self.ask_here(Purpose::Watch),
-            Outcome::Arrange => self.ask_here(Purpose::Arrange),
             Outcome::Do(command) => self.tasks.push(Task::Tv(command)),
         }
     }
@@ -2480,7 +2474,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             crate::tv::sample();
             (screen.view, screen.tv) = (View::Tv, true);
             (screen.remote.page, screen.remote.row) = match kind {
-                "tv-screen" => (Page::Rows, Row::Windows),
+                "tv-screen" => (Page::Rows, Row::Mirror),
                 "tv-found" => (Page::Found, Row::Say),
                 "tv-files" => (Page::Files, Row::Send),
                 "tv-code" => (Page::Code, Row::Pair),
@@ -2687,14 +2681,16 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     let said = t!("panel_view.sample_said");
     match kind {
         "talk" | "dictate" => screen.sample_voice(Talk::sample(Phase::Listening, said), None),
-        "search" | "aside" | "windows" => {
-            let (words, said) = match kind {
-                "search" => (Purpose::Search, t!("panel.sample_words")),
-                "windows" => (Purpose::Arrange, t!("panel.sample_windows")),
-                _ => (
-                    Purpose::After("/btw", String::new()),
-                    t!("panel.sample_aside"),
-                ),
+        "search" | "aside" => {
+            let words = if kind == "search" {
+                Purpose::Search
+            } else {
+                Purpose::After("/btw", String::new())
+            };
+            let said = if kind == "search" {
+                t!("panel.sample_words")
+            } else {
+                t!("panel.sample_aside")
             };
             screen.sample_voice(Talk::sample(Phase::Listening, said), None);
             if let Some(voice) = &mut screen.voice {

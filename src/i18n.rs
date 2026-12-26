@@ -123,6 +123,7 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "switcher",
     "switcher_view",
     "controller",
+    "measure",
     "media",
     "claude_hooks",
     "dictation_mac",
@@ -141,6 +142,8 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "commands",
     "shot",
     "arrange",
+    "orders",
+    "voice_view",
     "tv",
     "tv_view",
 );

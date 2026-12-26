@@ -68,6 +68,8 @@ pub enum Act {
     Click { button: Click },
     /// macOS Dictation through its custom shortcut (⌃⌥D).
     Dictation,
+    /// Say what the Mac has to do, and it does it.
+    Order,
     /// macOS Voice Control on or off (⌥⌘F5).
     VoiceControl,
     /// Claude Code voice: one press starts holding Space, the next lets go.
@@ -83,7 +85,7 @@ pub enum Act {
 }
 
 /// The kinds of action, in the order the editor offers them: `(id, catalog key of its name)`.
-pub const KINDS: [(&str, &str); 13] = [
+pub const KINDS: [(&str, &str); 14] = [
     ("key", "keymap.kind_key"),
     ("seq", "keymap.kind_seq"),
     ("text", "keymap.kind_text"),
@@ -96,6 +98,7 @@ pub const KINDS: [(&str, &str); 13] = [
     ("screenshot", "keymap.kind_screenshot"),
     ("voice_toggle", "keymap.kind_voice_toggle"),
     ("dictation", "keymap.kind_dictation"),
+    ("order", "keymap.kind_order"),
     ("voice_control", "keymap.kind_voice_control"),
 ];
 
@@ -133,6 +136,7 @@ impl Act {
             Act::Screenshot => "screenshot",
             Act::VoiceToggle => "voice_toggle",
             Act::Dictation => "dictation",
+            Act::Order => "order",
             Act::VoiceControl => "voice_control",
         }
     }
@@ -160,6 +164,7 @@ impl Act {
             "screenshot" => Act::Screenshot,
             "voice_toggle" => Act::VoiceToggle,
             "dictation" => Act::Dictation,
+            "order" => Act::Order,
             "voice_control" => Act::VoiceControl,
             _ => Act::Key {
                 key: "return".into(),
@@ -208,7 +213,7 @@ fn chord_label_in(lang: Lang, key: &str, mods: &[Mod]) -> String {
 }
 
 /// The labels of the shipped bindings: `(id stored in profiles.json, catalog key)`.
-const LABELS: [(&str, &str); 27] = [
+const LABELS: [(&str, &str); 28] = [
     ("arrow_up", "keymap.label_arrow_up"),
     ("arrow_down", "keymap.label_arrow_down"),
     ("arrow_left", "keymap.label_arrow_left"),
@@ -216,6 +221,7 @@ const LABELS: [(&str, &str); 27] = [
     ("enter_send", "keymap.label_enter_send"),
     ("esc_interrupt", "keymap.label_esc_interrupt"),
     ("voice_dictation", "keymap.label_voice_dictation"),
+    ("voice_order", "keymap.label_voice_order"),
     ("claude_voice", "keymap.label_claude_voice"),
     ("shift_tab_switcher", "keymap.label_shift_tab_switcher"),
     ("tab_complete", "keymap.label_tab_complete"),
@@ -486,6 +492,14 @@ impl Profile {
         }
     }
 
+    /// Up to version 4, X did nothing by itself.
+    fn add_orders(&mut self) {
+        let talks = self.preset.as_deref() == Some("claude_orca");
+        if talks && self.is_preset() && self.action(Control::X, false).is_none() {
+            self.base.push(bind(Control::X, "voice_order", Act::Order));
+        }
+    }
+
     pub fn action(&self, control: Control, layer: bool) -> Option<&Binding> {
         let in_layer = if layer {
             self.layer.iter().find(|b| b.control == control)
@@ -580,6 +594,7 @@ pub fn default_profiles() -> Vec<Profile> {
         bind(Control::A, "enter_send", key("return", &[])),
         bind(Control::B, "esc_interrupt", key("escape", &[])),
         bind(Control::Y, "voice_dictation", Act::Dictation),
+        bind(Control::X, "voice_order", Act::Order),
     ];
     claude.extend(arrows());
     claude.extend([
@@ -687,7 +702,7 @@ pub fn parse(text: &str) -> Option<Vec<Profile>> {
     read(text).map(|(profiles, _)| profiles)
 }
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The profiles in a file, and the version that wrote it.
 fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
@@ -702,6 +717,9 @@ fn read(text: &str) -> Option<(Vec<Profile>, u32)> {
         }
         if saved.version < 4 {
             profile.join_voices();
+        }
+        if saved.version < 5 {
+            profile.add_orders();
         }
     }
     (!saved.profiles.is_empty()).then_some((saved.profiles, saved.version))
@@ -972,10 +990,10 @@ mod tests {
         let act = |p: &Profile, c| p.action(c, false).map(|b| b.act.clone());
         let new = parse(&old("voice_toggle")).unwrap_or_default();
         assert_eq!(act(&new[0], Control::Y), Some(Act::Dictation));
-        assert_eq!(act(&new[0], Control::X), None);
+        assert_eq!(act(&new[0], Control::X), Some(Act::Order));
         let shipped = default_profiles();
         assert_eq!(act(&shipped[0], Control::Y), Some(Act::Dictation));
-        assert_eq!(act(&shipped[0], Control::X), None);
+        assert_eq!(act(&shipped[0], Control::X), Some(Act::Order));
         let mine = parse(&old("jump_mode")).unwrap_or_default();
         assert_eq!(act(&mine[0], Control::X), Some(Act::Dictation));
         assert_eq!(act(&mine[0], Control::Y), Some(Act::JumpMode));

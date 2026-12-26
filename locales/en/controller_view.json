@@ -77,5 +77,6 @@
   "controller_mode_off": "Controller mode off",
   "edit": "Edit",
   "hint_screenshot": "Choose a part of the screen (or the window, or all of it); it is copied, to paste anywhere.",
-  "dictate_with_claude": "Dictate with Claude's voice (otherwise, macOS)"
+  "dictate_with_claude": "Dictate with Claude's voice (otherwise, macOS)",
+  "hint_order": "Press, say what the Mac should do and press again. The Voice tab lists the phrases."
 }
