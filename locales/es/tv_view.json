@@ -61,7 +61,7 @@
   "link": "Vincular",
   "code_field": "Código de 12 números",
   "how": "Cómo se usa",
-  "how_1": "Doble {LB} abre el panel y {LT} pasa a la tele.",
+  "how_1": "Doble {LB} abre el panel y {LT} pasa de pestaña en pestaña; la tele es la última.",
   "how_2": "← y → bajan y suben el volumen; en la pantalla del Mac, cambian el modo.",
   "how_3": "{Y} para decir qué quieres ver en YouTube.",
   "how_4": "{A} abre y cierra apps, pausa o envía un archivo.",

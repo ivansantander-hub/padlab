@@ -138,7 +138,8 @@ to close more. Worktrees are not closed from here, and PadLab never closes itsel
 Below the open apps come **the installed apps that are not open** («Para abrir»): first the
 ones you used lately (by the same frecency), then all of them from A to Z (from `/Applications`,
 `/System/Applications` and `~/Applications`, helpers without windows left out). A opens one;
-LT and RT jump by zone and, among the A–Z list, by letter (shown big beside the list).
+LT jumps by zone and, among the A–Z list, by letter (shown big beside the list); after the last one it
+starts again.
 Left on the d-pad (or stick) opens a column of letters at the left: up and down go through them and
 the list follows, A or right stays there, B goes back to where you were.
 `padlab --picker-open` and `--picker-letters` show that part of the panel without the pad.
@@ -166,7 +167,10 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
-| LT / RT | Open sessions / history; LT once more for [the TV](tv.md), when it is on. In a conversation, RT takes a screenshot |
+| LT | From tab to tab: open sessions, history and [the TV](tv.md), when it is on |
+| RT | Clicks on what the mouse is over (see [The mouse and the panels](#the-mouse-and-the-panels)) |
+| LT + RT | In a conversation: a screenshot |
+| LT + ← → | The panel at the left, in the middle or at the right |
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
@@ -256,23 +260,19 @@ conversation with their task, their kind, for how long and the step they are in.
 stays as a card where Claude started it, with how long it took and whether it finished. They are chosen as links are: A
 opens the subagent's own conversation, live, and B goes back; LT + Y copies its answer.
 
-**The mouse.** The right stick moves it also while the panel or the switcher is open, but not while
-it chooses a part of the screen. RT only clicks on what the mouse chose in a conversation: for the
-rest it has its own use in both.
-
 **Commands.** ☰ in a conversation lists Claude Code's «/» commands, your skills and plugins
 included: first the ones you use most (the switcher's frecency, over what you typed in every
 account), then all from A to Z, with the same column of letters. A runs one and its answer shows in
 the conversation; Y adds words to it by voice. `/model` shows its options; the one you choose is
 also the default for new sessions, as in Claude Code. The ones with a menu of their own
 (`/usage`, `/mcp`, `/config`…) show it here, as it is in the terminal: the stick or the d-pad are the
-arrows, A is Enter, X Space, RB Tab, LT and RT a page, LT + A pastes, and B Esc, which closes it.
+arrows, A is Enter, X Space, RB Tab, LT and RT a page (RT over its buttons clicks them), LT + A pastes, and B Esc, which closes it.
 LB hides the panel and leaves the menu open: LB twice comes back to it. When a menu asks you to
 authorize something in the browser (`/login`, `/mcp`), the panel hides by itself, a notice says how
 to come back, and another one when the browser is done. A menu nobody comes back to is closed after
 15 minutes.
 
-**Screenshots.** RT in a conversation takes the window behind, the whole screen, a part of it, or the
+**Screenshots.** LT + RT in a conversation takes the window behind, the whole screen, a part of it, or the
 last screenshot you saved. To choose a part, use it as a mouse: the right stick moves the cursor and
 RT held draws the area (the left stick moves it); A takes it. The picture stays attached: Y talks
 about it, A sends it alone, X removes it. macOS asks once for the Screen Recording permission. They
@@ -288,7 +288,7 @@ terminal is used there.
 **History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
 by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
 keeps its conversation there. X hides a conversation with the mark Ctrl+E leaves in `/resume`, so it
-is archived there too, and on a hidden one it brings it back. RT, once in the history, shows the
+is archived there too, and on a hidden one it brings it back. LT + X shows the
 hidden ones: the archived, and the background ones that are no longer in the list of `claude agents`
 (Ctrl+X twice). Going on with one brings it back. What was archived in claude.ai is not known here.
 
@@ -313,7 +313,7 @@ Support/PadLab`), where the folder choices are saved too:
 `{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
 
 **Talking.** With a background session you never leave the panel: Y listens, what you say appears
-as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, RT (or LT + A) pastes
+as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, LT + A pastes
 what you copied and B cancels (a draft the session already had stays). PadLab opens the session in a terminal nobody sees and uses
 Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
@@ -358,6 +358,28 @@ that a session finished or needs you. **Hold View + Menu** for a second and a ha
 panel there; close it and the pad is the game's again. A short press does nothing (elsewhere it turns
 controller mode on or off). macOS does not let PadLab take the pad away from a game, so the game also
 hears the buttons while the panel is open: pause it first.
+
+## The mouse and the panels
+
+With the Claude panel, the TV or the switcher open, the rest of the Mac can still be used: **the place
+of the mouse decides**, and the right stick always moves it.
+
+| | The mouse over the panel | The mouse anywhere else |
+|---|---|---|
+| Left stick | Moves the list or the conversation | Scrolls the page or app under the mouse |
+| RT | Clicks on the panel: tabs, accounts, rows, links and the buttons at the bottom | Clicks and drags there, as always |
+| D-pad, A, B, X, Y, LB, RB, Menu, View | The panel's | The panel's |
+
+- The panel has a colored edge while the stick and RT are its own, and is dimmer while they are not.
+- It opens with the control, wherever the mouse was left; moving the mouse, or clicking, is what gives
+  it to what is behind.
+- Clicking elsewhere does not close it: B does.
+- Clicking a session only opens its conversation. What it asks is approved with A held, or holding RT
+  on that button.
+- Keep the panels at one side to work beside them: LT + ← → while one is open, or «Panels» in
+  **Controller**. It is remembered. At a side the conversation is narrower, up to half the screen.
+- While you choose a part of the screen or look at a picture, both sticks and RT are for that. A pad
+  with one stick or none cannot move the mouse, so all of it is the panel's.
 
 ## Jump mode
 

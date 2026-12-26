@@ -227,6 +227,15 @@ impl Picker {
         }
     }
 
+    /// The next zone or letter, and after the last one the first app.
+    pub fn jump_on(&mut self) {
+        let before = self.app;
+        self.jump(1);
+        if self.app == before {
+            self.app = 0;
+        }
+    }
+
     /// The letters of the apps listed A to Z, each with where its apps start.
     pub fn letters(&self) -> Vec<(char, usize)> {
         let names = self.apps.iter().skip(self.alphabet);

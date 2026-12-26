@@ -2,7 +2,7 @@
 //! right stick moves the mouse, the left stick scrolls and RT clicks. It runs on its own thread
 //! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -14,6 +14,7 @@ use enigo::{
 use gilrs::ev::filter::{Filter, axis_dpad_to_button};
 use gilrs::{Axis, Button, EventType};
 
+use crate::floating::{self, Dock};
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
 use crate::switcher::TerminalApp;
@@ -47,6 +48,8 @@ pub struct Config {
     pub voice_orders: bool,
     /// Claude does the orders that are not understood here; it sees the window in front.
     pub assistant: bool,
+    /// Where the panels go on the screen.
+    pub dock: Dock,
 }
 
 impl Default for Config {
@@ -65,6 +68,7 @@ impl Default for Config {
             tv: false,
             voice_orders: true,
             assistant: false,
+            dock: Dock::Center,
         }
     }
 }
@@ -129,6 +133,9 @@ impl Config {
             if let Some(on) = v["assistant"].as_bool() {
                 config.assistant = on;
             }
+            if let Some(dock) = v["dock"].as_str().and_then(Dock::from_id) {
+                config.dock = dock;
+            }
             if let Some(on) = v["tv"].as_bool() {
                 config.tv = on;
             }
@@ -154,6 +161,7 @@ impl Config {
             "tv": self.tv,
             "voice_orders": self.voice_orders,
             "assistant": self.assistant,
+            "dock": self.dock.id(),
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -2034,7 +2042,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut speaking: Option<(Option<i32>, Instant)> = None;
     let mut go_back: Option<(i32, Instant)> = None;
     // LT / RT past half while the switcher is open (to jump once per pull).
-    let (mut picker_lt, mut picker_rt) = (false, false);
+    let mut picker_lt = false;
+    let mut lt_alone = false;
+    let mut reach = floating::Reach::open();
+    // Buttons of the panel pressed with the mouse, one at a time, and whether A stays down with RT.
+    let mut clicks: VecDeque<floating::Button> = VecDeque::new();
+    let mut a_clicked = false;
     // The left stick as a d-pad while the switcher is open: the direction it is pushed, since
     // when, and when it repeats next.
     let mut stick_dir: Option<Control> = None;
@@ -2155,7 +2168,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         if hold.step(pair && game && !panel_open, now) && cfg.enabled {
             combo_used = true;
             panel_open = true;
-            (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+            picker_lt = lt > 0.5;
+            (rt_held, reach) = (rt > 0.5, floating::Reach::open());
             open_panel(status);
             continue;
         }
@@ -2483,7 +2497,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let second = lb_tap.take().is_some();
             if second && voice_next.is_none() {
                 panel_open = true;
-                (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+                picker_lt = lt > 0.5;
+                reach = floating::Reach::open();
                 speaking = None;
                 open_panel(status);
                 pressed.retain(|c| *c != Control::Lb);
@@ -2498,7 +2513,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         {
             lb_down = None;
             picker_open = true;
-            (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+            picker_lt = lt > 0.5;
+            reach = floating::Reach::open();
             open_picker(status);
         }
         // It closes by itself when it opens something outside.
@@ -2510,11 +2526,82 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         if picker_open || panel_open {
             // Neither uses the right stick, but to choose a part of the screen.
             let zone = with_panel(status, |p| p.zone.is_some()).unwrap_or_default();
-            if !zone {
-                aim(e, &mut hand, right, cfg.mouse_speed, None, false);
+            // Over the panel, the left stick and RT are its own; elsewhere, of what is there.
+            let mouse = e.location().ok().map(|(x, y)| (x as f32, y as f32));
+            let points = mouse.filter(|_| crate::pads::active().sticks() > 1);
+            let rt_now = rt > 0.5;
+            let pulled = rt_now && !rt_held;
+            if pulled && !layer {
+                reach.click();
             }
+            let over = zone || reach.has(points);
+            floating::light(over);
+            if !zone {
+                let pulls = (cfg.magnet && !over && !rt_down).then_some(&buttons);
+                aim(e, &mut hand, right, cfg.mouse_speed, pulls, rt_down);
+            }
+            // What went down goes up where it is, even if the panel is under the mouse by then.
+            if pulled && !over && !layer {
+                let bound = profile.action(Control::Rt, false);
+                let bound = bound.filter(|b| matches!(b.act, Act::Click { .. }));
+                let left = Act::Click {
+                    button: Click::Left,
+                };
+                let click = bound.map_or(left, |b| b.act.clone());
+                rt_down = perform(e, &click, Direction::Press).is_ok();
+                rt_click = Some(click);
+                if let Some(bound) = bound {
+                    crate::activity::action(&bound.activity_key());
+                }
+            } else if !rt_now && let Some(click) = rt_click.take() {
+                let _ = perform(e, &click, Direction::Release);
+                rt_down = false;
+            }
+            if rt_now != rt_held {
+                buttons.changed();
+            }
+            rt_held = rt_now;
+            // LT and the arrows put the panel at a side of the screen, or in the middle.
+            let arrow = |c: Control| i32::from(pressed.contains(&c));
+            let side = arrow(Control::Right) - arrow(Control::Left);
+            let moves = layer && side != 0 && !zone;
+            if moves {
+                pressed.retain(|c| !matches!(c, Control::Left | Control::Right));
+                if let Ok(mut c) = config.lock() {
+                    c.dock = c.dock.step(side);
+                    c.save();
+                }
+                crate::pace::wake();
+            }
+            // A click on the panel: on one of its buttons, or on what it shows.
+            let mut spot = None;
+            if pulled && over && !layer && !zone {
+                spot = mouse.and_then(floating::under);
+                if let Some(floating::Spot::Button(button)) = spot.take_if(|s| s.is_button()) {
+                    clicks.push_back(button);
+                    if button.twice {
+                        clicks.push_back(button);
+                    }
+                }
+            }
+            a_clicked &= rt_now;
+            let clicked = clicks.pop_front();
+            if let Some(button) = clicked {
+                pressed.push(button.control);
+                a_clicked |= button.control == Control::A && !button.twice;
+            }
+            a_clicked |= matches!(spot, Some(floating::Spot::Row(_)));
+            let by_click = clicked.is_some_and(|b| b.layer);
             // Left stick: one step per push, repeating while held (hysteresis so it doesn't flicker).
-            let stick = (left_x, left_y);
+            let stick = if over { (left_x, left_y) } else { (0.0, 0.0) };
+            if !over {
+                let (across, down) = scrolls(left_x, left_y);
+                if across != 0.0 || down != 0.0 {
+                    buttons.changed();
+                }
+                let by = cfg.scroll_speed * dt;
+                scroll(e, &mut carry_scroll, (across * by, down * by));
+            }
             let magnitude = stick.0.abs().max(stick.1.abs());
             let pushed = if magnitude < 0.3 {
                 None
@@ -2566,19 +2653,21 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
             if panel_open {
-                let (was_lt, was_rt) = (picker_lt, picker_rt);
-                (picker_lt, picker_rt) = (lt > 0.5, rt > 0.5);
+                let was_lt = std::mem::replace(&mut picker_lt, lt > 0.5);
+                let shoots = clicked.is_some_and(|b| b.layer && b.control == Control::Rt);
                 let keys = crate::panel::Keys {
                     pressed: &pressed,
-                    a_down: held.contains(&Control::A),
+                    a_down: held.contains(&Control::A) || a_clicked,
                     moved,
                     lt: picker_lt && !was_lt,
-                    rt: picker_rt && !was_rt,
-                    layer,
-                    stick: if zone { steer } else { (left_x, left_y) },
+                    rt: (pulled && clicked.is_none() && (over || layer)) || shoots,
+                    click: spot,
+                    busy: moves,
+                    layer: layer || by_click,
+                    stick: if zone { steer } else { stick },
                     cursor: right,
                     drag: rt > 0.5,
-                    mouse: e.location().ok().map(|(x, y)| (x as f32, y as f32)),
+                    mouse: mouse.map(floating::points),
                 };
                 let leave = panel_input(status, keys);
                 if let Some(leave) = leave {
@@ -2594,24 +2683,36 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             // The panel stays open once shown: A enters an app (or goes, inside it), B goes back
             // (or closes at the top), Y goes straight to the selected app, LB closes it.
-            let a_pressed = pressed.contains(&Control::A);
+            let row = spot.and_then(|s| match s {
+                floating::Spot::Row(row) => Some(row),
+                _ => None,
+            });
+            let a_pressed = pressed.contains(&Control::A) || row.is_some();
             let b_pressed = pressed.contains(&Control::B);
             let x_pressed = pressed.contains(&Control::X);
-            // LT and RT jump by zone, and by letter among the apps that are not open.
-            let mut jump = 0;
-            let (lt_on, rt_on) = (lt > 0.5, rt > 0.5);
+            // LT, on its own, jumps by zone, and by letter among the apps that are not open.
+            let lt_on = lt > 0.5;
+            let other = pulled || moves || moved != 0 || pressed.iter().any(|c| *c != Control::Lt);
             if lt_on && !picker_lt {
-                jump -= 1;
+                lt_alone = true;
             }
-            if rt_on && !picker_rt {
-                jump += 1;
-            }
-            (picker_lt, picker_rt) = (lt_on, rt_on);
+            lt_alone &= !other;
+            let jump = (picker_lt && !lt_on && lt_alone)
+                || clicked.is_some_and(|b| b.control == Control::Lt);
+            picker_lt = lt_on;
             let mut to_close: Option<crate::switcher::Choice> = None;
             let mut close = pressed.contains(&Control::Lb);
             let mut chosen: Option<crate::switcher::Choice> = None;
             report(status, |s| {
                 let Some(p) = s.picker.as_mut() else { return };
+                if let Some(row) = row {
+                    p.index = None;
+                    if p.in_entries {
+                        p.entry = row;
+                    } else {
+                        (p.app, p.entry) = (row, 0);
+                    }
+                }
                 // The letters take the controls: up and down, A stays there, B goes back.
                 if p.index.is_some() {
                     p.move_index(moved);
@@ -2659,9 +2760,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         close = true;
                     }
                 }
-                if jump != 0 {
+                if jump {
                     p.closing = None;
-                    p.jump(jump);
+                    p.jump_on();
                 }
                 if pressed.contains(&Control::Y) {
                     p.in_entries = false;
@@ -3086,17 +3187,22 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         // Not while dragging: that chooses text, or puts something in its place.
         let pulls = (cfg.magnet && !rt_down).then_some(&buttons);
         aim(e, &mut hand, right, cfg.mouse_speed, pulls, rt_down);
-        carry_scroll.0 += across * cfg.scroll_speed * dt;
-        carry_scroll.1 += down * cfg.scroll_speed * dt;
-        for (carry, axis) in [
-            (&mut carry_scroll.0, ScrollAxis::Horizontal),
-            (&mut carry_scroll.1, ScrollAxis::Vertical),
-        ] {
-            let lines = carry.trunc() as i32;
-            if lines != 0 {
-                let _ = e.scroll(lines, axis);
-                *carry -= lines as f32;
-            }
+        let by = cfg.scroll_speed * dt;
+        scroll(e, &mut carry_scroll, (across * by, down * by));
+    }
+}
+
+/// Scrolls what is under the mouse; what does not reach a whole line is kept in `carry`.
+fn scroll(e: &mut Enigo, carry: &mut (f32, f32), by: (f32, f32)) {
+    for (carry, by, axis) in [
+        (&mut carry.0, by.0, ScrollAxis::Horizontal),
+        (&mut carry.1, by.1, ScrollAxis::Vertical),
+    ] {
+        *carry += by;
+        let lines = carry.trunc() as i32;
+        if lines != 0 {
+            let _ = e.scroll(lines, axis);
+            *carry -= lines as f32;
         }
     }
 }

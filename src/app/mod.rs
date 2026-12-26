@@ -465,6 +465,10 @@ impl TesterApp {
                 }) {
                     controller.preview_picker();
                 }
+                // The panel as while the pad is for what is behind it.
+                if std::env::args().any(|a| a == "--aside") {
+                    crate::floating::light(false);
+                }
                 if let Some(flag) = std::env::args().find(|a| a.starts_with("--panel")) {
                     controller.preview_panel(&flag);
                 }
@@ -1822,11 +1826,13 @@ impl TesterApp {
             })
             .unwrap_or_default();
         let (panel, notice) = claude;
-        panel_view::show(ctx, panel.as_ref());
+        let dock = self.controller.config.lock().map(|c| c.dock);
+        let dock = dock.unwrap_or_default();
+        panel_view::show(ctx, panel.as_ref(), dock);
         if panel.is_none() {
             switcher_view::show_notice(ctx, notice.as_ref());
         }
-        switcher_view::show(ctx, picker.as_ref());
+        switcher_view::show(ctx, picker.as_ref(), dock);
         switcher_view::show_jump(ctx, jump, jump_target);
         let (capture, layer_since) = self
             .controller

@@ -7,6 +7,7 @@ use eframe::egui::{self, Align2, Pos2, Rect, RichText, Sense, Stroke, StrokeKind
 
 use super::{GUTTER, TesterApp, place};
 use crate::controller::{accessibility_granted, open_accessibility_settings};
+use crate::floating::Dock;
 use crate::input::Control;
 use crate::keymap::{self, Act, Binding, KEYS, KINDS, Mod, Profile, RESERVED};
 use crate::ui::theme::{
@@ -629,6 +630,24 @@ impl TesterApp {
                     if cfg!(target_os = "macos") {
                         widgets::toggle(ui, &mut config.magnet, t!("controller_view.magnet"));
                     }
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(t!("controller_view.panels"))
+                                .font(theme::semibold(13.0))
+                                .color(MUTED),
+                        );
+                        let places = [
+                            t!("controller_view.panels_left"),
+                            t!("controller_view.panels_center"),
+                            t!("controller_view.panels_right"),
+                        ];
+                        let at = Dock::ALL.iter().position(|d| *d == config.dock);
+                        let width = ui.available_width();
+                        if let Some(i) = widgets::segmented(ui, &places, at.unwrap_or(1), width) {
+                            config.dock = Dock::ALL[i];
+                        }
+                    });
+                    ui.add_space(6.0);
                     widgets::toggle(
                         ui,
                         &mut config.hud,
@@ -898,6 +917,7 @@ impl TesterApp {
             || config.pause_media != before.pause_media
             || config.claude_haptics != before.claude_haptics
             || config.magnet != before.magnet
+            || config.dock != before.dock
             || config.claude_dictation != before.claude_dictation
             || (config.mouse_speed - before.mouse_speed).abs() > f32::EPSILON
             || (config.scroll_speed - before.scroll_speed).abs() > f32::EPSILON

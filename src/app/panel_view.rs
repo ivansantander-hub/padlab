@@ -11,9 +11,11 @@ use eframe::egui::{
 };
 
 use super::chat_view::{Sheet, draw_lines, draw_viewer, paint, preview};
-use super::glass;
-use super::switcher_view::{elide, focus, glide, legend, letter_column, overlay, scroll_for};
+use super::switcher_view::{
+    elide, focus, glide, legend, letter_column, overlay, panel_card, scroll_for,
+};
 use crate::console::{End, Part};
+use crate::floating::{self, Dock, MARGIN, Spot};
 use crate::history::Away;
 use crate::page::Thing;
 use crate::panel::{About, Chat, Day, Kind, Pick, Purpose, Screen, View, Written};
@@ -28,7 +30,6 @@ use crate::ui::theme::{
     self, AMBER, BLUE, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL, PANEL_HI, RED, TEXT, WELL, accent,
 };
 
-const MARGIN: f32 = 40.0;
 const CARD: Vec2 = Vec2::new(680.0, 640.0);
 /// A conversation needs more room: code and tables are wide.
 const CHAT: Vec2 = Vec2::new(900.0, 800.0);
@@ -44,7 +45,7 @@ pub(super) const INDENT: f32 = 44.0;
 const GAP: f32 = 8.0;
 
 /// Shows the panel while it is open (call every frame).
-pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>) {
+pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>, dock: Dock) {
     let Some((panel, board, error)) = open else {
         super::pictures::forget();
         return;
@@ -65,15 +66,23 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>)
     let monitor = super::switcher_view::main_screen(ctx);
     // Always as large as the largest card, which is drawn in the middle: a window that changes its
     // size flickers.
-    let size = CHAT.min(monitor - Vec2::new(80.0, 130.0)) + Vec2::splat(MARGIN * 2.0);
-    let position = ((monitor - size) / 2.0).to_pos2();
+    let mut largest = CHAT.min(monitor - Vec2::new(80.0, 130.0));
+    if dock != Dock::Center {
+        // At a side it leaves room to use the page.
+        largest.x = largest.x.min((monitor.x / 2.0).max(CARD.x));
+    }
+    let size = largest + Vec2::splat(MARGIN * 2.0);
+    let position = dock.place(monitor, size);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-panel"),
         overlay(t!("panel_view.window_title"), position, size),
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
-                .show(ctx, |ui| draw(ui, panel, board, error.as_deref()));
+                .show(ctx, |ui| {
+                    draw(ui, dock, panel, board, error.as_deref());
+                    floating::end();
+                });
         },
     );
 }
@@ -95,6 +104,7 @@ pub fn show_zone(ctx: &egui::Context, selection: &crate::panel::Selection, alone
 
 /// A window over the whole screen. It draws with where the window is, and the screen's size.
 fn whole_screen(ctx: &egui::Context, draw: impl Fn(&egui::Ui, (Vec2, Vec2))) {
+    floating::clear();
     let (width, height) = crate::shot::screen();
     let size = Vec2::new(width as f32, height as f32);
     ctx.show_viewport_immediate(
@@ -183,12 +193,11 @@ fn draw_zone(painter: &Painter, all: Rect, part: Rect, cursor: Pos2, alone: bool
     legend(painter, bar, &items);
 }
 
-fn draw(ui: &egui::Ui, screen: &Screen, board: &Board, error: Option<&str>) {
+fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Option<&str>) {
     let room = ui.ctx().content_rect().shrink(MARGIN);
     let size = if screen.chat.is_some() { CHAT } else { CARD };
-    let card = Rect::from_center_size(room.center(), size.min(room.size()));
-    let painter = ui.painter().clone();
-    glass::card(ui, card, 26.0, 1.0);
+    let card = dock.card(room, size);
+    let painter = panel_card(ui, card);
     let header = Rect::from_min_size(card.min, Vec2::new(card.width(), HEADER));
     let footer = Rect::from_min_max(Pos2::new(card.min.x, card.max.y - FOOTER), card.max);
     for y in [header.max.y, footer.min.y] {
@@ -419,37 +428,32 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         return;
     }
-    // LT Open · History RT, and the TV before them when it is on.
+    // LT goes to the next one: Open, History, and the TV when it is on.
     let mut tabs = vec![
         (t!("panel_view.tab_open"), View::Open),
         (t!("panel_view.tab_history"), View::History),
     ];
     if screen.tv {
-        tabs.insert(0, (t!("panel_view.tab_tv"), View::Tv));
+        tabs.push((t!("panel_view.tab_tv"), View::Tv));
     }
-    let last = tabs.len() - 1;
     let mut x = left.x - 6.0;
     for (i, (text, view)) in tabs.into_iter().enumerate() {
         let on = screen.view == view;
-        let (first, trigger) = (i == 0, if i == last { "RT" } else { "LT" });
-        let badged = first || i == last;
+        let first = i == 0;
         let color = if on { TEXT } else { MUTED };
         let galley = painter.layout_no_wrap(text.to_string(), theme::semibold(15.5), color);
-        let trigger = crate::pads::spell(trigger);
+        let trigger = crate::pads::spell("LT");
         let name = painter.layout_no_wrap(trigger, theme::heavy(10.5), MUTED);
         let cap = (name.size().x + 11.0).max(26.0);
-        let width = galley.size().x + if badged { cap + 28.0 } else { 20.0 };
+        let width = galley.size().x + if first { cap + 28.0 } else { 20.0 };
         let tab = Rect::from_min_size(Pos2::new(x, left.y - 18.0), Vec2::new(width, 36.0));
+        floating::spot(painter, tab, Spot::Tab(view));
         if on {
             painter.rect_filled(tab, CornerRadius::same(10), PANEL_HI);
         }
-        let badge = if first {
-            tab.min.x + 9.0 + cap / 2.0
-        } else {
-            tab.max.x - 9.0 - cap / 2.0
-        };
-        let badge = Rect::from_center_size(Pos2::new(badge, left.y), Vec2::new(cap, 18.0));
-        if badged {
+        let badge = Pos2::new(tab.min.x + 9.0 + cap / 2.0, left.y);
+        let badge = Rect::from_center_size(badge, Vec2::new(cap, 18.0));
+        if first {
             painter.rect_filled(badge, CornerRadius::same(9), BORDER);
             painter.galley(badge.center() - name.size() / 2.0, name, MUTED);
         }
@@ -503,6 +507,8 @@ fn filters(painter: &Painter, right: Pos2, screen: &Screen, board: &Board) {
         let width = galley.size().x + 20.0 + badge;
         let chip =
             Rect::from_min_size(Pos2::new(x - width, right.y - 14.0), Vec2::new(width, 28.0));
+        let at = which.map_or(0, |i| i + 1);
+        floating::spot(painter, chip, Spot::Account(at));
         if on {
             painter.rect(
                 chip,
@@ -629,6 +635,7 @@ pub(super) fn scrolled(
     for (i, (top, (above, height))) in tops.iter().zip(heights).enumerate() {
         let rect = row(*top, *height);
         if rect.max.y > list.min.y && rect.min.y - above < list.max.y {
+            floating::spot(&painter.with_clip_rect(list), rect, Spot::Row(i));
             paint(i, rect);
         }
     }
@@ -2065,7 +2072,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                     items.push(("X", BLUE, t!("panel_view.erase_word")));
                 }
                 if screen.has_terminal() {
-                    items.push(("RT", MUTED, t!("panel_view.paste")));
+                    items.push(("LT+A", MUTED, t!("panel_view.paste")));
                 }
             }
             _ => {}
@@ -2148,7 +2155,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         let session = board.get(&chat.id);
         items = session.map_or_else(Vec::new, |s| answers(s, &screen.list));
         let waits = session.is_some_and(|s| s.state() == State::Waiting);
-        let shoot = ("RT", MUTED, t!("panel_view.picture"));
+        let shoot = ("LT+RT", MUTED, t!("panel_view.picture"));
         if screen.shot.is_some() && !waits {
             items.push(("A", GREEN, t!("panel_view.send")));
             items.push(("Y", AMBER, t!("panel_view.answer")));
@@ -2216,7 +2223,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             }
             items.push(("VIEW", MUTED, t!("panel_view.search")));
             if screen.found.is_none() && screen.away(board) > 0 {
-                items.push(("RT", MUTED, t!("panel_view.hidden_ones")));
+                items.push(("LT+X", MUTED, t!("panel_view.hidden_ones")));
             }
             items.extend([new, back]);
         }

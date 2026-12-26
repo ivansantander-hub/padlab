@@ -106,6 +106,15 @@ impl Remote {
         }
     }
 
+    /// Puts the focus on a row, as drawn.
+    pub fn choose(&mut self, state: &State, row: usize) {
+        match self.page {
+            Page::Rows => self.row = rows(state).get(row).copied().unwrap_or_default(),
+            Page::Found | Page::Files => self.at = row,
+            Page::Code => {}
+        }
+    }
+
     fn go(&mut self, page: Page) {
         (self.page, self.at) = (page, 0);
     }

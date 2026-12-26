@@ -46,6 +46,12 @@ fn shown(face: &Face, name: &str) -> Shown {
     if name == "L" && face.sticks() == 0 {
         return Shown::Other;
     }
+    // Held together, as «LT+X».
+    if name.contains('+') {
+        let all: Option<Vec<_>> = name.split('+').map(pads::controls_of).collect();
+        let parts = all.into_iter().flatten().flatten();
+        return Shown::Caps(vec![parts.flat_map(|c| face.parts(c)).collect()]);
+    }
     let Some(controls) = pads::controls_of(name) else {
         return Shown::Other;
     };

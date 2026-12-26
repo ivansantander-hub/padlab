@@ -24,6 +24,7 @@ mod controller;
 mod dictation;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
+mod floating;
 mod folders;
 mod games;
 mod history;
