@@ -11,8 +11,6 @@
   "screens_say": "“Edge on the TV and Brave on the Mac”, “Edge and Brave on the TV”, “swap the windows”, “everything to the Mac”",
   "system": "System",
   "system_say": "“Turn the volume up”, “volume at 50”, “mute”, “pause the music”, “next song”, “screenshot”, “lock the Mac”",
-  "several": "Several at once",
-  "several_say": "“Open Spotify, minimize Word and turn the volume up”",
   "how": "How it is used",
   "how_1": "{X} starts to listen, and {X} again does it.",
   "how_2": "{B} cancels.",
@@ -22,5 +20,12 @@
   "none_yet": "You have not given any yet.",
   "said": "“{words}”",
   "tabs": "Browser tabs",
-  "tabs_say": "“Go to the YouTube tab”, “go to my email”, “next tab”, “open a new tab”, “close the GitHub tabs”, “search for flights to Cartagena”, “merge the Edge windows”"
+  "tabs_say": "“Go to the YouTube tab”, “go to my email”, “next tab”, “open a new tab”, “close the GitHub tabs”, “search for flights to Cartagena”, “merge the Edge windows”",
+  "assistant": "Assistant: Claude does what PadLab does not understand",
+  "assistant_about": "Free phrases, forms and tasks of several steps. Claude gets what you say, the names of your apps, shortcuts and tabs, and the text of the window in front (or its picture). It never reads or writes in password fields, and asks before sending, paying, publishing or deleting.",
+  "pages": "Pages",
+  "pages_say": "“Play the video”, “click on Subscribe”, “scroll down”, “type hello”, or the name of a menu command",
+  "how_5": "{B} stops what it is doing.",
+  "mac": "The Mac",
+  "mac_say": "“Copy this”, “open downloads”, “open the file budget”, “open the sound settings”, “dark mode”, “how much battery do I have”"
 }

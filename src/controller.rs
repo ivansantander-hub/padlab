@@ -45,6 +45,8 @@ pub struct Config {
     pub tv: bool,
     /// Orders for the Mac, said with X.
     pub voice_orders: bool,
+    /// Claude does the orders that are not understood here; it sees the window in front.
+    pub assistant: bool,
 }
 
 impl Default for Config {
@@ -62,6 +64,7 @@ impl Default for Config {
             dictation_language: String::new(),
             tv: false,
             voice_orders: true,
+            assistant: false,
         }
     }
 }
@@ -123,6 +126,9 @@ impl Config {
             if let Some(on) = v["voice_orders"].as_bool() {
                 config.voice_orders = on;
             }
+            if let Some(on) = v["assistant"].as_bool() {
+                config.assistant = on;
+            }
             if let Some(on) = v["tv"].as_bool() {
                 config.tv = on;
             }
@@ -147,6 +153,7 @@ impl Config {
             "profile": self.profile,
             "tv": self.tv,
             "voice_orders": self.voice_orders,
+            "assistant": self.assistant,
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -668,6 +675,17 @@ fn mouse_button(button: Click) -> MouseButton {
         Click::Left => MouseButton::Left,
         Click::Right => MouseButton::Right,
         Click::Middle => MouseButton::Middle,
+    }
+}
+
+/// Presses keys without the pad, for the tests that do it for real.
+#[cfg(all(test, target_os = "macos"))]
+pub fn test_keys() -> impl FnMut(&Act) {
+    let mut enigo = Enigo::new(&Settings::default()).expect("keys can be pressed");
+    move |act| {
+        for direction in [Direction::Press, Direction::Release] {
+            perform(&mut enigo, act, direction).expect("it is pressed");
+        }
     }
 }
 
@@ -2294,10 +2312,27 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 pressed.retain(|c| !matches!(c, Control::A | Control::B));
             }
         }
-        for act in crate::orders::keys() {
-            if let Err(error) = perform(e, &act, Direction::Press) {
+        // B stops what an order is doing.
+        if !panel_open
+            && !picker_open
+            && dictating.is_none()
+            && pressed.contains(&Control::B)
+            && crate::orders::busy()
+        {
+            crate::orders::stop();
+            pressed.retain(|c| *c != Control::B);
+        }
+        let acts = crate::orders::keys();
+        for act in &acts {
+            let done = perform(e, act, Direction::Press);
+            // A click has to be let go.
+            let done = done.and_then(|()| perform(e, act, Direction::Release));
+            if let Err(error) = done {
                 report(status, |s| s.error = Some(error));
             }
+        }
+        if !acts.is_empty() {
+            crate::orders::pressed(acts.len());
         }
 
         // While Claude writes down what you say, its buttons are taken; the rest works as always.
@@ -2367,7 +2402,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         None
                     }
                     Outcome::Write { text, .. } if order => {
-                        crate::orders::hear(text, cfg.pause_media);
+                        crate::orders::hear(text, cfg.pause_media, cfg.assistant);
                         None
                     }
                     Outcome::Silent if order => {
@@ -2886,6 +2921,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     ordering = order && dictating.is_some();
                     if order {
                         crate::orders::clear();
+                        if cfg.assistant && dictating.is_some() {
+                            thread::spawn(crate::assistant::warm);
+                        }
                     }
                 }
                 if order && dictating.is_none() {

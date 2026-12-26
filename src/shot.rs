@@ -90,6 +90,31 @@ pub fn take(source: Source) -> Result<Shot, String> {
     })
 }
 
+/// The window in front as a small JPEG in base64, to be looked at, and its size. It is not kept.
+#[cfg(target_os = "macos")]
+pub fn look() -> Result<(String, (u32, u32)), String> {
+    const WIDE: u32 = 1280;
+    let file = capture(Source::Window)?;
+    let small = file.with_extension("jpg");
+    let failed = || t!("shot.failed").to_string();
+    let made = image::open(&file)
+        .map_err(|_| failed())
+        .and_then(|picture| {
+            let picture = picture.thumbnail(WIDE, WIDE).to_rgb8();
+            picture.save(&small).map_err(|_| failed())?;
+            let out = std::process::Command::new("/usr/bin/base64")
+                .arg("-i")
+                .arg(&small)
+                .output()
+                .map_err(|_| failed())?;
+            let text = String::from_utf8(out.stdout).map_err(|_| failed())?;
+            Ok((text.replace('\n', ""), picture.dimensions()))
+        });
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&small);
+    made
+}
+
 /// The picture that was copied, if it is one.
 pub fn copied() -> Option<Shot> {
     let file = crate::clipboard::image()?;

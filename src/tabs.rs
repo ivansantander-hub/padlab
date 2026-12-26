@@ -57,15 +57,15 @@ const NEW: &str = "nueva nuevo new otra another";
 const NOISE: &str = "pagina paginas sitio web navegador browser page site donde where tengo tienes \
     dice llama llamada numero number abierta open aparece sale otra sean son sea abiertas unicamente only nada mas";
 const PLACES: &[&str] = &[
-    "primera first uno 1",
-    "segunda second dos 2",
-    "tercera third tres 3",
-    "cuarta fourth cuatro 4",
-    "quinta fifth cinco 5",
-    "sexta sixth seis 6",
-    "septima seventh siete 7",
-    "octava eighth ocho 8",
-    "novena ninth nueve 9",
+    "primera primer primero first uno 1",
+    "segunda segundo second dos 2",
+    "tercera tercer tercero third tres 3",
+    "cuarta cuarto fourth cuatro 4",
+    "quinta quinto fifth cinco 5",
+    "sexta sexto sixth seis 6",
+    "septima septimo seventh siete 7",
+    "octava octavo eighth ocho 8",
+    "novena noveno ninth nueve 9",
 ];
 
 /// What people call a site, and what its tab says.
@@ -87,7 +87,22 @@ const CALLED: &[(&str, &str)] = &[
     ("wasap", "whatsapp"),
     ("yutub", "youtube"),
     ("twitter", "x"),
+    // What the buttons of a page say.
+    ("play", "reproducir reproduccion"),
+    ("reproducir", "play"),
+    ("pausa", "pausar pause"),
+    ("omitir", "skip saltar"),
+    ("completa", "full fullscreen"),
+    ("pantalla", "screen fullscreen"),
+    ("gusta", "like"),
+    ("buscador", "buscar search"),
 ];
+
+/// The number that a word counts to: «third», «3».
+pub fn place(word: &str) -> Option<usize> {
+    let at = PLACES.iter().position(|names| has(names, word));
+    at.map(|n| n + 1)
+}
 
 /// Whether the words say «tab».
 pub fn said(words: &[String]) -> bool {
@@ -125,10 +140,7 @@ pub fn understand(said: &[String], apps: &Names) -> Option<Tab> {
         [] if new => Which::New,
         [] => return None,
         [one] if has("ultima last", one) => Which::Last,
-        [one] => PLACES
-            .iter()
-            .position(|names| has(names, one))
-            .map_or_else(|| Which::About(about.clone()), |n| Which::At(n + 1)),
+        [one] => place(one).map_or_else(|| Which::About(about.clone()), Which::At),
         _ => Which::About(about),
     };
     Some(Tab {
@@ -139,9 +151,9 @@ pub fn understand(said: &[String], apps: &Names) -> Option<Tab> {
     })
 }
 
-/// How well a tab fits, from 0 to 1.
-fn fits(about: &[String], tab: &Entry) -> f32 {
-    let text = words(&format!("{} {}", tab.label, tab.detail));
+/// How well a text fits what is said, from 0 to 1.
+pub fn fits(about: &[String], text: &str) -> f32 {
+    let text = words(text);
     let joined = text.concat();
     // «Git hub».
     if about.len() > 1 && joined.contains(&about.concat()) {
@@ -178,9 +190,13 @@ fn fits(about: &[String], tab: &Entry) -> f32 {
     sum / about.len().max(1) as f32
 }
 
+fn tab_fits(about: &[String], tab: &Entry) -> f32 {
+    fits(about, &format!("{} {}", tab.label, tab.detail))
+}
+
 /// All the tabs that it is about.
 pub fn all<'a>(about: &[String], tabs: &'a [Entry]) -> Vec<&'a Entry> {
-    let fit = |t: &&Entry| fits(about, t) >= ENOUGH;
+    let fit = |t: &&Entry| tab_fits(about, t) >= ENOUGH;
     tabs.iter().filter(fit).collect()
 }
 
@@ -273,7 +289,7 @@ const ENOUGH: f32 = 0.6;
 pub fn best<'a>(about: &[String], tabs: &'a [Entry]) -> Option<&'a Entry> {
     let mut best: Option<(&Entry, f32)> = None;
     for tab in tabs {
-        let score = fits(about, tab);
+        let score = tab_fits(about, tab);
         let better = best.is_none_or(|(now, top)| {
             score > top + 0.01 || (now.current && (score - top).abs() <= 0.01)
         });

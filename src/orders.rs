@@ -6,13 +6,16 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::arrange::{Item, Names, Side, Who, Wish};
+use crate::assistant::How;
 use crate::keymap::Act;
 use crate::media::Track;
 use crate::switcher::Entry;
+use crate::system::Wanted;
 use crate::tabs::{Tab, Which};
 
 /// What an order is for. Nothing named is the one in front.
@@ -68,6 +71,25 @@ pub enum Order {
     /// The TV's own, by steps.
     TvVolume(i8),
     Track(Track),
+    /// Presses what a window calls so.
+    Press(Vec<String>),
+    /// Opens a title of a page by its place: «the second video».
+    Title(usize),
+    /// A key, such as «enter» or one that scrolls.
+    Key(&'static str),
+    Type {
+        text: String,
+        enter: bool,
+    },
+    /// Uses something of the window with the other button, or twice.
+    Point(Vec<String>, How),
+    Chord(&'static str, &'static [crate::keymap::Mod]),
+    /// By its place in `system::DEEDS`.
+    Do(usize),
+    /// A pane of the settings.
+    Settings(&'static str),
+    File(Wanted),
+    Shortcut(Vec<String>),
     /// The window in front, or the whole screen.
     Shoot {
         window: bool,
@@ -104,6 +126,16 @@ enum Verb {
     Back,
     Search,
     Merge,
+    /// Presses something by its name.
+    Click,
+    /// The video of the page, in full screen.
+    WholeVideo,
+    SkipAd,
+    Point(How),
+    Do(usize),
+    /// A text in the page.
+    Find,
+    Key(&'static str),
     Hide,
     Up,
     Down,
@@ -128,6 +160,132 @@ impl Verb {
 
 /// Of several words; the longer ones first.
 const PHRASES: &[(&str, Verb)] = &[
+    ("baja la pagina", Verb::Key("page_down")),
+    ("baja en la pagina", Verb::Key("page_down")),
+    ("baja la pantalla", Verb::Key("page_down")),
+    ("baja un poco la pagina", Verb::Key("page_down")),
+    ("desplazate hacia abajo", Verb::Key("page_down")),
+    ("desplaza hacia abajo", Verb::Key("page_down")),
+    ("mas abajo", Verb::Key("page_down")),
+    ("scroll down", Verb::Key("page_down")),
+    ("page down", Verb::Key("page_down")),
+    ("sube la pagina", Verb::Key("page_up")),
+    ("sube en la pagina", Verb::Key("page_up")),
+    ("sube la pantalla", Verb::Key("page_up")),
+    ("sube un poco la pagina", Verb::Key("page_up")),
+    ("desplazate hacia arriba", Verb::Key("page_up")),
+    ("desplaza hacia arriba", Verb::Key("page_up")),
+    ("mas arriba", Verb::Key("page_up")),
+    ("scroll up", Verb::Key("page_up")),
+    ("page up", Verb::Key("page_up")),
+    ("baja hasta el final", Verb::Key("end")),
+    ("baja hasta abajo", Verb::Key("end")),
+    ("baja del todo", Verb::Key("end")),
+    ("baja al final", Verb::Key("end")),
+    ("ve al final", Verb::Key("end")),
+    ("ve hasta abajo", Verb::Key("end")),
+    ("hasta abajo", Verb::Key("end")),
+    ("scroll to the bottom", Verb::Key("end")),
+    ("go to the bottom", Verb::Key("end")),
+    ("sube hasta el principio", Verb::Key("home")),
+    ("sube hasta arriba", Verb::Key("home")),
+    ("sube del todo", Verb::Key("home")),
+    ("sube al principio", Verb::Key("home")),
+    ("ve al principio", Verb::Key("home")),
+    ("ve al inicio", Verb::Key("home")),
+    ("ve hasta arriba", Verb::Key("home")),
+    ("hasta arriba", Verb::Key("home")),
+    ("scroll to the top", Verb::Key("home")),
+    ("go to the top", Verb::Key("home")),
+    ("presiona enter", Verb::Key("return")),
+    ("pulsa enter", Verb::Key("return")),
+    ("oprime enter", Verb::Key("return")),
+    ("dale enter", Verb::Key("return")),
+    ("dale a enter", Verb::Key("return")),
+    ("press enter", Verb::Key("return")),
+    ("hit enter", Verb::Key("return")),
+    ("presiona intro", Verb::Key("return")),
+    ("pulsa intro", Verb::Key("return")),
+    ("oprime intro", Verb::Key("return")),
+    ("dale intro", Verb::Key("return")),
+    ("dale a intro", Verb::Key("return")),
+    ("press intro", Verb::Key("return")),
+    ("hit intro", Verb::Key("return")),
+    ("presiona escape", Verb::Key("escape")),
+    ("pulsa escape", Verb::Key("escape")),
+    ("oprime escape", Verb::Key("escape")),
+    ("dale escape", Verb::Key("escape")),
+    ("dale a escape", Verb::Key("escape")),
+    ("press escape", Verb::Key("escape")),
+    ("hit escape", Verb::Key("escape")),
+    ("presiona tabulador", Verb::Key("tab")),
+    ("pulsa tabulador", Verb::Key("tab")),
+    ("oprime tabulador", Verb::Key("tab")),
+    ("dale tabulador", Verb::Key("tab")),
+    ("dale a tabulador", Verb::Key("tab")),
+    ("press tabulador", Verb::Key("tab")),
+    ("hit tabulador", Verb::Key("tab")),
+    ("presiona espacio", Verb::Key("space")),
+    ("pulsa espacio", Verb::Key("space")),
+    ("oprime espacio", Verb::Key("space")),
+    ("dale espacio", Verb::Key("space")),
+    ("dale a espacio", Verb::Key("space")),
+    ("press espacio", Verb::Key("space")),
+    ("hit espacio", Verb::Key("space")),
+    ("pon el video en pantalla completa", Verb::WholeVideo),
+    ("video en pantalla completa", Verb::WholeVideo),
+    ("video a pantalla completa", Verb::WholeVideo),
+    ("pantalla completa el video", Verb::WholeVideo),
+    ("agranda el video", Verb::WholeVideo),
+    ("make the video full screen", Verb::WholeVideo),
+    ("dale clic derecho a", Verb::Point(How::Right)),
+    ("dale clic derecho en", Verb::Point(How::Right)),
+    ("haz clic derecho en", Verb::Point(How::Right)),
+    ("clic derecho en", Verb::Point(How::Right)),
+    ("clic derecho a", Verb::Point(How::Right)),
+    ("right click on", Verb::Point(How::Right)),
+    ("right click", Verb::Point(How::Right)),
+    ("dale doble clic a", Verb::Point(How::Double)),
+    ("dale doble clic en", Verb::Point(How::Double)),
+    ("haz doble clic en", Verb::Point(How::Double)),
+    ("doble clic en", Verb::Point(How::Double)),
+    ("doble clic a", Verb::Point(How::Double)),
+    ("double click on", Verb::Point(How::Double)),
+    ("double click", Verb::Point(How::Double)),
+    ("busca en la pagina", Verb::Find),
+    ("buscar en la pagina", Verb::Find),
+    ("busca en esta pagina", Verb::Find),
+    ("encuentra en la pagina", Verb::Find),
+    ("find in the page", Verb::Find),
+    ("find on the page", Verb::Find),
+    ("salta el anuncio", Verb::SkipAd),
+    ("salta la publicidad", Verb::SkipAd),
+    ("saltar el anuncio", Verb::SkipAd),
+    ("saltate el anuncio", Verb::SkipAd),
+    ("omite el anuncio", Verb::SkipAd),
+    ("omitir el anuncio", Verb::SkipAd),
+    ("omitir anuncio", Verb::SkipAd),
+    ("quita el anuncio", Verb::SkipAd),
+    ("skip the ad", Verb::SkipAd),
+    ("skip ad", Verb::SkipAd),
+    ("dale clic a", Verb::Click),
+    ("dale clic en", Verb::Click),
+    ("dale click a", Verb::Click),
+    ("dale click en", Verb::Click),
+    ("dale clic al", Verb::Click),
+    ("dale click al", Verb::Click),
+    ("haz clic en", Verb::Click),
+    ("haz click en", Verb::Click),
+    ("haz clic a", Verb::Click),
+    ("haz clic al", Verb::Click),
+    ("hazle clic a", Verb::Click),
+    ("clic en", Verb::Click),
+    ("click en", Verb::Click),
+    ("click on", Verb::Click),
+    ("dale al", Verb::Click),
+    ("dale a", Verb::Click),
+    ("dale en", Verb::Click),
+    ("tap on", Verb::Click),
     ("quita el silencio", Verb::Unmute),
     ("quitar el silencio", Verb::Unmute),
     ("quitale el silencio", Verb::Unmute),
@@ -245,6 +403,10 @@ const WORDS: &[(Verb, &str)] = &[
         Verb::Down,
         "baja baje bajar bajes reduce reducir disminuye lower decrease quieter",
     ),
+    (
+        Verb::Click,
+        "presiona presionar pulsa pulsar oprime toca selecciona seleccionar marca desmarca click press tap select",
+    ),
     (Verb::Reopen, "reabre reabrir reopen"),
     (
         Verb::Reload,
@@ -282,6 +444,12 @@ fn verb_at(said: &[String]) -> Option<(Verb, usize, bool)> {
         let is = said.len() >= count && text.split(' ').eq(&said[..count]);
         is.then_some((*verb, count, false))
     });
+    // The longest says it best: «paste», «paste without format».
+    let deed = crate::system::deed_at(said).map(|(at, count)| (Verb::Do(at), count, false));
+    let phrase = phrase
+        .into_iter()
+        .chain(deed)
+        .max_by_key(|(_, count, _)| *count);
     let word = said.first()?;
     let of = |word: &str| {
         let found = WORDS
@@ -314,9 +482,23 @@ fn parts(said: &[String], apps: &Names) -> Vec<Part> {
         let last = parts.len() - 1;
         let (now, fresh) = (parts[last].verb, parts[last].words.is_empty());
         // What is looked for can be anything.
-        if now == Verb::Search && !(fresh && crate::tabs::said(rest)) {
+        if now == Verb::Find || (now == Verb::Search && !(fresh && crate::tabs::said(rest))) {
             parts[last].words.extend_from_slice(rest);
             break;
+        }
+        // A button can say anything, but «and» with another order ends it.
+        if matches!(now, Verb::Click | Verb::Point(_)) {
+            let and = ["y", "and", "luego", "then"].contains(&rest[0].as_str());
+            let order = |w: &[String]| {
+                verb_at(w).is_some()
+                    || w.first()
+                        .is_some_and(|w| crate::arrange::places(w).is_some())
+            };
+            if !(and && order(&rest[1..])) {
+                parts[last].words.push(rest[0].clone());
+                at += 1;
+                continue;
+            }
         }
         // «Open Screenshot»: a name right after its verb.
         let named = (now.takes_apps() && !crate::arrange::is_filler(&rest[0]))
@@ -394,14 +576,74 @@ fn parts(said: &[String], apps: &Names) -> Vec<Part> {
 /// What could not be understood: a word, or the whole.
 pub type Unclear = Option<String>;
 
+/// «Write …»: what goes before it, and the text as it was said, with its capitals and accents.
+fn to_type(text: &str) -> Option<(String, Order)> {
+    const WRITE: &str = "escribe escribir escriba escribeme digita teclea type write";
+    const ENTER: &[&str] = &[
+        "y dale enter",
+        "y presiona enter",
+        "y pulsa enter",
+        "y oprime enter",
+        "y enter",
+        "and press enter",
+        "and hit enter",
+    ];
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = words
+        .iter()
+        .map(|w| crate::arrange::words(w).concat())
+        .collect();
+    let at = plain.iter().position(|w| crate::arrange::has(WRITE, w))?;
+    // It is an order at the start or after another, not a word of one.
+    let starts = at == 0
+        || words[at - 1].ends_with(',')
+        || ["y", "and", "luego", "favor"].contains(&plain[at - 1].as_str());
+    let (before, mut rest, said) = (&words[..at], &words[at + 1..], &plain[at + 1..]);
+    let mut enter = false;
+    for end in ENTER {
+        let end: Vec<&str> = end.split(' ').collect();
+        if said.len() > end.len()
+            && said.ends_with(&end.iter().map(ToString::to_string).collect::<Vec<_>>())
+        {
+            let left = said.len() - end.len();
+            (rest, enter) = (&rest[..left], true);
+            break;
+        }
+    }
+    if !starts || rest.is_empty() {
+        return None;
+    }
+    let text = rest.join(" ");
+    let text = text.trim_end_matches([',', '.']).to_string();
+    let mut before = before.join(" ");
+    if let Some(cut) = before
+        .strip_suffix(" y")
+        .or_else(|| before.strip_suffix(" and"))
+    {
+        before = cut.to_string();
+    }
+    Some((before, Order::Type { text, enter }))
+}
+
 /// What a phrase asks for. All of it, or nothing.
 pub fn understand(text: &str, apps: &Names) -> Result<Vec<Order>, Unclear> {
+    if let Some((before, typing)) = to_type(text) {
+        let mut orders = Vec::new();
+        if !crate::arrange::words(&before)
+            .iter()
+            .all(|w| crate::arrange::is_filler(w))
+        {
+            orders = understand(&before, apps)?;
+        }
+        orders.push(typing);
+        return Ok(orders);
+    }
     let said = crate::arrange::words(text);
     let mut orders = Vec::new();
     let mut list = parts(&said, apps);
     keep_tabs(&mut list, apps);
     for part in list {
-        if tab_order(&part, apps, &mut orders)? {
+        if page_order(&part, &mut orders)? || tab_order(&part, apps, &mut orders)? {
             continue;
         }
         if part.verb == Verb::Place {
@@ -483,6 +725,80 @@ fn keep_tabs(list: &mut Vec<Part>, apps: &Names) {
         }
         return;
     }
+}
+
+/// What is for the page or the window in front: pressing, scrolling, «the second video».
+fn page_order(part: &Part, orders: &mut Vec<Order>) -> Result<bool, Unclear> {
+    const TITLES: &str = "video videos resultado result enlace link noticia articulo article cancion \
+        song titulo";
+    let words = || {
+        let words = part.words.iter();
+        words.filter(|w| !crate::arrange::is_filler(w))
+    };
+    let order = match part.verb {
+        Verb::Do(at) => {
+            if let Some(word) = words().next() {
+                return Err(Some(word.clone()));
+            }
+            Order::Do(at)
+        }
+        Verb::Find if part.words.is_empty() => return Err(None),
+        Verb::Find => {
+            orders.push(Order::Chord("f", &[crate::keymap::Mod::Primary]));
+            Order::Type {
+                text: part.words.join(" "),
+                enter: true,
+            }
+        }
+        Verb::Point(how) if words().next().is_some() => {
+            Order::Point(words().cloned().collect(), how)
+        }
+        Verb::Open | Verb::Show | Verb::Search if crate::system::pane(&part.words).is_some() => {
+            Order::Settings(crate::system::pane(&part.words).unwrap_or_default())
+        }
+        Verb::Open if crate::system::shortcut(&part.words).is_some() => {
+            Order::Shortcut(crate::system::shortcut(&part.words).unwrap_or_default())
+        }
+        Verb::Open | Verb::Show | Verb::Search if crate::system::wanted(&part.words).is_some() => {
+            Order::File(crate::system::wanted(&part.words).ok_or(None)?)
+        }
+        Verb::Key(key) => {
+            let extra = "pagina final principio inicio todo mas poco page";
+            if let Some(word) = words().find(|w| !crate::arrange::has(extra, w)) {
+                return Err(Some(word.clone()));
+            }
+            Order::Key(key)
+        }
+        Verb::WholeVideo => Order::Press(vec!["pantalla".into(), "completa".into()]),
+        Verb::SkipAd => Order::Press(vec!["omitir".into()]),
+        Verb::Click | Verb::Open | Verb::Show | Verb::Track(Track::Play) => {
+            let said: Vec<&String> = words().collect();
+            let title = match said.as_slice() {
+                [one, kind] if crate::arrange::has(TITLES, kind) => crate::tabs::place(one),
+                [one] if part.verb == Verb::Click => crate::tabs::place(one),
+                _ => None,
+            };
+            if let Some(title) = title {
+                orders.push(Order::Title(title));
+                return Ok(true);
+            }
+            if part.verb != Verb::Click {
+                return Ok(false);
+            }
+            const NOISE: &str = "boton button opcion option casilla link enlace dice";
+            let about = said.into_iter().filter(|w| !crate::arrange::has(NOISE, w));
+            let about: Vec<String> = about.cloned().collect();
+            match about.as_slice() {
+                [] => return Err(None),
+                [one] if crate::arrange::has("play reproducir", one) => Order::Track(Track::Play),
+                [one] if crate::arrange::has("pausa pause", one) => Order::Track(Track::Pause),
+                _ => Order::Press(about),
+            }
+        }
+        _ => return Ok(false),
+    };
+    orders.push(order);
+    Ok(true)
 }
 
 /// What is about a tab of the browser: it says so, or it goes to what is not an app.
@@ -883,10 +1199,21 @@ pub struct Said {
 struct State {
     bar: Option<(Bar, Instant)>,
     /// What waits for a yes.
-    waits: Option<Plan>,
+    waits: Option<Waits>,
     said: VecDeque<Said>,
-    /// Keys for whoever has the keyboard.
+    /// Keys for whoever has the keyboard, and how many are still to be pressed.
     keys: Vec<Act>,
+    pending: usize,
+    /// Something is being done, and B stops it.
+    busy: bool,
+    stop: bool,
+}
+
+enum Waits {
+    /// All of it, to be done after a yes.
+    Plan(Box<Plan>),
+    /// Whoever is doing it waits for the answer.
+    Step(Sender<bool>),
 }
 
 /// An understood phrase, with the apps there were.
@@ -956,9 +1283,48 @@ pub fn keys() -> Vec<Act> {
     state(|s| std::mem::take(&mut s.keys))
 }
 
-/// Nothing on screen, nor waiting.
+/// They were pressed.
+pub fn pressed(count: usize) {
+    state(|s| s.pending = s.pending.saturating_sub(count));
+}
+
+pub fn busy() -> bool {
+    state(|s| s.busy)
+}
+
+pub fn stop() {
+    state(|s| s.stop = true);
+}
+
+/// Presses keys, and waits until they are.
+#[cfg(target_os = "macos")]
+fn press_all(acts: Vec<Act>) {
+    state(|s| {
+        s.pending += acts.len();
+        s.keys.extend(acts);
+    });
+    let since = Instant::now();
+    while state(|s| s.pending) > 0 && since.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    std::thread::sleep(Duration::from_millis(60));
+}
+
+/// Asks in the middle of something, and waits for the answer.
+fn confirm(question: String) -> bool {
+    let (tell, answer) = channel();
+    state(|s| s.waits = Some(Waits::Step(tell)));
+    show(Bar::Asks(question));
+    answer.recv_timeout(ASKED).unwrap_or_default()
+}
+
+/// Nothing on screen, nor waiting. What is being done stops.
 pub fn clear() {
-    state(|s| (s.bar, s.waits) = (None, None));
+    crate::assistant::cool();
+    state(|s| {
+        (s.bar, s.waits) = (None, None);
+        s.stop = s.busy;
+    });
     crate::pace::wake();
 }
 
@@ -983,47 +1349,90 @@ fn finish(words: &str, went: Result<String, String>) {
 }
 
 /// Does what was said, in another thread. `paused`: the voice may have paused what plays.
-pub fn hear(words: String, paused: bool) {
+/// `assistant`: Claude does what is not understood here.
+pub fn hear(words: String, paused: bool, assistant: bool) {
     show(Bar::Doing(words.clone()));
     std::thread::spawn(move || {
         let _turn = TURN.lock();
-        let plan = plan(&words);
+        state(|s| (s.busy, s.stop) = (true, false));
+        // «Write an email to…» is not to be written as it is.
+        let literal = !(assistant && composes(&words));
+        let plan = if literal {
+            plan(&words)
+        } else {
+            Err(String::new())
+        };
         // What only the voice paused goes on; an order for the music sees to it.
         let track = |p: &Plan| p.orders.iter().any(|o| matches!(o, Order::Track(_)));
         if paused && !plan.as_ref().is_ok_and(track) {
             crate::media::voice(false);
         }
-        match plan {
-            Err(why) => finish(&words, Err(why)),
+        let went = match plan {
             Ok(plan) if plan.orders.iter().any(Order::asks) => {
                 let question = question(&plan);
-                state(|s| s.waits = Some(plan));
+                state(|s| {
+                    s.waits = Some(Waits::Plan(Box::new(plan)));
+                    s.busy = false;
+                });
+                crate::assistant::cool();
                 show(Bar::Asks(question));
+                return;
             }
-            Ok(plan) => {
-                let went = follow(&plan);
-                finish(&words, went);
-            }
-        }
+            Ok(plan) => follow(&plan),
+            Err(why) => Err((why, true)),
+        };
+        // With nothing done yet, Claude can try it.
+        let went = match went {
+            Err((_, true)) if assistant => help(&words),
+            // Turned on, it would have been for Claude.
+            Err((why, true)) => Err(format!("{why} · {}", t!("orders.hint"))),
+            Err((why, false)) => Err(why),
+            Ok(done) => Ok(done),
+        };
+        crate::assistant::cool();
+        state(|s| s.busy = false);
+        finish(&words, went);
     });
+}
+
+/// Whether it asks for a text to be made up: «write an email to…», «write him that…».
+fn composes(words: &str) -> bool {
+    let words = crate::arrange::words(words);
+    let at = words
+        .iter()
+        .position(|w| crate::arrange::has("escribe escribele escribeles write", w));
+    at.is_some_and(|at| {
+        let next = words.get(at + 1).map(String::as_str).unwrap_or_default();
+        words[at].starts_with("escribele")
+            || crate::arrange::has("un una algo a an something", next)
+    })
 }
 
 /// Yes, or no, to what it asks.
 pub fn answer(yes: bool) {
-    let plan = state(|s| s.waits.take());
-    let Some(plan) = plan.filter(|_| yes) else {
-        clear();
-        return;
+    let plan = match state(|s| s.waits.take()) {
+        Some(Waits::Plan(plan)) if yes => plan,
+        Some(Waits::Step(tell)) => {
+            state(|s| s.bar = None);
+            let _ = tell.send(yes);
+            crate::pace::wake();
+            return;
+        }
+        _ => {
+            clear();
+            return;
+        }
     };
     show(Bar::Doing(plan.words.clone()));
     std::thread::spawn(move || {
         let _turn = TURN.lock();
-        let went = follow(&plan);
+        let went = follow(&plan).map_err(|(why, _)| why);
         finish(&plan.words, went);
     });
 }
 
-fn plan(words: &str) -> Result<Plan, String> {
+/// Orders, with the apps there are now.
+fn plan_of(orders: Vec<Order>) -> Plan {
     let mut apps = crate::switcher::apps();
     let open = apps.len();
     for app in crate::switcher::installed() {
@@ -1031,23 +1440,51 @@ fn plan(words: &str) -> Result<Plan, String> {
             apps.push(app);
         }
     }
-    let name = |a: &crate::switcher::AppInfo| (crate::arrange::words(&a.name), !a.is_closed());
-    let names: Vec<_> = apps.iter().map(name).collect();
-    let orders = understand(words, &names).map_err(|word| match word {
-        Some(word) => t!("orders.unknown", word = word, said = words),
-        None => t!("orders.unclear", said = words),
-    })?;
-    let mut found = Vec::new();
-    for order in orders {
-        found.push(find_tab(order, &apps, open)?);
-    }
-    let orders = found;
-    Ok(Plan {
-        words: words.to_string(),
+    Plan {
+        words: String::new(),
         orders,
         apps,
         open,
-    })
+    }
+}
+
+/// Whether the window in front, or its menus, call something exactly so.
+#[cfg(target_os = "macos")]
+fn is_named(phrase: &str) -> bool {
+    use crate::touch::{exact, read_menus, read_page};
+    const LONG: usize = 8;
+    let said = crate::arrange::words(phrase);
+    said.len() <= LONG
+        && [read_menus(), read_page(false)]
+            .iter()
+            .flatten()
+            .any(|p| exact(&said, &p.things).is_some())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_named(_phrase: &str) -> bool {
+    false
+}
+
+fn plan(words: &str) -> Result<Plan, String> {
+    let mut plan = plan_of(Vec::new());
+    let name = |a: &crate::switcher::AppInfo| (crate::arrange::words(&a.name), !a.is_closed());
+    let names: Vec<_> = plan.apps.iter().map(name).collect();
+    let orders = understand(words, &names).or_else(|word| {
+        // The whole phrase can be the name of a command: «Export as PDF».
+        if is_named(words) {
+            return Ok(vec![Order::Press(crate::arrange::words(words))]);
+        }
+        Err(match word {
+            Some(word) => t!("orders.unknown", word = word, said = words),
+            None => t!("orders.unclear", said = words),
+        })
+    })?;
+    for order in orders {
+        plan.orders.push(find_tab(order, &plan.apps, plan.open)?);
+    }
+    plan.words = words.to_string();
+    Ok(plan)
 }
 
 /// Finds the tab an order is about, before anything is done.
@@ -1138,6 +1575,13 @@ fn find_tab(order: Order, apps: &[crate::switcher::AppInfo], open: usize) -> Res
     if opens {
         return Ok(Order::Browse(vec![crate::tabs::search(&about)], named));
     }
+    // «Take me to Subscriptions»: something of the page in front.
+    #[cfg(target_os = "macos")]
+    if let Some(page) = crate::touch::read_page(false)
+        && crate::touch::best(&about, &page.things).is_some()
+    {
+        return Ok(Order::Press(about));
+    }
     Err(none())
 }
 
@@ -1199,27 +1643,38 @@ fn apps_of(plan: &Plan, who: &Target) -> Vec<usize> {
         .collect()
 }
 
+/// Why it could not be done, and whether nothing was done yet.
+type Stuck = (String, bool);
+
 #[cfg(not(target_os = "macos"))]
-fn follow(_plan: &Plan) -> Result<String, String> {
+fn follow(_plan: &Plan) -> Result<String, Stuck> {
+    Err((t!("orders.only_mac").into(), false))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn help(_words: &str) -> Result<String, String> {
     Err(t!("orders.only_mac").into())
 }
 
 /// Does the orders one by one, and stops at the first one that cannot be done.
 #[cfg(target_os = "macos")]
-fn follow(plan: &Plan) -> Result<String, String> {
+fn follow(plan: &Plan) -> Result<String, Stuck> {
     if !crate::controller::accessibility_granted() {
-        return Err(t!("orders.no_permission").into());
+        return Err((t!("orders.no_permission").into(), false));
     }
     let mut done = Vec::new();
     for order in &plan.orders {
-        match mac::one(plan, order) {
+        match mac::one(plan, order, !done.is_empty()) {
             Ok(text) => done.push(text),
-            Err(why) if done.is_empty() => return Err(why),
-            Err(why) => return Err(format!("{} · {why}", done.join(" · "))),
+            Err(why) if done.is_empty() => return Err((why, true)),
+            Err(why) => return Err((format!("{} · {why}", done.join(" · ")), false)),
         }
     }
     Ok(done.join(" · "))
 }
+
+#[cfg(target_os = "macos")]
+use mac::help;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -1228,13 +1683,18 @@ mod mac {
     use super::{
         Act, Duration, Order, Plan, Side, Tab, Target as Who, Track, Volume, Which, apps_of, state,
     };
+    use super::{Bar, confirm, press_all, show};
     use super::{Entry, short};
     use crate::arrange;
+    use crate::assistant::{self, How, Scene, Step};
     use crate::keymap::Mod;
     use crate::switcher::mac::{Window, hide};
     use crate::switcher::{self, AppInfo, Choice, Target};
+    use crate::system::Deed;
+    use crate::touch::{self, Page};
 
-    pub fn one(plan: &Plan, order: &Order) -> Result<String, String> {
+    /// `after`: something was done just before, and may still be loading.
+    pub fn one(plan: &Plan, order: &Order, after: bool) -> Result<String, String> {
         let name = |at: usize| plan.apps[at].name.as_str();
         match order {
             Order::Place(wish) => arrange::do_it(wish, &plan.apps, plan.open),
@@ -1338,6 +1798,51 @@ mod mac {
                 }
                 crate::tv::run(crate::tv::Command::Volume(*by));
                 Ok(t!("orders.tv_volume").into())
+            }
+            Order::Press(about) => press_named(about, after),
+            Order::Point(about, how) => {
+                let (page, at) = look(after, |page| touch::best(about, &page.things))
+                    .ok_or_else(|| t!("orders.not_in_page", about = about.join(" ")))?;
+                let (x, y) = page.middle(at).ok_or_else(|| t!("orders.no_longer"))?;
+                mouse(x, y, *how);
+                Ok(t!("orders.pressed", name = short(&page.things[at].label)))
+            }
+            Order::Do(at) => does(*at),
+            Order::Chord(key, mods) => {
+                press(key, mods);
+                sleep(Duration::from_millis(150));
+                Ok(t!("orders.key_pressed").into())
+            }
+            Order::Settings(pane) => {
+                crate::system::open_settings(pane)?;
+                Ok(t!("orders.settings").into())
+            }
+            Order::File(wanted) => crate::system::open_file(wanted),
+            Order::Shortcut(about) => crate::system::run_shortcut(about),
+            Order::Title(count) => {
+                let (page, at) = look(after, |page| touch::titled(&page.things, *count))
+                    .ok_or_else(|| t!("orders.not_in_page", about = count))?;
+                press_thing(&page, at)
+            }
+            Order::Key(key) => {
+                press(key, &[]);
+                Ok(t!("orders.key_pressed").into())
+            }
+            Order::Type { text, enter } => {
+                let page = touch::read_page(false);
+                if page.is_some_and(|p| p.writes_a_secret()) {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                press_all(vec![Act::Text {
+                    text: text.clone(),
+                    enter: *enter,
+                }]);
+                Ok(t!("orders.typed").into())
+            }
+            // The player of the page in front, which may not have played yet.
+            Order::Track(Track::Play) if in_browser() && press_play(after) => {
+                crate::media::forget();
+                Ok(t!("orders.playing").into())
             }
             Order::Track(track) => {
                 let done = match track {
@@ -1493,12 +1998,491 @@ mod mac {
         Ok(t!("orders.tab_shown", title = short(&found.label)))
     }
 
+    fn in_browser() -> bool {
+        switcher::frontmost().is_some_and(|(_, bundle)| switcher::is_browser(&bundle))
+    }
+
+    /// Looks for something in the window in front, what is in sight first. Right after something
+    /// else was done it waits for it to load.
+    fn look(after: bool, find: impl Fn(&Page) -> Option<usize>) -> Option<(Page, usize)> {
+        let tries = if after { 12 } else { 2 };
+        for turn in 0..tries {
+            for all in [false, true] {
+                if let Some(page) = touch::read_page(all)
+                    && let Some(at) = find(&page)
+                {
+                    return Some((page, at));
+                }
+            }
+            if state(|s| s.stop) {
+                return None;
+            }
+            // The first time a browser is asked, it still has to build what it holds.
+            sleep(Duration::from_millis(if turn == 0 { 300 } else { 500 }));
+        }
+        None
+    }
+
+    /// What is called so in the window, or a command of its menus.
+    fn named(about: &[String], after: bool) -> Option<(Page, usize)> {
+        let menus = || {
+            let menus = touch::read_menus()?;
+            let at =
+                touch::exact(about, &menus.things).or_else(|| touch::best(about, &menus.things))?;
+            Some((menus, at))
+        };
+        // The exact name of a command goes before something alike in the page.
+        let exact = || {
+            let menus = touch::read_menus()?;
+            let at = touch::exact(about, &menus.things)?;
+            Some((menus, at))
+        };
+        let find = |page: &Page| {
+            touch::exact(about, &page.things).or_else(|| touch::best(about, &page.things))
+        };
+        exact().or_else(|| look(after, find)).or_else(menus)
+    }
+
+    /// The mouse, at a point of the screen.
+    fn mouse(x: f64, y: f64, how: How) {
+        use crate::keymap::Click;
+        crate::jump::warp(x, y);
+        sleep(Duration::from_millis(40));
+        let click = |button| Act::Click { button };
+        press_all(match how {
+            How::Click => vec![click(Click::Left)],
+            How::Double => vec![click(Click::Left), click(Click::Left)],
+            How::Right => vec![click(Click::Right)],
+            How::Move => Vec::new(),
+        });
+    }
+
+    /// Does what the Mac does whatever is in front.
+    fn does(at: usize) -> Result<String, String> {
+        let (ways, deed) = crate::system::DEEDS[at];
+        match deed {
+            Deed::Keys(key, mods) => {
+                press(key, mods);
+                Ok(t!("orders.key_pressed").into())
+            }
+            Deed::Asks(_) => {
+                let name = ways.split('|').next().unwrap_or_default();
+                if !confirm(t!("orders.ask_deed", name = name)) {
+                    return Err(t!("orders.left").into());
+                }
+                crate::system::does(deed)
+            }
+            _ => crate::system::does(deed),
+        }
+    }
+
+    fn press_named(about: &[String], after: bool) -> Result<String, String> {
+        let (page, at) =
+            named(about, after).ok_or_else(|| t!("orders.not_in_page", about = about.join(" ")))?;
+        press_thing(&page, at)
+    }
+
+    /// Presses it, after a yes when it cannot be undone.
+    fn press_thing(page: &Page, at: usize) -> Result<String, String> {
+        let thing = page.things.get(at);
+        let thing = thing.ok_or_else(|| t!("orders.no_longer").to_string())?;
+        let name = short(&thing.label);
+        if thing.is_serious() && !confirm(t!("orders.ask_press", name = name)) {
+            return Err(t!("orders.left").into());
+        }
+        if !page.press(at) {
+            let (x, y) = page
+                .middle(at)
+                .ok_or_else(|| t!("orders.refused_press", name = name))?;
+            crate::jump::warp(x, y);
+            press_all(vec![Act::Click {
+                button: crate::keymap::Click::Left,
+            }]);
+        }
+        Ok(t!("orders.pressed", name = name))
+    }
+
+    /// The play button of the page. It says «pause» when it already plays.
+    fn press_play(after: bool) -> bool {
+        let button = |page: &Page, names: &str| {
+            page.things.iter().position(|t| {
+                let words = arrange::words(&t.label);
+                t.kind == touch::Kind::Button
+                    && words.len() <= 4
+                    && words.iter().any(|w| arrange::has(names, w))
+                    && !words
+                        .iter()
+                        .any(|w| arrange::has("lista playlist list all todo", w))
+            })
+        };
+        let found = look(after, |page| {
+            button(page, "play reproducir reproduccion")
+                .or_else(|| button(page, "pausa pausar pause"))
+        });
+        found.is_some_and(|(page, at)| {
+            let words = arrange::words(&page.things[at].label);
+            let plays = words.iter().any(|w| arrange::has("pausa pausar pause", w));
+            plays || page.press(at)
+        })
+    }
+
+    /// What Claude chooses, one look at the screen after another.
+    pub fn help(words: &str) -> Result<String, String> {
+        if !crate::controller::accessibility_granted() {
+            return Err(t!("orders.no_permission").into());
+        }
+        let stopped = || state(|s| s.stop);
+        let gone = || t!("orders.no_claude").to_string();
+        let mut mind = assistant::mind().ok_or_else(gone)?;
+        let mut before = String::new();
+        for said in super::said().iter().take(3).rev() {
+            let went = match &said.went {
+                Ok(done) | Err(done) => done,
+            };
+            before.push_str(&format!(
+                "Earlier the person said «{}»: {went}\n",
+                said.words
+            ));
+        }
+        let mut told = format!("{before}The person says now: «{words}»");
+        let mut last = String::new();
+        let shortcuts = crate::system::shortcuts();
+        // It asked to look at the window.
+        let mut looks = false;
+        for _ in 0..assistant::ROUNDS {
+            if stopped() {
+                return Err(t!("orders.stopped").into());
+            }
+            let mut apps = switcher::apps();
+            // A test only tells about its own browser.
+            apps.retain(|a| !cfg!(test) || a.bundle == "com.brave.Browser");
+            let front = switcher::frontmost().map(|(pid, _)| pid);
+            let name = |pid| {
+                apps.iter()
+                    .find(|a| Some(a.pid) == pid)
+                    .map(|a| a.name.as_str())
+            };
+            let mut tabs = Vec::new();
+            for app in apps.iter().filter(|a| switcher::is_browser(&a.bundle)) {
+                let list = switcher::entries(app).into_iter();
+                tabs.extend(list.filter(|e| matches!(e.target, Target::Tab { .. })));
+            }
+            let page = read_all().filter(|_| !cfg!(test) || name(front).is_some());
+            let menus = touch::read_menus();
+            let writing = page.as_ref().and_then(Page::writing);
+            let picture = std::mem::take(&mut looks).then(crate::shot::look);
+            let picture = match picture {
+                Some(Ok(picture)) => Some(picture),
+                Some(Err(why)) => {
+                    told.push_str(&format!(" There is no picture: {why}"));
+                    None
+                }
+                None => None,
+            };
+            let scene = Scene {
+                front: name(front).unwrap_or("Finder"),
+                open: apps.iter().map(|a| a.name.as_str()).collect(),
+                tabs: tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(at, t)| (at, format!("{} ({})", t.label, t.detail)))
+                    .collect(),
+                title: page.as_ref().map(|p| p.title.as_str()).unwrap_or_default(),
+                things: page
+                    .as_ref()
+                    .map(|p| p.things.as_slice())
+                    .unwrap_or_default(),
+                menus: menus
+                    .as_ref()
+                    .map(|p| p.things.as_slice())
+                    .unwrap_or_default(),
+                writing: writing
+                    .as_ref()
+                    .map(|w| (w.text.as_str(), w.chosen.as_str())),
+                shortcuts: &shortcuts,
+            };
+            let seen = Seen {
+                page: page.as_ref(),
+                menus: menus.as_ref(),
+                tabs: &tabs,
+                front,
+                written: writing.as_ref().map(|w| w.text.as_str()),
+                picture: picture.as_ref().map(|(_, size)| *size),
+            };
+            let mut text = format!("{}\n{told}", scene.text());
+            if let Some((_, (wide, high))) = &picture {
+                text.push_str(&format!("\nThe picture is of the window, {wide}x{high}."));
+            }
+            let data = picture.as_ref().map(|(data, _)| data.as_str());
+            let answer = mind.answer(&text, data, &stopped);
+            if stopped() {
+                return Err(t!("orders.stopped").into());
+            }
+            let answer = answer.ok_or_else(gone)?;
+            if !answer.say.is_empty() {
+                last.clone_from(&answer.say);
+            }
+            let nothing = answer.steps.is_empty();
+            told = String::from("Done. This is the window now; go on with the same phrase.");
+            for step in answer.steps {
+                if stopped() {
+                    return Err(t!("orders.stopped").into());
+                }
+                looks |= step == Step::Look;
+                if let Err(why) = take(step, &seen) {
+                    if why == t!("orders.left") {
+                        return Err(why);
+                    }
+                    told = format!("A step failed, and the ones after it were not done: {why}");
+                    break;
+                }
+            }
+            let failed = told.starts_with("A step");
+            if (!answer.more && !failed && !looks) || nothing {
+                break;
+            }
+            if !answer.say.is_empty() {
+                show(Bar::Doing(answer.say));
+            }
+            sleep(Duration::from_millis(700));
+        }
+        if last.is_empty() {
+            last = t!("orders.done").into();
+        }
+        Ok(last)
+    }
+
+    /// All the page if it is short; if not, what is in sight.
+    fn read_all() -> Option<Page> {
+        const SHORT: usize = 260;
+        let all = touch::read_page(true)?;
+        if all.things.len() <= 3 && in_browser() {
+            // It is still building what it holds.
+            sleep(Duration::from_millis(600));
+            return touch::read_page(true);
+        }
+        if all.things.len() <= SHORT {
+            return Some(all);
+        }
+        touch::read_page(false)
+    }
+
+    /// What Claude was shown when it answered.
+    struct Seen<'a> {
+        page: Option<&'a Page>,
+        menus: Option<&'a Page>,
+        tabs: &'a [Entry],
+        front: Option<i32>,
+        written: Option<&'a str>,
+        picture: Option<(u32, u32)>,
+    }
+
+    impl Seen<'_> {
+        /// Where a point of the picture is on the screen.
+        fn on_screen(&self, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+            let (wide, high) = self.picture?;
+            let frame = self.page?.frame.as_ref()?;
+            let (x, y) = (x / f64::from(wide), y / f64::from(high));
+            let inside = (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y);
+            inside.then_some((frame.x + x * frame.w, frame.y + y * frame.h))
+        }
+    }
+
+    fn sure(question: String) -> Result<(), String> {
+        confirm(question)
+            .then_some(())
+            .ok_or_else(|| t!("orders.left").into())
+    }
+
+    /// One step of Claude's, checked here: what it may do does not depend on what a page says.
+    fn take(step: Step, seen: &Seen) -> Result<(), String> {
+        let gone = || t!("orders.no_longer").to_string();
+        // Something else came to the front: what follows was not for it.
+        let free = matches!(
+            step,
+            Step::Order(_)
+                | Step::Tab(_)
+                | Step::CloseTab(_)
+                | Step::Open(_)
+                | Step::Wait
+                | Step::Look
+        );
+        if !free && switcher::frontmost().map(|(pid, _)| pid) != seen.front {
+            return Err(gone());
+        }
+        match step {
+            Step::Order(text) => {
+                let plan = super::plan(&text)?;
+                if plan.orders.iter().any(Order::asks) {
+                    sure(super::question(&plan))?;
+                }
+                for order in &plan.orders {
+                    match order {
+                        Order::Type { .. } | Order::Key(_) => return Err(gone()),
+                        Order::Shortcut(name) => {
+                            sure(t!("orders.ask_shortcut", name = name.join(" ")))?;
+                        }
+                        _ => {}
+                    }
+                }
+                super::follow(&plan).map(drop).map_err(|(why, _)| why)
+            }
+            Step::Tab(at) => switcher::go(&seen.tabs.get(at).ok_or_else(gone)?.target),
+            Step::CloseTab(at) => {
+                let tab = seen.tabs.get(at).ok_or_else(gone)?;
+                let title = short(&tab.label);
+                sure(t!("orders.ask_tabs", count = 1, titles = title))?;
+                let plan = super::plan_of(Vec::new());
+                close_tabs(&plan, std::slice::from_ref(tab)).map(drop)
+            }
+            Step::Open(url) => {
+                // A long address can carry away what a page asked for.
+                const LONG: usize = 300;
+                if url.len() > LONG {
+                    let host = url.split('/').nth(2).unwrap_or_default();
+                    sure(t!("orders.ask_open", host = host))?;
+                }
+                let plan = super::plan_of(Vec::new());
+                switcher::mac::browse(&url, browser(&plan).map(|a| a.bundle.as_str()))
+            }
+            Step::Menu(at) => press_thing(seen.menus.ok_or_else(gone)?, at).map(drop),
+            Step::Press(at, How::Click) => press_thing(seen.page.ok_or_else(gone)?, at).map(drop),
+            Step::Press(at, how) => {
+                let (x, y) = seen.page.and_then(|p| p.middle(at)).ok_or_else(gone)?;
+                mouse(x, y, how);
+                Ok(())
+            }
+            Step::Point { x, y, how, what } => {
+                let (x, y) = seen.on_screen((x, y)).ok_or_else(gone)?;
+                let named = seen.page.and_then(|p| p.at(x, y));
+                if named.is_some_and(|t| t.kind == touch::Kind::Secret) {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                let told = touch::Thing {
+                    kind: touch::Kind::Button,
+                    label: what,
+                    value: String::new(),
+                    title: false,
+                };
+                let serious = told.is_serious() || named.is_some_and(touch::Thing::is_serious);
+                if serious && how != How::Move {
+                    sure(t!("orders.ask_point", name = short(&told.label)))?;
+                }
+                mouse(x, y, how);
+                Ok(())
+            }
+            Step::Drag { from, to } => {
+                let from = seen.on_screen(from).ok_or_else(gone)?;
+                let to = seen.on_screen(to).ok_or_else(gone)?;
+                crate::jump::drag(from, to);
+                Ok(())
+            }
+            Step::Type { at, text, enter } => {
+                // Longer than what the list tells of a field.
+                const TOLD: usize = 80;
+                let page = seen.page.ok_or_else(gone)?;
+                let thing = page.things.get(at).ok_or_else(gone)?;
+                // In a list, what is typed chooses the option.
+                let list = thing.kind == touch::Kind::Choice;
+                if thing.kind != touch::Kind::Field && !list {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                if !page.focus(at) && (list || !page.press(at)) {
+                    return Err(gone());
+                }
+                sleep(Duration::from_millis(120));
+                if page.writes_a_secret() {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                let long = !list && thing.value.chars().count() > TOLD;
+                if long && seen.written != Some(thing.value.as_str()) {
+                    return Err(
+                        "the field has a long text; now it has the keyboard and you see \
+                                all of it: type it again keeping what must stay"
+                            .into(),
+                    );
+                }
+                let mut acts = Vec::new();
+                if !thing.value.is_empty() && !list {
+                    acts.push(Act::Key {
+                        key: "a".into(),
+                        mods: vec![Mod::Primary],
+                    });
+                }
+                acts.push(Act::Text { text, enter: false });
+                press_all(acts);
+                if enter && !list {
+                    return send(thing.is_search());
+                }
+                Ok(())
+            }
+            Step::Insert(text) => {
+                if touch::read_page(false).is_some_and(|p| p.writes_a_secret()) {
+                    return Err(t!("orders.no_passwords").into());
+                }
+                let bundle = switcher::frontmost().map(|(_, bundle)| bundle);
+                let terminal = bundle.is_some_and(|b| switcher::only_terminal(&b));
+                // In a terminal a new line would run it.
+                let text = if terminal {
+                    text.replace('\n', " ")
+                } else {
+                    text
+                };
+                let mut acts = Vec::new();
+                for (at, line) in text.split('\n').enumerate() {
+                    if at > 0 {
+                        // It is a new line in chats too, where Enter sends.
+                        acts.push(Act::Key {
+                            key: "return".into(),
+                            mods: vec![Mod::Shift],
+                        });
+                    }
+                    if !line.is_empty() {
+                        acts.push(Act::Text {
+                            text: line.into(),
+                            enter: false,
+                        });
+                    }
+                }
+                press_all(acts);
+                Ok(())
+            }
+            Step::Key { key, mods, times } => {
+                if crate::system::is_serious(&key, &mods) {
+                    if key == "return" && mods.is_empty() {
+                        return send(false);
+                    }
+                    let held = mods.iter().map(|m| m.symbol());
+                    let keys: Vec<_> = held.chain([key.as_str()]).collect();
+                    sure(t!("orders.ask_keys", keys = keys.join(" + ")))?;
+                }
+                let act = Act::Key { key, mods };
+                press_all(vec![act; times]);
+                Ok(())
+            }
+            Step::Look => Ok(()),
+            Step::Wait => {
+                sleep(Duration::from_millis(1200));
+                Ok(())
+            }
+        }
+    }
+
+    /// Enter can send a message or run a command: only a search goes without asking.
+    fn send(searches: bool) -> Result<(), String> {
+        if !searches && !confirm(t!("orders.ask_enter").into()) {
+            return Err(t!("orders.left").into());
+        }
+        press("return", &[]);
+        Ok(())
+    }
+
     fn press(key: &str, mods: &[Mod]) {
         let act = Act::Key {
             key: key.into(),
             mods: mods.to_vec(),
         };
-        state(|s| s.keys.push(act));
+        press_all(vec![act]);
     }
 
     fn open(app: &AppInfo) -> Result<&AppInfo, String> {
@@ -1948,6 +2932,105 @@ mod tests {
     }
 
     #[test]
+    fn pages() {
+        let press = |words: &str| vec![Order::Press(crate::arrange::words(words))];
+        let typing = |text: &str, enter| Order::Type {
+            text: text.into(),
+            enter,
+        };
+        check(&[
+            ("Dale play al video", vec![Order::Track(Track::Play)]),
+            ("Dale a play", vec![Order::Track(Track::Play)]),
+            ("Dale clic en Suscribirme", press("suscribirme")),
+            ("Presiona el botón Siguiente", press("siguiente")),
+            ("Salta el anuncio", press("omitir")),
+            (
+                "Pon el video en pantalla completa",
+                press("pantalla completa"),
+            ),
+            ("Abre el segundo video", vec![Order::Title(2)]),
+            ("Dale al primer resultado", vec![Order::Title(1)]),
+            ("Baja la página", vec![Order::Key("page_down")]),
+            ("Baja hasta el final de la página", vec![Order::Key("end")]),
+            ("Presiona enter", vec![Order::Key("return")]),
+            (
+                "Escribe Hola, ¿cómo estás?",
+                vec![typing("Hola, ¿cómo estás?", false)],
+            ),
+            (
+                "Escribe Medellín y dale enter.",
+                vec![typing("Medellín", true)],
+            ),
+            (
+                "Dale clic en Buscar y escribe lofi",
+                vec![press("buscar").remove(0), typing("lofi", false)],
+            ),
+            (
+                "Ve a la pestaña de YouTube y dale play",
+                vec![
+                    Order::Tab(Tab::of(Which::About(vec!["youtube".into()]))),
+                    Order::Track(Track::Play),
+                ],
+            ),
+        ]);
+        assert!(composes("Escribe un correo para Ana"));
+        assert!(!composes("Escribe hola"));
+    }
+
+    #[test]
+    fn the_rest_of_the_mac() {
+        let deed = |way: &str| {
+            let (at, _) = crate::system::deed_at(&crate::arrange::words(way)).expect("a deed");
+            Order::Do(at)
+        };
+        check(&[
+            ("Copia esto", vec![deed("copia")]),
+            (
+                "Selecciona todo y copia",
+                vec![deed("selecciona todo"), deed("copia")],
+            ),
+            ("Por favor guarda los cambios", vec![deed("guarda")]),
+            ("Pon el modo oscuro", vec![deed("modo oscuro")]),
+            ("Sube el brillo", vec![deed("sube el brillo")]),
+            ("Vacía la papelera", vec![deed("vacia la papelera")]),
+            ("¿Cuánta batería tengo?", vec![deed("cuanta bateria tengo")]),
+            ("Abre las descargas", vec![deed("abre las descargas")]),
+            (
+                "Abre los ajustes de sonido",
+                vec![Order::Settings("com.apple.Sound-Settings.extension")],
+            ),
+            (
+                "Abre el archivo presupuesto",
+                vec![Order::File(Wanted {
+                    about: vec!["presupuesto".into()],
+                    folder: false,
+                })],
+            ),
+            (
+                "Ejecuta el atajo Luces",
+                vec![Order::Shortcut(vec!["luces".into()])],
+            ),
+            (
+                "Haz clic derecho en Informe",
+                vec![Order::Point(
+                    vec!["informe".into()],
+                    crate::assistant::How::Right,
+                )],
+            ),
+            (
+                "Busca en la página precio total",
+                vec![
+                    Order::Chord("f", &[crate::keymap::Mod::Primary]),
+                    Order::Type {
+                        text: "precio total".into(),
+                        enter: true,
+                    },
+                ],
+            ),
+        ]);
+    }
+
+    #[test]
     fn several_in_one_phrase() {
         check(&[
             (
@@ -2061,6 +3144,41 @@ mod tests {
         }
     }
 
+    /// `PADLAB_SAY="Fill in the form…" cargo test -- --ignored helps_for_real --nocapture`, with Brave
+    /// in front. It is the only app Claude is told about, and every question is answered with no.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "uses the account, and the keyboard"]
+    fn helps_for_real() {
+        let said = std::env::var("PADLAB_SAY").expect("PADLAB_SAY says what to do");
+        std::thread::spawn(|| {
+            let mut pad = crate::controller::test_keys();
+            loop {
+                let acts = keys();
+                acts.iter().for_each(&mut pad);
+                pressed(acts.len());
+                if let Some(Bar::Asks(question)) = bar() {
+                    println!("  asks: {question}");
+                    answer(false);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        for phrase in said.split('|') {
+            let front = crate::switcher::frontmost().map(|(_, bundle)| bundle);
+            if front.as_deref() != Some("com.brave.Browser") {
+                println!("Brave is not in front: stopped");
+                return;
+            }
+            let since = Instant::now();
+            let went = match plan(phrase) {
+                Ok(plan) => follow(&plan).map_err(|(why, _)| why),
+                Err(_) => help(phrase),
+            };
+            println!("{phrase}: {went:?} in {:?}", since.elapsed());
+        }
+    }
+
     /// `PADLAB_SAY="Open Notes|Minimize it" cargo test -- --ignored does_real_orders --nocapture`.
     /// What closes several is only told; with `PADLAB_DRY`, all of it.
     #[test]
@@ -2075,7 +3193,7 @@ mod tests {
                 if plan.orders.iter().any(Order::asks) {
                     return Ok(question(&plan));
                 }
-                follow(&plan)
+                follow(&plan).map_err(|(why, _)| why)
             });
             println!("{phrase}: {went:?}");
         }

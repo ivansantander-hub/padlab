@@ -10,7 +10,7 @@ use crate::ui::widgets;
 
 impl TesterApp {
     pub(super) fn voice_view(&mut self, ui: &mut Ui, area: Rect) {
-        let top_h = 144.0;
+        let top_h = 218.0;
         let top = Rect::from_min_size(area.min, Vec2::new(area.width(), top_h));
         place(ui, top, |ui| {
             widgets::card(ui, top.size(), "", |ui| {
@@ -19,13 +19,20 @@ impl TesterApp {
                 widgets::faint_text(ui, t!("voice_view.about"));
                 ui.add_space(4.0);
                 let config = self.controller.config.lock();
-                let mut on = config.map(|c| c.voice_orders).unwrap_or_default();
-                let toggle = widgets::toggle(ui, &mut on, t!("voice_view.toggle"));
-                if toggle.changed()
+                let (orders, assistant) = config
+                    .map(|c| (c.voice_orders, c.assistant))
+                    .unwrap_or_default();
+                let (mut on, mut free) = (orders, assistant);
+                widgets::toggle(ui, &mut on, t!("voice_view.toggle"));
+                ui.add_space(4.0);
+                widgets::toggle(ui, &mut free, t!("voice_view.assistant"));
+                ui.add_space(2.0);
+                widgets::faint_text(ui, t!("voice_view.assistant_about"));
+                if (on, free) != (orders, assistant)
                     && self.demo.is_none()
                     && let Ok(mut config) = self.controller.config.lock()
                 {
-                    config.voice_orders = on;
+                    (config.voice_orders, config.assistant) = (on, free);
                     config.save();
                 }
             });
@@ -43,10 +50,11 @@ impl TesterApp {
                 for (title, lines) in [
                     (t!("voice_view.windows"), t!("voice_view.windows_say")),
                     (t!("voice_view.tabs"), t!("voice_view.tabs_say")),
+                    (t!("voice_view.pages"), t!("voice_view.pages_say")),
+                    (t!("voice_view.mac"), t!("voice_view.mac_say")),
                     (t!("voice_view.apps"), t!("voice_view.apps_say")),
                     (t!("voice_view.screens"), t!("voice_view.screens_say")),
                     (t!("voice_view.system"), t!("voice_view.system_say")),
-                    (t!("voice_view.several"), t!("voice_view.several_say")),
                 ] {
                     ui.add_space(5.0);
                     let title = RichText::new(title).font(theme::semibold(13.5));
@@ -56,7 +64,7 @@ impl TesterApp {
                 }
             });
         });
-        let how_h = 176.0;
+        let how_h = 196.0;
         let how = column(1.0, 0.0, how_h);
         place(ui, how, |ui| {
             widgets::card(ui, how.size(), t!("voice_view.how"), |ui| {
@@ -65,6 +73,7 @@ impl TesterApp {
                     t!("voice_view.how_2"),
                     t!("voice_view.how_3"),
                     t!("voice_view.how_4"),
+                    t!("voice_view.how_5"),
                 ] {
                     ui.add_space(3.0);
                     ui.label(RichText::new(line).font(theme::regular(13.5)));

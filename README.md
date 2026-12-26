@@ -51,7 +51,7 @@ switcher, jump-to-click and Claude Code voice.
 |---|---|
 | **A / B** | Enter / Esc |
 | **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
-| **X** | Voice orders for the Mac: open, close, minimize, merge or move windows to the TV, browser tabs, volume, music, screenshot; X again does it |
+| **X** | Voice orders for the Mac: windows, apps, browser tabs, pages, menus, files, settings, music; X again does it. With the assistant on, Claude does the rest: forms, free phrases, tasks of several steps |
 | **X twice** | In Orca, removes the selected Claude Code session |
 | **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |

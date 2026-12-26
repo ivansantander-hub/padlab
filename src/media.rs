@@ -88,6 +88,19 @@ pub fn apply(on: bool) -> &'static str {
     }
 }
 
+/// A key of the keyboard's top row.
+pub fn press(key: isize) {
+    mac::press(key);
+}
+
+/// What was paused by the voice stays as it is.
+pub fn forget() {
+    let _turn = TURN.lock();
+    if let Ok(mut paused) = PAUSED.lock() {
+        *paused = None;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Track {
     Pause,

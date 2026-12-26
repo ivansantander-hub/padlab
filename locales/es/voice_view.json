@@ -11,8 +11,6 @@
   "screens_say": "«Edge a la tele y Brave en el Mac», «Edge y Brave en la tele», «intercambia las ventanas», «trae todo al Mac»",
   "system": "Sistema",
   "system_say": "«Sube el volumen», «volumen al 50», «silencio», «pausa la música», «siguiente canción», «captura de pantalla», «bloquea el Mac»",
-  "several": "Varias a la vez",
-  "several_say": "«Abre Spotify, minimiza Word y sube el volumen»",
   "how": "Cómo se usa",
   "how_1": "{X} empieza a escuchar, y {X} otra vez lo hace.",
   "how_2": "{B} cancela.",
@@ -22,5 +20,12 @@
   "none_yet": "Todavía no has dado ninguna.",
   "said": "«{words}»",
   "tabs": "Pestañas del navegador",
-  "tabs_say": "«Ve a la pestaña de YouTube», «quiero ver el correo», «siguiente pestaña», «abre una pestaña nueva», «cierra las pestañas de GitHub», «busca vuelos a Cartagena», «unifica las ventanas de Edge»"
+  "tabs_say": "«Ve a la pestaña de YouTube», «quiero ver el correo», «siguiente pestaña», «abre una pestaña nueva», «cierra las pestañas de GitHub», «busca vuelos a Cartagena», «unifica las ventanas de Edge»",
+  "assistant": "Asistente: Claude hace lo que PadLab no entienda",
+  "assistant_about": "Frases libres, formularios y tareas de varios pasos. Claude recibe lo que dices, los nombres de tus apps, atajos y pestañas, y el texto de la ventana del frente (o su imagen). Nunca lee ni escribe en campos de contraseña, y pregunta antes de enviar, pagar, publicar o borrar.",
+  "pages": "Páginas",
+  "pages_say": "«Dale play al video», «dale clic en Suscribirme», «baja la página», «escribe hola», o el nombre de un comando del menú",
+  "how_5": "{B} detiene lo que esté haciendo.",
+  "mac": "El Mac",
+  "mac_say": "«Copia esto», «abre las descargas», «abre el archivo presupuesto», «abre los ajustes de sonido», «modo oscuro», «cuánta batería tengo»"
 }
