@@ -277,5 +277,7 @@
   "search": "Buscar",
   "hold_run": "Mantén: ejecutar",
   "tab_tv": "Tele",
-  "say_watch": "Di qué quieres ver"
+  "say_watch": "Di qué quieres ver",
+  "say_windows": "Di qué va a cada pantalla: «Edge a la tele y Brave en el Mac»",
+  "move_them": "Mover"
 }

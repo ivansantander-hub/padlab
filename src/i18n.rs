@@ -140,6 +140,7 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "page",
     "commands",
     "shot",
+    "arrange",
     "tv",
     "tv_view",
 );

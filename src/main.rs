@@ -13,6 +13,7 @@ mod activity;
 mod agents;
 mod analysis;
 mod app;
+mod arrange;
 mod changes;
 mod claude_hooks;
 mod clipboard;

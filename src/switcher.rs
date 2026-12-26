@@ -674,6 +674,8 @@ pub(crate) mod mac {
             value: CFTypeRef,
         ) -> i32;
         fn AXUIElementPerformAction(element: CFTypeRef, action: CFTypeRef) -> i32;
+        fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
+        fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
         fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
         fn CGColorSpaceCreateDeviceRGB() -> CFTypeRef;
         fn CGBitmapContextCreate(
@@ -803,6 +805,79 @@ pub(crate) mod mac {
         })
     }
 
+    /// A window of another app.
+    pub(crate) struct Window(Cf);
+
+    impl Window {
+        const POINT: u32 = 1;
+        const SIZE: u32 = 2;
+
+        /// The windows of an app, the last used first.
+        pub(crate) fn of(pid: i32) -> Vec<Self> {
+            // SAFETY: a plain constructor; it returns a +1 reference for any pid.
+            let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
+            standard_windows(&app).into_iter().map(Self).collect()
+        }
+
+        /// Two numbers of the window: a point or a size.
+        fn pair(&self, name: &str, kind: u32) -> Option<[f64; 2]> {
+            let value = attribute(self.0.0, name)?;
+            let mut out = [0.0_f64; 2];
+            // SAFETY: CGPoint and CGSize are two doubles, and the call checks the kind.
+            unsafe { AXValueGetValue(value.0, kind, out.as_mut_ptr().cast()) }.then_some(out)
+        }
+
+        fn set_pair(&self, name: &str, kind: u32, pair: [f64; 2]) {
+            let name = cfstr(name);
+            // SAFETY: as in `pair`; the value is +1 and released by `Cf`.
+            unsafe {
+                let value = AXValueCreate(kind, pair.as_ptr().cast());
+                if value.is_null() {
+                    return;
+                }
+                let value = Cf(value);
+                let name = objc2::rc::Retained::as_ptr(&name).cast();
+                AXUIElementSetAttributeValue(self.0.0, name, value.0);
+            }
+        }
+
+        pub(crate) fn frame(&self) -> Option<crate::arrange::Frame> {
+            let [x, y] = self.pair("AXPosition", Self::POINT)?;
+            let [w, h] = self.pair("AXSize", Self::SIZE)?;
+            Some(crate::arrange::Frame { x, y, w, h })
+        }
+
+        pub(crate) fn set_frame(&self, to: &crate::arrange::Frame) {
+            self.set_pair("AXPosition", Self::POINT, [to.x, to.y]);
+            self.set_pair("AXSize", Self::SIZE, [to.w, to.h]);
+        }
+
+        pub(crate) fn is_full(&self) -> bool {
+            bool_attribute(self.0.0, "AXFullScreen")
+        }
+
+        pub(crate) fn set_full(&self, on: bool) -> bool {
+            set_bool(self.0.0, "AXFullScreen", on) == 0
+        }
+
+        pub(crate) fn is_minimized(&self) -> bool {
+            bool_attribute(self.0.0, "AXMinimized")
+        }
+
+        /// Out of the Dock, if it was there.
+        pub(crate) fn show(&self) {
+            if self.is_minimized() {
+                set_bool(self.0.0, "AXMinimized", false);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+
+        /// Above the other windows of its app.
+        pub(crate) fn raise(&self) {
+            perform(self.0.0, "AXRaise");
+        }
+    }
+
     /// A control of another app, found by its identifier or its description.
     pub(crate) struct Control(Cf);
 
@@ -836,7 +911,7 @@ pub(crate) mod mac {
         children.find_map(|child| within(child, is, depth + 1))
     }
 
-    fn pid_of(bundle: &str) -> Option<i32> {
+    pub(crate) fn pid_of(bundle: &str) -> Option<i32> {
         autoreleasepool(|_| {
             let bundle = cfstr(bundle);
             // SAFETY: documented NSRunningApplication selectors; pointers checked.

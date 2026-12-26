@@ -198,6 +198,7 @@ pub enum Doing {
     Asking,
     Searching,
     Pairing,
+    Moving,
 }
 
 /// What is known of the TV, to draw it and to choose.
@@ -220,6 +221,8 @@ pub struct State {
     pub folder: Option<Folder>,
     pub doing: Option<Doing>,
     pub error: Option<Error>,
+    /// What the windows did, or why they did not.
+    pub arranged: Option<Result<String, String>>,
 }
 
 /// What can be asked.
@@ -251,6 +254,8 @@ pub enum Command {
     Share {
         ahead: bool,
     },
+    /// Move windows between the screens, as this phrase says.
+    Arrange(String),
 }
 
 /// What stays alive while the TV plays a file from here.
@@ -343,9 +348,10 @@ pub fn run(command: Command) {
             Command::Look { .. } | Command::Other => Doing::Looking,
             Command::Search(_) => Doing::Searching,
             Command::Pair(_) => Doing::Pairing,
+            Command::Arrange(_) => Doing::Moving,
             _ => Doing::Asking,
         };
-        change(|s| (s.doing, s.error) = (Some(doing), None));
+        change(|s| (s.doing, s.error, s.arranged) = (Some(doing), None, None));
         let result = obey(command);
         change(|s| (s.doing, s.error) = (None, result.err()));
     });
@@ -424,6 +430,15 @@ fn obey(command: Command) -> Result<(), Error> {
             stopped
         }
         Command::Mirror => mirror(),
+        Command::Arrange(words) => {
+            let done = crate::arrange::run(&words);
+            change(|s| {
+                // It may have stopped being a mirror.
+                s.shared = s.shared.and_then(|_| screens::now());
+                s.arranged = Some(done);
+            });
+            Ok(())
+        }
         Command::Volume(_) | Command::List(_) | Command::Share { .. } => Ok(()),
     }
 }
