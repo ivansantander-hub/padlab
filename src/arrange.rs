@@ -202,7 +202,8 @@ const PHRASES: &[(&str, Item)] = &[
 
 /// The verbs that place windows.
 const VERBS: &str = "\
-    pasa pase pasar pases manda mande mandar mandes envia envie enviar envies pon ponga \
+    dejando manten conserva conservar pasa pase pasar pases manda mande mandar mandes envia \
+    envie enviar envies pon ponga \
     poner pongas mueve mueva mover muevas trae traiga traer traigas lleva lleve llevar \
     lleves deja deje dejar dejes saca saque sacar saques quita quite quitar quites coloca \
     coloque colocar sal salir put move send bring take keep leave exit";

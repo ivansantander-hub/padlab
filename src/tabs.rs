@@ -22,6 +22,8 @@ pub enum Which {
     /// All but the one in front.
     Others,
     All,
+    /// All but the ones about this.
+    But(Vec<String>),
     /// The one closed last.
     Closed,
     Reload,
@@ -53,7 +55,7 @@ impl Tab {
 const TAB: &str = "pestana pestanas tab tabs";
 const NEW: &str = "nueva nuevo new otra another";
 const NOISE: &str = "pagina paginas sitio web navegador browser page site donde where tengo tienes \
-    dice llama llamada numero number abierta open aparece sale otra";
+    dice llama llamada numero number abierta open aparece sale otra sean son sea abiertas unicamente only nada mas";
 const PLACES: &[&str] = &[
     "primera first uno 1",
     "segunda second dos 2",

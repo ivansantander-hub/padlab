@@ -21,7 +21,7 @@ In Spanish or in English, as you would say it:
 | For | Say |
 |---|---|
 | Windows | «Full screen», «leave full screen», «maximize», «to the left», «minimize Edge», «restore Word», «close this window», «close the tab» |
-| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena» |
+| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «close all the tabs and leave only the YouTube one», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena» |
 | Many windows of an app | «Merge the Edge windows», «join them in one window» |
 | Apps | «Open Spotify», «switch to Orca», «close Word», «hide Notes», «show the desktop», «show everything», «close everything but Edge» |
 | Screens | «Edge on the TV and Brave on the Mac», «Edge and Brave on the TV» (half of it each), «Edge full screen on the TV», «everything to the Mac», «swap the windows» |

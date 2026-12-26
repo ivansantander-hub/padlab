@@ -51,5 +51,6 @@
   "reloaded": "Page reloaded",
   "went_back": "Previous page",
   "browsed": "Opened in the browser",
-  "merged": "{app}: all in one window"
+  "merged": "{app}: all in one window",
+  "no_others": "There are no other tabs to close."
 }

@@ -51,5 +51,6 @@
   "reloaded": "Página recargada",
   "went_back": "Página anterior",
   "browsed": "Abierto en el navegador",
-  "merged": "{app}: todo en una ventana"
+  "merged": "{app}: todo en una ventana",
+  "no_others": "No hay más pestañas que cerrar."
 }

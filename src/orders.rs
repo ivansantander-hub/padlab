@@ -97,6 +97,8 @@ enum Verb {
     Close,
     CloseTab,
     NextTab,
+    /// These tabs, and closes the others.
+    Keep,
     Reopen,
     Reload,
     Back,
@@ -396,7 +398,9 @@ pub type Unclear = Option<String>;
 pub fn understand(text: &str, apps: &Names) -> Result<Vec<Order>, Unclear> {
     let said = crate::arrange::words(text);
     let mut orders = Vec::new();
-    for part in parts(&said, apps) {
+    let mut list = parts(&said, apps);
+    keep_tabs(&mut list, apps);
+    for part in list {
         if tab_order(&part, apps, &mut orders)? {
             continue;
         }
@@ -432,6 +436,55 @@ pub fn understand(text: &str, apps: &Names) -> Result<Vec<Order>, Unclear> {
     Ok(orders)
 }
 
+/// «Close all the tabs but the YouTube one», «close all the tabs and leave only the YouTube one»,
+/// «leave only the YouTube tab».
+fn keep_tabs(list: &mut Vec<Part>, apps: &Names) {
+    const KEEP: &str = "deja dejar deje dejes dejame dejando manten conserva conservar keep leave";
+    const BUT: &str = "menos excepto salvo except but no";
+    const ONLY: &str = "solo solamente unicamente only";
+    let has = |words: &[String], any: &str| words.iter().any(|w| crate::arrange::has(any, w));
+    let keeps = |p: &Part| {
+        let first = p
+            .words
+            .iter()
+            .find(|w| !has(std::slice::from_ref(w), "solo y only"));
+        p.verb == Verb::Place && first.is_some_and(|w| crate::arrange::has(KEEP, w))
+    };
+    // «All of them» are tabs, if what stays is not an app.
+    let tabs = |p: &Part| crate::tabs::said(&p.words) || has(&p.words, "todas");
+    for at in 0..list.len() {
+        let part = &list[at];
+        let mut taken = 1;
+        let kept = if part.verb == Verb::Close && tabs(part) {
+            let but = part.words.iter().position(|w| crate::arrange::has(BUT, w));
+            if let Some(but) = but {
+                part.words[but + 1..].to_vec()
+            } else if let Some(next) = list.get(at + 1).filter(|p| keeps(p)) {
+                taken = 2;
+                next.words.clone()
+            } else {
+                continue;
+            }
+        } else if keeps(part) && crate::tabs::said(&part.words) && has(&part.words, ONLY) {
+            part.words.clone()
+        } else {
+            continue;
+        };
+        let place = |i: &Item| matches!(i, Item::Side { .. } | Item::How(_));
+        if crate::arrange::items(&kept, apps).iter().any(place) {
+            continue;
+        }
+        list[at] = Part {
+            verb: Verb::Keep,
+            words: kept,
+        };
+        if taken == 2 {
+            list.remove(at + 1);
+        }
+        return;
+    }
+}
+
 /// What is about a tab of the browser: it says so, or it goes to what is not an app.
 fn tab_order(part: &Part, apps: &Names, orders: &mut Vec<Order>) -> Result<bool, Unclear> {
     let said = crate::tabs::said(&part.words);
@@ -447,6 +500,20 @@ fn tab_order(part: &Part, apps: &Names, orders: &mut Vec<Order>) -> Result<bool,
         })
     };
     match part.verb {
+        Verb::Keep => orders.push(Order::CloseThatTab(match wish {
+            // «Leave only this one».
+            None => Tab::of(Which::Others),
+            Some(tab) => {
+                let Which::About(about) = tab.which else {
+                    return Err(None);
+                };
+                Tab {
+                    which: Which::But(about),
+                    many: true,
+                    ..tab
+                }
+            }
+        })),
         Verb::Search if part.words.is_empty() => return Err(None),
         // «Find the GitHub tab».
         Verb::Search if said => orders.push(Order::Tab(wish.ok_or(None)?)),
@@ -997,7 +1064,7 @@ fn find_tab(order: Order, apps: &[crate::switcher::AppInfo], open: usize) -> Res
     };
     let named = tab.app.filter(|at| holds(*at));
     let (mut about, opens) = match &tab.which {
-        Which::About(about) => (about.clone(), false),
+        Which::About(about) | Which::But(about) => (about.clone(), false),
         Which::Open(about) => (about.clone(), true),
         Which::Others | Which::All if closes => (Vec::new(), false),
         _ if closes => return Ok(Order::CloseThatTab(tab)),
@@ -1029,6 +1096,19 @@ fn find_tab(order: Order, apps: &[crate::switcher::AppInfo], open: usize) -> Res
         let mut found: Vec<&Entry> = match tab.which {
             Which::Others => tabs.iter().filter(|t| !t.current).collect(),
             Which::All => tabs.iter().collect(),
+            // Of the browser that has it, the last used one if several do.
+            Which::But(_) => {
+                let kept = crate::tabs::all(&about, &tabs);
+                let Some(first) = kept.first() else {
+                    return Err(none());
+                };
+                let same = tabs.iter().filter(|t| t.target.pid() == first.target.pid());
+                let others: Vec<_> = same.filter(|t| !kept.contains(t)).collect();
+                if others.is_empty() {
+                    return Err(t!("orders.no_others").into());
+                }
+                others
+            }
             _ => crate::tabs::all(&about, &tabs),
         };
         found.retain(|t| t.kind == crate::switcher::EntryKind::Tab);
@@ -1737,6 +1817,7 @@ mod tests {
             })]
         };
         let about = |words: &str| Which::About(crate::arrange::words(words));
+        let but = |words: &str| Which::But(crate::arrange::words(words));
         let open = |words: &str| Which::Open(crate::arrange::words(words));
         let many = |which, new: bool| Tab {
             many: !new,
@@ -1794,6 +1875,41 @@ mod tests {
                 vec![Order::Tab(many(open("youtube"), true))],
             ),
             ("Abre YouTube", tab(about("youtube"), None)),
+            (
+                "Cierra las pestañas que no sean de YouTube",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Cerrar todas las pestañas y dejar solo la de YouTube",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Cierra todas las pestañas menos la de YouTube.",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Cierra todas y deja solo YouTube",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Deja solo la pestaña de YouTube",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Close all the tabs except YouTube",
+                vec![Order::CloseThatTab(many(but("youtube"), false))],
+            ),
+            (
+                "Sube el volumen y cierra todas las pestañas menos la de YouTube",
+                vec![
+                    Order::Volume(Volume::By(12)),
+                    Order::CloseThatTab(many(but("youtube"), false)),
+                ],
+            ),
+            (
+                "Deja solo esta pestaña",
+                vec![Order::CloseThatTab(Tab::of(Which::Others))],
+            ),
             ("Reabre la pestaña", tab(Which::Closed, None)),
             ("Vuelve a abrir la pestaña", tab(Which::Closed, None)),
             ("Recarga la página", tab(Which::Reload, None)),
