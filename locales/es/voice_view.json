@@ -20,5 +20,7 @@
   "how_4": "Cerrar varias cosas pregunta antes: {A} para sí.",
   "last": "Últimas órdenes",
   "none_yet": "Todavía no has dado ninguna.",
-  "said": "«{words}»"
+  "said": "«{words}»",
+  "tabs": "Pestañas del navegador",
+  "tabs_say": "«Ve a la pestaña de YouTube», «quiero ver el correo», «siguiente pestaña», «abre una pestaña nueva», «cierra las pestañas de GitHub», «busca vuelos a Cartagena», «unifica las ventanas de Edge»"
 }

@@ -21,6 +21,8 @@ In Spanish or in English, as you would say it:
 | For | Say |
 |---|---|
 | Windows | «Full screen», «leave full screen», «maximize», «to the left», «minimize Edge», «restore Word», «close this window», «close the tab» |
+| Browser tabs | «Go to the YouTube tab», «go to my email», «next tab», «the third tab», «open a new tab», «open YouTube», «close the GitHub tabs», «close the other tabs», «reopen the tab», «reload», «go back», «put the Netflix tab on the TV», «search for flights to Cartagena» |
+| Many windows of an app | «Merge the Edge windows», «join them in one window» |
 | Apps | «Open Spotify», «switch to Orca», «close Word», «hide Notes», «show the desktop», «show everything», «close everything but Edge» |
 | Screens | «Edge on the TV and Brave on the Mac», «Edge and Brave on the TV» (half of it each), «Edge full screen on the TV», «everything to the Mac», «swap the windows» |
 | System | «Turn the volume up» (a little, a lot, 20, to 80), «volume at 50», «mute», «sound on», «turn the volume of the TV down», «pause the music», «play», «next song», «screenshot» (it is copied), «screenshot of the window», «lock the Mac» |
@@ -30,13 +32,18 @@ In Spanish or in English, as you would say it:
   order, up to the first one that cannot be done.
 - An app is named by its whole name or a part that is only its own («Edge», «Visual Studio»). Placing a
   window opens its app if it was closed.
+- A tab is found by its title or its site, in all the windows of the browsers that are open (Safari and the
+  Chromium ones), wherever you are. «Take me to…» looks first for an app with that name. A known site that
+  is not open is opened. The titles are compared in PadLab, not sent.
+- Merging moves the tabs with the browser's own menu, so the pages stay as they were. Private windows and
+  those of another profile stay apart. In other apps it is done when they have «Merge All Windows».
 - When the TV has to have its own windows and is mirroring the Mac, PadLab extends the screen first.
 
 ## What it takes care of
 
 - **All or nothing.** If a word is not known, nothing is done, and the bar says which one.
 - **Closing asks the app to quit**, as ⌘Q does: it can offer to save, and it is never forced.
-- **Closing several apps or windows at once asks first**, with their names: A for yes, B for no. The
+- **Closing several apps, windows or tabs at once asks first**, with their names: A for yes, B for no. The
   question goes away by itself after 15 seconds. «Close everything» leaves Finder and PadLab open.
 
 Claude only writes down what is said, as with Y: it needs Claude Code signed in, and the network. What

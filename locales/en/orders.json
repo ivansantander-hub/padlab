@@ -38,5 +38,18 @@
   "example_many": "Open Spotify, minimize Word and turn the volume up",
   "example_unknown": "Close Firefox",
   "sample_place": "Edge → TV · Brave → Mac",
-  "sample_many": "Spotify opened · Word minimized · Volume 62%"
+  "sample_many": "Spotify opened · Word minimized · Volume 62%",
+  "no_tab": "“{about}” is not in your tabs nor your apps",
+  "no_browser": "No browser is open.",
+  "no_such_tab": "There is no such tab.",
+  "tab_new": "New tab",
+  "tab_shown": "Tab: {title}",
+  "that_tab_closed": "Tab closed: {title}",
+  "ask_tabs": "Close {count} tabs? {titles}",
+  "tabs_closed": "{count} tabs closed",
+  "tab_reopened": "Tab opened again",
+  "reloaded": "Page reloaded",
+  "went_back": "Previous page",
+  "browsed": "Opened in the browser",
+  "merged": "{app}: all in one window"
 }

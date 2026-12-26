@@ -557,6 +557,11 @@ fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
         .collect()
 }
 
+/// Whether the tabs of this app can be asked for.
+pub fn is_browser(bundle: &str) -> bool {
+    bundle == SAFARI || CHROMIUM.iter().any(|(id, _)| *id == bundle)
+}
+
 /// `https://www.example.com/a/b` → `example.com`.
 fn site(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -694,6 +699,7 @@ pub(crate) mod mac {
     unsafe extern "C" {
         fn CFRelease(cf: CFTypeRef);
         fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+        fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
         fn CFGetTypeID(cf: CFTypeRef) -> usize;
         fn CFArrayGetTypeID() -> usize;
         fn CFStringGetTypeID() -> usize;
@@ -1748,6 +1754,209 @@ end tell"#
         }
     }
 
+    /// Opens an address in this browser, or in the one of the system.
+    pub(crate) fn browse(url: &str, bundle: Option<&str>) -> Result<(), String> {
+        let mut open = Command::new("/usr/bin/open");
+        if let Some(bundle) = bundle {
+            open.args(["-b", bundle]);
+        }
+        let done = open.arg(url).status().map_err(|e| e.to_string())?;
+        let failed = || t!("switcher.unknown_browser").to_string();
+        done.success().then_some(()).ok_or_else(failed)
+    }
+
+    /// What is inside an element and passes, not looking into web pages.
+    fn inside(element: &Cf, depth: usize, wanted: &dyn Fn(&Cf) -> bool, found: &mut Vec<Cf>) {
+        let children = attribute(element.0, "AXChildren").map(|c| array(&c));
+        for child in children.unwrap_or_default() {
+            let role = string_attribute(child.0, "AXRole");
+            if role == "AXWebArea" || role == "AXMenuBar" {
+                continue;
+            }
+            if depth > 0 {
+                inside(&child, depth - 1, wanted, found);
+            }
+            if wanted(&child) {
+                found.push(child);
+            }
+        }
+    }
+
+    fn children(element: &Cf) -> Vec<Cf> {
+        let children = attribute(element.0, "AXChildren").map(|c| array(&c));
+        children.unwrap_or_default()
+    }
+
+    fn tab_buttons(window: &Cf) -> Vec<Cf> {
+        let mut tabs = Vec::new();
+        let is = |e: &Cf| string_attribute(e.0, "AXSubrole") == "AXTabButton";
+        inside(window, 14, &is, &mut tabs);
+        tabs
+    }
+
+    /// Puts all the windows of an app in one, with their tabs as they are.
+    pub(crate) fn merge_windows(app: &AppInfo) -> Result<(), String> {
+        // SAFETY: creates the app element (+1, released by `Cf`).
+        let element = Cf(unsafe { AXUIElementCreateApplication(app.pid) });
+        let before = standard_windows(&element);
+        if before.len() < 2 {
+            return Err(t!("switcher.one_window", app = app.name));
+        }
+        for window in &before {
+            if bool_attribute(window.0, "AXMinimized") {
+                set_bool(window.0, "AXMinimized", false);
+            }
+        }
+        activate(app.pid)?;
+        if CHROMIUM.iter().any(|(id, _)| *id == app.bundle) {
+            return merge_tabs(&element, app);
+        }
+        // Safari, Finder, Terminal… have it in their menu.
+        let bar = attribute(element.0, "AXMenuBar");
+        let mut items = Vec::new();
+        if let Some(bar) = &bar {
+            let is = |e: &Cf| string_attribute(e.0, "AXIdentifier") == "mergeAllWindows:";
+            inside(bar, 3, &is, &mut items);
+        }
+        let item = items.first();
+        let item = item.ok_or_else(|| t!("switcher.no_merge", app = app.name))?;
+        perform(item.0, "AXPress");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let merged = standard_windows(&element).len() < before.len();
+        let failed = || t!("switcher.no_merge", app = app.name);
+        merged.then_some(()).ok_or_else(failed)
+    }
+
+    /// The browsers only move a tab alive with its own menu: «Move tab to another window». Their
+    /// AppleScript `move` leaves an empty tab instead.
+    fn merge_tabs(element: &Cf, app: &AppInfo) -> Result<(), String> {
+        const MOST: usize = 200;
+        let failed = || t!("switcher.no_merge", app = app.name);
+        let same = |a: &Cf, b: &Cf| {
+            // SAFETY: both are live elements.
+            unsafe { CFEqual(a.0, b.0) != 0 }
+        };
+        // To the one with more tabs: fewer to move.
+        let mut windows = standard_windows(element);
+        let count = |w: &Cf| tab_buttons(w).len();
+        let most = (0..windows.len()).max_by_key(|at| (count(&windows[*at]), usize::MAX - at));
+        let into = windows.remove(most.ok_or_else(failed)?);
+        let (mut moved, mut left) = (0, 0);
+        for window in windows {
+            for _ in 0..MOST {
+                if !standard_windows(element).iter().any(|w| same(w, &window)) {
+                    break;
+                }
+                let tabs = tab_buttons(&window);
+                let Some(tab) = tabs.first() else {
+                    break;
+                };
+                if !move_tab(element, tab, &string_attribute(into.0, "AXTitle")) {
+                    // One of another profile, or private, cannot go with the others.
+                    left += 1;
+                    break;
+                }
+                moved += 1;
+                // Until it is gone from there.
+                for _ in 0..40 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    let there = standard_windows(element).iter().any(|w| same(w, &window));
+                    if !there || tab_buttons(&window).len() < tabs.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        perform(into.0, "AXRaise");
+        match (moved, left) {
+            (0, _) => Err(failed()),
+            (_, 0) => Ok(()),
+            _ => Err(t!("switcher.merge_left", app = app.name, count = left)),
+        }
+    }
+
+    /// Chooses the window with this title in the tab's menu.
+    fn move_tab(element: &Cf, tab: &Cf, into: &str) -> bool {
+        // SAFETY: a live element; the +1 is released by the `Cf` of the thread.
+        let kept = unsafe { CFRetain(tab.0) } as usize;
+        // It does not answer until the menu closes.
+        let shown = std::thread::spawn(move || {
+            let kept = Cf(kept as CFTypeRef);
+            perform(kept.0, "AXShowMenu");
+        });
+        let mut done = false;
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let mut menus = Vec::new();
+            let is = |e: &Cf| {
+                string_attribute(e.0, "AXRole") == "AXMenu"
+                    && attribute(e.0, "AXParent")
+                        .is_none_or(|p| !string_attribute(p.0, "AXRole").starts_with("AXMenu"))
+            };
+            inside(element, 15, &is, &mut menus);
+            let Some(menu) = menus.first() else {
+                continue;
+            };
+            done = choose_window(menu, into);
+            if !done {
+                perform(menu.0, "AXCancel");
+            }
+            break;
+        }
+        // The menu closed by now, unless the app does not answer.
+        for _ in 0..40 {
+            if shown.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        done
+    }
+
+    fn choose_window(menu: &Cf, into: &str) -> bool {
+        for item in children(menu) {
+            let title = string_attribute(item.0, "AXTitle").to_lowercase();
+            if !title.starts_with("mover") && !title.starts_with("move") {
+                continue;
+            }
+            // «New window», a line, and the other windows.
+            let Some(list) = children(&item).into_iter().next() else {
+                continue;
+            };
+            let windows = children(&list);
+            let alike = |w: &Cf| {
+                let name = string_attribute(w.0, "AXTitle");
+                let same = name.chars().zip(into.chars()).take_while(|(a, b)| a == b);
+                same.count()
+            };
+            let Some(window) = windows.iter().skip(2).max_by_key(|w| alike(w)) else {
+                continue;
+            };
+            // With several, one that is not the one wanted would scatter them.
+            if windows.len() > 3 && alike(window) == 0 {
+                return false;
+            }
+            return perform(window.0, "AXPress") == 0;
+        }
+        false
+    }
+
+    /// Closes a tab of a browser.
+    pub(crate) fn close_tab(target: &Target) -> Result<(), String> {
+        let Target::Tab {
+            bundle,
+            window,
+            tab,
+            ..
+        } = target
+        else {
+            return Err(t!("switcher.unknown_browser").into());
+        };
+        let name = browser_name(bundle).ok_or_else(|| t!("switcher.unknown_browser"))?;
+        let script = format!("tell application \"{name}\" to close tab {tab} of window {window}");
+        osascript(&script).map(drop)
+    }
+
     pub fn go(target: &Target) -> Result<(), String> {
         match target {
             Target::Window { pid, index, title } => {
@@ -1802,6 +2011,24 @@ end tell"#
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PADLAB_MERGE=<pid>:<bundle> cargo test -- --ignored merges_real_windows --nocapture`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "moves real tabs"]
+    fn merges_real_windows() {
+        let said = std::env::var("PADLAB_MERGE").expect("PADLAB_MERGE says which app");
+        let (pid, bundle) = said.split_once(':').expect("pid:bundle");
+        let mut app = apps().into_iter().find(|a| a.bundle == bundle);
+        let app = app.as_mut().expect("it is open");
+        app.pid = pid.parse().expect("a pid");
+        let since = std::time::Instant::now();
+        println!(
+            "{bundle}: {:?} in {:?}",
+            mac::merge_windows(app),
+            since.elapsed()
+        );
+    }
 
     #[test]
     fn finds_the_orca_tab_that_shows_a_session() {

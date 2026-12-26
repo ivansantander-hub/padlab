@@ -38,5 +38,18 @@
   "example_many": "Abre Spotify, minimiza Word y sube el volumen",
   "example_unknown": "Cierra Firefox",
   "sample_place": "Edge → tele · Brave → Mac",
-  "sample_many": "Spotify abierto · Word minimizado · Volumen 62 %"
+  "sample_many": "Spotify abierto · Word minimizado · Volumen 62 %",
+  "no_tab": "No encontré «{about}» en tus pestañas ni en tus apps",
+  "no_browser": "No hay un navegador abierto.",
+  "no_such_tab": "No existe esa pestaña.",
+  "tab_new": "Pestaña nueva",
+  "tab_shown": "Pestaña: {title}",
+  "that_tab_closed": "Pestaña cerrada: {title}",
+  "ask_tabs": "¿Cerrar {count} pestañas? {titles}",
+  "tabs_closed": "{count} pestañas cerradas",
+  "tab_reopened": "Pestaña reabierta",
+  "reloaded": "Página recargada",
+  "went_back": "Página anterior",
+  "browsed": "Abierto en el navegador",
+  "merged": "{app}: todo en una ventana"
 }

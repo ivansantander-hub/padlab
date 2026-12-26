@@ -20,5 +20,7 @@
   "how_4": "Closing several things asks first: {A} for yes.",
   "last": "Last orders",
   "none_yet": "You have not given any yet.",
-  "said": "“{words}”"
+  "said": "“{words}”",
+  "tabs": "Browser tabs",
+  "tabs_say": "“Go to the YouTube tab”, “go to my email”, “next tab”, “open a new tab”, “close the GitHub tabs”, “search for flights to Cartagena”, “merge the Edge windows”"
 }

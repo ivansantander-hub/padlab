@@ -218,7 +218,7 @@ const FILLER: &str = "\
     sobre queda quede queden quedar sea vaya vayan actual frente adelante the an and to on \
     in of at my please can could you i want would like windows application applications \
     program programs screen now also then too for from with just thanks so that s hey side \
-    half mode make current front into is be out one them padlab turn toma tome tomar";
+    half mode make current front into is be out one them padlab turn toma tome tomar sola unica single";
 
 /// Whether a list written as one text has a word.
 pub fn has(list: &str, word: &str) -> bool {
@@ -303,7 +303,7 @@ const COMMON: &[&str] = &[
     "window",
 ];
 
-fn one_apart(a: &str, b: &str) -> bool {
+pub fn one_apart(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[same..], &b[same..]);
@@ -358,12 +358,18 @@ pub fn whole_app_at(said: &[String], apps: &Names) -> Option<(usize, usize)> {
 
 /// What the words name, in order.
 pub fn items(said: &[String], apps: &Names) -> Vec<Item> {
+    let spots = spots(said, apps).into_iter();
+    spots.map(|(item, _, _)| item).collect()
+}
+
+/// The same, with the word each one begins at and how many it takes.
+pub fn spots(said: &[String], apps: &Names) -> Vec<(Item, usize, usize)> {
     const OUT: &[&str] = &[
         "quita", "quitar", "quitale", "sal", "salir", "saca", "sacar", "sin", "exit", "leave",
         "out",
     ];
     const FROM: &[&str] = &["de", "del", "desde", "from"];
-    let mut items: Vec<Item> = Vec::new();
+    let mut items: Vec<(Item, usize, usize)> = Vec::new();
     let mut at = 0;
     while at < said.len() {
         let rest = &said[at..];
@@ -388,7 +394,9 @@ pub fn items(said: &[String], apps: &Names) -> Vec<Item> {
             None => match app_at(rest, apps) {
                 Some((app, count)) => {
                     // «All the windows of Edge».
-                    let all = items.last() == Some(&Item::Who(Who::Everything));
+                    let all = items
+                        .last()
+                        .is_some_and(|i| i.0 == Item::Who(Who::Everything));
                     if all {
                         items.pop();
                     }
@@ -401,7 +409,7 @@ pub fn items(said: &[String], apps: &Names) -> Vec<Item> {
                 },
             },
         };
-        items.extend(item);
+        items.extend(item.map(|item| (item, at, count)));
         at += count;
     }
     items

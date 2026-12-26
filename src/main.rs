@@ -48,6 +48,7 @@ mod status;
 mod steps;
 mod subagents;
 mod switcher;
+mod tabs;
 mod talk;
 mod tv;
 mod ui;

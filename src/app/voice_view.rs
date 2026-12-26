@@ -42,6 +42,7 @@ impl TesterApp {
             widgets::card(ui, say.size(), t!("voice_view.say"), |ui| {
                 for (title, lines) in [
                     (t!("voice_view.windows"), t!("voice_view.windows_say")),
+                    (t!("voice_view.tabs"), t!("voice_view.tabs_say")),
                     (t!("voice_view.apps"), t!("voice_view.apps_say")),
                     (t!("voice_view.screens"), t!("voice_view.screens_say")),
                     (t!("voice_view.system"), t!("voice_view.system_say")),

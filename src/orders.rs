@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use crate::arrange::{Item, Names, Side, Who, Wish};
 use crate::keymap::Act;
 use crate::media::Track;
+use crate::switcher::Entry;
+use crate::tabs::{Tab, Which};
 
 /// What an order is for. Nothing named is the one in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +53,15 @@ pub enum Order {
     Restore(Target),
     CloseWindow(Target),
     CloseTab,
+    Tab(Tab),
+    CloseThatTab(Tab),
+    /// Found already: where it is and its title.
+    Go(crate::switcher::Target, String),
+    CloseFound(Vec<Entry>),
+    /// Opens addresses, in the browser named.
+    Browse(Vec<String>, Option<usize>),
+    /// All the windows of an app in one, with their tabs.
+    Merge(Vec<usize>),
     Quit(Target),
     Hide(Target),
     Volume(Volume),
@@ -69,6 +80,7 @@ impl Order {
     const fn asks(&self) -> bool {
         match self {
             Self::Quit(who) => who.many(),
+            Self::CloseFound(tabs) => tabs.len() > 1,
             Self::CloseWindow(who) => who.many() || matches!(who.apps.as_slice(), [(_, true)]),
             _ => false,
         }
@@ -84,6 +96,12 @@ enum Verb {
     Restore,
     Close,
     CloseTab,
+    NextTab,
+    Reopen,
+    Reload,
+    Back,
+    Search,
+    Merge,
     Hide,
     Up,
     Down,
@@ -138,6 +156,39 @@ const PHRASES: &[(&str, Verb)] = &[
     ("close the tab", Verb::CloseTab),
     ("close this tab", Verb::CloseTab),
     ("close tab", Verb::CloseTab),
+    ("vuelve a abrir la pestana", Verb::Reopen),
+    ("vuelve a abrir esa pestana", Verb::Reopen),
+    ("volver a abrir la pestana", Verb::Reopen),
+    ("vuelve atras", Verb::Back),
+    ("ve atras", Verb::Back),
+    ("pagina anterior", Verb::Back),
+    ("search for", Verb::Search),
+    ("look up", Verb::Search),
+    ("google for", Verb::Search),
+    ("cambia de pestana", Verb::NextTab),
+    ("cambiar de pestana", Verb::NextTab),
+    ("switch tabs", Verb::NextTab),
+    ("llevame a", Verb::Show),
+    ("llevame al", Verb::Show),
+    ("llevame hasta", Verb::Show),
+    ("llevame para", Verb::Show),
+    ("ve al", Verb::Show),
+    ("cambia al", Verb::Show),
+    ("cambiame a", Verb::Show),
+    ("cambiame al", Verb::Show),
+    ("ir al", Verb::Show),
+    ("vamos al", Verb::Show),
+    ("vuelve al", Verb::Show),
+    ("volver al", Verb::Show),
+    ("regresa al", Verb::Show),
+    ("pasate a", Verb::Show),
+    ("pasate al", Verb::Show),
+    ("muevete a", Verb::Show),
+    ("muevete al", Verb::Show),
+    ("take me to", Verb::Show),
+    ("bring me to", Verb::Show),
+    ("quiero ver", Verb::Show),
+    ("quisiera ver", Verb::Show),
     ("trae al frente", Verb::Show),
     ("pon al frente", Verb::Show),
     ("cambia a", Verb::Show),
@@ -153,6 +204,7 @@ const PHRASES: &[(&str, Verb)] = &[
     ("switch to", Verb::Show),
     ("go back to", Verb::Show),
     ("go to", Verb::Show),
+    ("go back", Verb::Back),
     ("mas volumen", Verb::Up),
     ("volume up", Verb::Up),
     ("turn up", Verb::Up),
@@ -190,6 +242,16 @@ const WORDS: &[(Verb, &str)] = &[
     (
         Verb::Down,
         "baja baje bajar bajes reduce reducir disminuye lower decrease quieter",
+    ),
+    (Verb::Reopen, "reabre reabrir reopen"),
+    (
+        Verb::Reload,
+        "recarga recargar refresca refrescar actualiza reload refresh",
+    ),
+    (Verb::Search, "busca buscar busque googlea search"),
+    (
+        Verb::Merge,
+        "unifica unifique unificar une unir junta junte juntar fusiona fusionar combina combinar merge join combine",
     ),
     (Verb::Level, "volumen volume"),
     (
@@ -249,6 +311,11 @@ fn parts(said: &[String], apps: &Names) -> Vec<Part> {
         let rest = &said[at..];
         let last = parts.len() - 1;
         let (now, fresh) = (parts[last].verb, parts[last].words.is_empty());
+        // What is looked for can be anything.
+        if now == Verb::Search && !(fresh && crate::tabs::said(rest)) {
+            parts[last].words.extend_from_slice(rest);
+            break;
+        }
         // «Open Screenshot»: a name right after its verb.
         let named = (now.takes_apps() && !crate::arrange::is_filler(&rest[0]))
             .then(|| crate::arrange::whole_app_at(rest, apps));
@@ -277,6 +344,18 @@ fn parts(said: &[String], apps: &Names) -> Vec<Part> {
                     let names = |i: &Item| matches!(i, Item::Who(_) | Item::Unknown(_));
                     if !items.is_empty() && items.iter().all(names) {
                         words = std::mem::take(&mut parts[last].words);
+                    }
+                }
+                // «Go to the next tab», «the previous tab».
+                if matches!(verb, Verb::Track(Track::Next | Track::Previous))
+                    && matches!(now, Verb::Place | Verb::Show)
+                {
+                    let words_now = &parts[last].words;
+                    let empty = words_now.iter().all(|w| crate::arrange::is_filler(w));
+                    if crate::tabs::said(words_now) || (now == Verb::Show && empty) {
+                        parts[last].verb = verb;
+                        at += count;
+                        continue;
                     }
                 }
                 // «Put Spotify on pause»: it is not placed anywhere.
@@ -318,6 +397,9 @@ pub fn understand(text: &str, apps: &Names) -> Result<Vec<Order>, Unclear> {
     let said = crate::arrange::words(text);
     let mut orders = Vec::new();
     for part in parts(&said, apps) {
+        if tab_order(&part, apps, &mut orders)? {
+            continue;
+        }
         if part.verb == Verb::Place {
             // «And», «please».
             if !crate::arrange::items(&part.words, apps).is_empty() {
@@ -348,6 +430,92 @@ pub fn understand(text: &str, apps: &Names) -> Result<Vec<Order>, Unclear> {
         return Err(None);
     }
     Ok(orders)
+}
+
+/// What is about a tab of the browser: it says so, or it goes to what is not an app.
+fn tab_order(part: &Part, apps: &Names, orders: &mut Vec<Order>) -> Result<bool, Unclear> {
+    let said = crate::tabs::said(&part.words);
+    let items = crate::arrange::items(&part.words, apps);
+    let unknown = items.iter().any(|i| matches!(i, Item::Unknown(_)));
+    let goes = |i: &Item| matches!(i, Item::Side { from: false, .. } | Item::How(_));
+    let wish = crate::tabs::understand(&part.words, apps);
+    let step = |which| {
+        let app = wish.as_ref().and_then(|w| w.app);
+        Order::Tab(Tab {
+            app,
+            ..Tab::of(which)
+        })
+    };
+    match part.verb {
+        Verb::Search if part.words.is_empty() => return Err(None),
+        // «Find the GitHub tab».
+        Verb::Search if said => orders.push(Order::Tab(wish.ok_or(None)?)),
+        Verb::Search => {
+            let url = crate::tabs::search(&part.words);
+            orders.push(Order::Browse(vec![url], None));
+        }
+        Verb::Merge => {
+            let mut words = part.words.clone();
+            words.retain(|w| !crate::tabs::said(std::slice::from_ref(w)) && w != "ventana");
+            let items = crate::arrange::items(&words, apps);
+            let mut list = Vec::new();
+            for item in items {
+                match item {
+                    Item::Who(Who::App { at, .. }) => list.push(at),
+                    Item::Unknown(at) => return Err(words.get(at).cloned()),
+                    Item::Side { .. } | Item::Swap => return Err(None),
+                    _ => {}
+                }
+            }
+            orders.push(Order::Merge(list));
+        }
+        Verb::Reopen => orders.push(step(Which::Closed)),
+        Verb::Reload => orders.push(step(Which::Reload)),
+        Verb::Back => orders.push(step(Which::Back)),
+        Verb::NextTab => orders.push(step(Which::Next)),
+        Verb::Track(Track::Next) if said => orders.push(step(Which::Next)),
+        Verb::Track(Track::Previous) if said => orders.push(step(Which::Previous)),
+        Verb::CloseTab if unknown => {
+            orders.push(Order::CloseThatTab(wish.ok_or(None)?));
+        }
+        Verb::Close if said => orders.push(match wish {
+            Some(tab) if tab.which == Which::New => return Err(None),
+            Some(tab) => Order::CloseThatTab(tab),
+            None => Order::CloseTab,
+        }),
+        Verb::Show | Verb::Open | Verb::Place if said || (unknown && part.verb != Verb::Place) => {
+            // «Show the desktop», «show everything but…».
+            let other = "escritorio desktop menos excepto salvo except but";
+            if !said && part.words.iter().any(|w| crate::arrange::has(other, w)) {
+                return Ok(false);
+            }
+            let tab = match wish {
+                Some(tab) => tab,
+                None if part.verb == Verb::Open => Tab::of(Which::New),
+                None => return Err(None),
+            };
+            if matches!(tab.which, Which::All | Which::Others) {
+                return Err(None);
+            }
+            // «Open flights to Cartagena in a tab».
+            let opens = part.verb == Verb::Open;
+            orders.push(match &tab.which {
+                Which::About(about) if opens && (tab.new || said) => Order::Tab(Tab {
+                    which: Which::Open(about.clone()),
+                    ..tab
+                }),
+                _ => Order::Tab(tab),
+            });
+            // «Put the GitHub tab on the TV»: its window, once it is in front.
+            let mut put: Vec<Item> = items.iter().copied().filter(goes).collect();
+            if !put.is_empty() {
+                put.insert(0, Item::Who(Who::Front));
+                orders.push(Order::Place(crate::arrange::place(put).ok_or(None)?));
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn named(order: &Order) -> Vec<usize> {
@@ -458,7 +626,7 @@ fn window_order(part: &Part, apps: &Names, orders: &mut Vec<Order>) -> Result<()
         Verb::Open if !who.apps.is_empty() => {
             orders.push(Order::Open(who.apps.iter().map(|(at, _)| *at).collect()));
         }
-        Verb::Show if who.everything => orders.push(Order::Restore(who)),
+        Verb::Show if who.everything && who.on.is_none() => orders.push(Order::Restore(who)),
         Verb::Show if who.apps.len() == 1 => orders.push(Order::Show(who.apps[0].0)),
         Verb::Open | Verb::Show => return Err(None),
         _ => {
@@ -562,7 +730,7 @@ fn plain_order(part: &Part, apps: &Names) -> Result<Order, Unclear> {
                 Verb::Track(_) => crate::arrange::has(PLAYED, word),
                 Verb::Shoot => SCREEN.contains(&word) || MAC.contains(&word),
                 Verb::Lock => MAC.contains(&word),
-                Verb::CloseTab => false,
+                Verb::CloseTab | Verb::NextTab => false,
                 _ => {
                     [LITTLE, LOT, SOUND, MAC, TELE]
                         .iter()
@@ -802,6 +970,11 @@ fn plan(words: &str) -> Result<Plan, String> {
         Some(word) => t!("orders.unknown", word = word, said = words),
         None => t!("orders.unclear", said = words),
     })?;
+    let mut found = Vec::new();
+    for order in orders {
+        found.push(find_tab(order, &apps, open)?);
+    }
+    let orders = found;
     Ok(Plan {
         words: words.to_string(),
         orders,
@@ -810,9 +983,105 @@ fn plan(words: &str) -> Result<Plan, String> {
     })
 }
 
+/// Finds the tab an order is about, before anything is done.
+fn find_tab(order: Order, apps: &[crate::switcher::AppInfo], open: usize) -> Result<Order, String> {
+    let (tab, closes) = match order {
+        Order::Tab(tab) => (tab, false),
+        Order::CloseThatTab(tab) => (tab, true),
+        order => return Ok(order),
+    };
+    // An app that has no tabs is what the tab is about: «the Notion tab».
+    let holds = |at: usize| {
+        let bundle = apps[at].bundle.as_str();
+        crate::switcher::is_browser(bundle) || bundle == crate::switcher::ORCA
+    };
+    let named = tab.app.filter(|at| holds(*at));
+    let (mut about, opens) = match &tab.which {
+        Which::About(about) => (about.clone(), false),
+        Which::Open(about) => (about.clone(), true),
+        Which::Others | Which::All if closes => (Vec::new(), false),
+        _ if closes => return Ok(Order::CloseThatTab(tab)),
+        _ => return Ok(Order::Tab(tab)),
+    };
+    if let Some(at) = tab.app.filter(|at| !holds(*at)) {
+        about.extend(crate::arrange::words(&apps[at].name));
+    }
+    let browsers: Vec<_> = match named {
+        Some(at) => apps[at..=at].iter().filter(|a| !a.is_closed()).collect(),
+        None => apps[..open]
+            .iter()
+            .filter(|a| crate::switcher::is_browser(&a.bundle))
+            // All of them are the ones of the last used.
+            .take(if about.is_empty() { 1 } else { usize::MAX })
+            .collect(),
+    };
+    // Each one is asked at the same time; the last used is first.
+    let tabs: Vec<Entry> = std::thread::scope(|scope| {
+        let asked: Vec<_> = browsers
+            .iter()
+            .map(|app| scope.spawn(|| crate::switcher::entries(app)))
+            .collect();
+        let lists = asked.into_iter().filter_map(|a| a.join().ok());
+        lists.flatten().collect()
+    });
+    let none = || t!("orders.no_tab", about = about.join(" "));
+    if closes {
+        let mut found: Vec<&Entry> = match tab.which {
+            Which::Others => tabs.iter().filter(|t| !t.current).collect(),
+            Which::All => tabs.iter().collect(),
+            _ => crate::tabs::all(&about, &tabs),
+        };
+        found.retain(|t| t.kind == crate::switcher::EntryKind::Tab);
+        if !tab.many && found.len() > 1 {
+            // Just one: the one in front if it fits, or the best.
+            let one = found.iter().find(|t| t.current).copied();
+            found = one
+                .or_else(|| crate::tabs::best(&about, &tabs))
+                .into_iter()
+                .collect();
+        }
+        if found.is_empty() {
+            return Err(none());
+        }
+        return Ok(Order::CloseFound(found.into_iter().cloned().collect()));
+    }
+    if !tab.new
+        && let Some(found) = crate::tabs::best(&about, &tabs)
+    {
+        return Ok(Order::Go(found.target.clone(), found.label.clone()));
+    }
+    // It is not open: a known site is opened, and in a new tab anything is looked for.
+    if let Some(urls) = crate::tabs::sites(&about) {
+        let urls = urls.into_iter().map(str::to_string).collect();
+        return Ok(Order::Browse(urls, named));
+    }
+    if opens {
+        return Ok(Order::Browse(vec![crate::tabs::search(&about)], named));
+    }
+    Err(none())
+}
+
+fn short(title: &str) -> String {
+    let mut short: String = title.chars().take(32).collect();
+    if short.len() < title.len() {
+        short.push('…');
+    }
+    short
+}
+
 fn question(plan: &Plan) -> String {
     let mut parts = Vec::new();
     for order in plan.orders.iter().filter(|o| o.asks()) {
+        if let Order::CloseFound(tabs) = order {
+            const SHOWN: usize = 3;
+            let titles = tabs.iter().take(SHOWN).map(|t| short(&t.label));
+            let mut titles = titles.collect::<Vec<_>>().join(", ");
+            if tabs.len() > SHOWN {
+                titles.push('…');
+            }
+            parts.push(t!("orders.ask_tabs", count = tabs.len(), titles = titles));
+            continue;
+        }
         let (Order::Quit(who) | Order::CloseWindow(who)) = order else {
             continue;
         };
@@ -876,11 +1145,14 @@ fn follow(plan: &Plan) -> Result<String, String> {
 mod mac {
     use std::thread::sleep;
 
-    use super::{Act, Duration, Order, Plan, Side, Target, Track, Volume, apps_of, state};
+    use super::{
+        Act, Duration, Order, Plan, Side, Tab, Target as Who, Track, Volume, Which, apps_of, state,
+    };
+    use super::{Entry, short};
     use crate::arrange;
     use crate::keymap::Mod;
     use crate::switcher::mac::{Window, hide};
-    use crate::switcher::{self, AppInfo, Choice};
+    use crate::switcher::{self, AppInfo, Choice, Target};
 
     pub fn one(plan: &Plan, order: &Order) -> Result<String, String> {
         let name = |at: usize| plan.apps[at].name.as_str();
@@ -1017,11 +1289,128 @@ mod mac {
                 press("q", &[Mod::Ctrl, Mod::Primary]);
                 Ok(t!("orders.locked").into())
             }
+            Order::Go(target, title) => {
+                switcher::go(target)?;
+                Ok(t!("orders.tab_shown", title = short(title)))
+            }
+            Order::CloseFound(tabs) => close_tabs(plan, tabs),
+            Order::Browse(urls, app) => {
+                let bundle = match app {
+                    Some(at) => Some(plan.apps[*at].bundle.as_str()),
+                    None => browser(plan).map(|a| a.bundle.as_str()),
+                };
+                for url in urls {
+                    switcher::mac::browse(url, bundle)?;
+                }
+                Ok(t!("orders.browsed").into())
+            }
+            Order::Merge(list) => {
+                let who = Who {
+                    apps: list.iter().map(|at| (*at, false)).collect(),
+                    ..Who::default()
+                };
+                for at in chosen(plan, &who)? {
+                    switcher::mac::merge_windows(open(&plan.apps[at])?)?;
+                }
+                Ok(t!("orders.merged", app = names(plan, &who)))
+            }
+            Order::Tab(tab) => step(plan, tab, false),
+            Order::CloseThatTab(tab) => step(plan, tab, true),
             Order::CloseTab => {
                 press("w", &[Mod::Primary]);
                 Ok(t!("orders.tab_closed").into())
             }
         }
+    }
+
+    /// The browser in front, or the last one used.
+    fn browser(plan: &Plan) -> Option<&AppInfo> {
+        let front = switcher::frontmost().map(|(pid, _)| pid);
+        let open = plan.apps[..plan.open].iter();
+        let list: Vec<_> = open.filter(|a| switcher::is_browser(&a.bundle)).collect();
+        let first = list.iter().find(|a| Some(a.pid) == front);
+        first.or_else(|| list.first()).copied()
+    }
+
+    /// Closes tabs where they are now: they may have moved since they were found.
+    fn close_tabs(plan: &Plan, tabs: &[Entry]) -> Result<String, String> {
+        let place = |t: &Entry| match &t.target {
+            Target::Tab { window, tab, .. } => (*window, *tab),
+            _ => (0, 0),
+        };
+        let mut closed = 0;
+        for app in &plan.apps[..plan.open] {
+            let wanted = tabs.iter().filter(|t| t.target.pid() == app.pid);
+            let mut wanted: Vec<_> = wanted.collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            let mut now = switcher::entries(app);
+            // The same place and title first, then the same title.
+            now.retain(|t| {
+                let same = |w: &&Entry| w.label == t.label && w.detail == t.detail;
+                let here = |w: &&Entry| same(w) && place(w) == place(t);
+                let found = wanted.iter().position(here);
+                let found = found.or_else(|| wanted.iter().position(same));
+                found.map(|at| wanted.remove(at)).is_some()
+            });
+            // From the last one, so the others keep their place.
+            now.sort_by_key(|t| std::cmp::Reverse(place(t)));
+            for tab in &now {
+                switcher::mac::close_tab(&tab.target)?;
+                closed += 1;
+            }
+        }
+        match (closed, tabs) {
+            (0, _) => Err(t!("orders.no_such_tab").into()),
+            (_, [one]) => Ok(t!("orders.that_tab_closed", title = short(&one.label))),
+            _ => Ok(t!("orders.tabs_closed", count = closed)),
+        }
+    }
+
+    /// The next tab, the third one, a new one: of the browser named, the one in front or the last
+    /// one used.
+    fn step(plan: &Plan, tab: &Tab, closes: bool) -> Result<String, String> {
+        let app = match tab.app {
+            Some(at) => Some(open(&plan.apps[at])?),
+            None => browser(plan),
+        };
+        let app = app.ok_or_else(|| t!("orders.no_browser").to_string())?;
+        let shift = [Mod::Primary, Mod::Shift];
+        let key: Option<(&str, &[Mod], &str)> = match tab.which {
+            Which::New => Some(("t", &shift[..1], t!("orders.tab_new"))),
+            Which::Closed => Some(("t", &shift, t!("orders.tab_reopened"))),
+            Which::Reload => Some(("r", &shift[..1], t!("orders.reloaded"))),
+            Which::Back => Some(("left", &shift[..1], t!("orders.went_back"))),
+            _ => None,
+        };
+        if let Some((key, mods, done)) = key {
+            switcher::activate(app.pid)?;
+            press(key, mods);
+            return Ok(done.into());
+        }
+        let tabs = switcher::entries(app);
+        let first = tabs.iter().filter(|t| match &t.target {
+            Target::Tab { window, .. } => *window == 1,
+            _ => false,
+        });
+        let first: Vec<_> = first.collect();
+        let count = first.len();
+        let now = first.iter().position(|t| t.current).unwrap_or(0);
+        let at = match tab.which {
+            Which::Next if count > 0 => (now + 1) % count,
+            Which::Previous if count > 0 => (now + count - 1) % count,
+            Which::At(n) => n - 1,
+            _ => count.wrapping_sub(1),
+        };
+        let found = first.get(at);
+        let found = found.ok_or_else(|| t!("orders.no_such_tab").to_string())?;
+        if closes {
+            switcher::mac::close_tab(&found.target)?;
+            return Ok(t!("orders.that_tab_closed", title = short(&found.label)));
+        }
+        switcher::go(&found.target)?;
+        Ok(t!("orders.tab_shown", title = short(&found.label)))
     }
 
     fn press(key: &str, mods: &[Mod]) {
@@ -1040,7 +1429,7 @@ mod mac {
     }
 
     /// The apps an order is for; the one in front when none is named.
-    fn chosen(plan: &Plan, who: &Target) -> Result<Vec<usize>, String> {
+    fn chosen(plan: &Plan, who: &Who) -> Result<Vec<usize>, String> {
         if who.many() || !who.apps.is_empty() {
             return Ok(apps_of(plan, who));
         }
@@ -1053,7 +1442,7 @@ mod mac {
     }
 
     /// The windows an order is for: the last used one of each app, or all of them.
-    fn windows(plan: &Plan, who: &Target, minimized: bool) -> Result<Vec<Window>, String> {
+    fn windows(plan: &Plan, who: &Who, minimized: bool) -> Result<Vec<Window>, String> {
         let several = who.everything || who.rest;
         let mut list = Vec::new();
         for at in chosen(plan, who)? {
@@ -1097,7 +1486,7 @@ mod mac {
         Ok(())
     }
 
-    fn names(plan: &Plan, who: &Target) -> String {
+    fn names(plan: &Plan, who: &Who) -> String {
         if who.everything {
             return t!("arrange.everything").into();
         }
@@ -1340,6 +1729,109 @@ mod tests {
     }
 
     #[test]
+    fn tabs() {
+        let tab = |which, app| {
+            vec![Order::Tab(Tab {
+                app,
+                ..Tab::of(which)
+            })]
+        };
+        let about = |words: &str| Which::About(crate::arrange::words(words));
+        let open = |words: &str| Which::Open(crate::arrange::words(words));
+        let many = |which, new: bool| Tab {
+            many: !new,
+            new,
+            ..Tab::of(which)
+        };
+        let browse = |url: &str| vec![Order::Browse(vec![url.to_string()], None)];
+        let close = |words: &str| vec![Order::CloseThatTab(Tab::of(about(words)))];
+        check(&[
+            ("Llévame a la pestaña de GitHub", tab(about("github"), None)),
+            ("Llévame a GitHub", tab(about("github"), None)),
+            (
+                "Ve a la pestaña de YouTube en Edge",
+                tab(about("youtube"), Some(EDGE)),
+            ),
+            (
+                "Llévame a donde está lo de los pull requests",
+                tab(about("pull requests"), None),
+            ),
+            ("Quiero ver el correo", tab(about("correo"), None)),
+            ("Muéstrame el calendario", tab(about("calendario"), None)),
+            ("Abre la pestaña de Gmail", tab(open("gmail"), None)),
+            ("Switch to the GitHub tab", tab(about("github"), None)),
+            ("Siguiente pestaña", tab(Which::Next, None)),
+            ("Pasa a la siguiente pestaña", tab(Which::Next, None)),
+            ("Ve a la siguiente pestaña", tab(Which::Next, None)),
+            ("Cambia de pestaña", tab(Which::Next, None)),
+            ("Vuelve a la pestaña anterior", tab(Which::Previous, None)),
+            ("Next tab", tab(Which::Next, None)),
+            ("Ve a la tercera pestaña", tab(Which::At(3), None)),
+            (
+                "Ve a la última pestaña de Edge",
+                tab(Which::Last, Some(EDGE)),
+            ),
+            (
+                "Abre una pestaña nueva",
+                vec![Order::Tab(many(Which::New, true))],
+            ),
+            ("Abre una pestaña", tab(Which::New, None)),
+            ("Cierra la pestaña de GitHub", close("github")),
+            (
+                "Cierra las pestañas de YouTube",
+                vec![Order::CloseThatTab(many(about("youtube"), false))],
+            ),
+            (
+                "Cierra las demás pestañas",
+                vec![Order::CloseThatTab(many(Which::Others, false))],
+            ),
+            (
+                "Cierra todas las pestañas",
+                vec![Order::CloseThatTab(many(Which::All, false))],
+            ),
+            (
+                "Abre una pestaña nueva de YouTube",
+                vec![Order::Tab(many(open("youtube"), true))],
+            ),
+            ("Abre YouTube", tab(about("youtube"), None)),
+            ("Reabre la pestaña", tab(Which::Closed, None)),
+            ("Vuelve a abrir la pestaña", tab(Which::Closed, None)),
+            ("Recarga la página", tab(Which::Reload, None)),
+            ("Vuelve atrás", tab(Which::Back, None)),
+            (
+                "Busca vuelos a Cartagena",
+                browse("https://www.google.com/search?q=vuelos+a+cartagena"),
+            ),
+            ("Busca la pestaña de GitHub", tab(about("github"), None)),
+            (
+                "Unifica las ventanas de Edge",
+                vec![Order::Merge(vec![EDGE])],
+            ),
+            ("Únelas en una sola ventana", vec![Order::Merge(vec![])]),
+            (
+                "Junta todas las pestañas de Brave en una ventana",
+                vec![Order::Merge(vec![BRAVE])],
+            ),
+            ("Cierra esta pestaña", vec![Order::CloseTab]),
+            ("Llévame a Edge", vec![Order::Show(EDGE)]),
+            (
+                "Pon la pestaña de Netflix en la tele",
+                vec![
+                    tab(about("netflix"), None).remove(0),
+                    place(Who::Front, Some(Side::Tv), None),
+                ],
+            ),
+            (
+                "Llévame a GitHub y sube el volumen",
+                vec![
+                    tab(about("github"), None).remove(0),
+                    Order::Volume(Volume::By(12)),
+                ],
+            ),
+        ]);
+    }
+
+    #[test]
     fn several_in_one_phrase() {
         check(&[
             (
@@ -1441,7 +1933,6 @@ mod tests {
             ("Cierra Word y Firefox", Some("firefox")),
             ("Cierra Google", Some("google")),
             ("Cierra todo menos Firefox", Some("firefox")),
-            ("Minimiza Edge y abre Firefox", Some("firefox")),
             ("Sube el volumen de Orca", Some("orca")),
             ("Mañana cierra Word", Some("manana")),
             ("Abre", None),
@@ -1455,13 +1946,16 @@ mod tests {
     }
 
     /// `PADLAB_SAY="Open Notes|Minimize it" cargo test -- --ignored does_real_orders --nocapture`.
-    /// What closes several is only told.
+    /// What closes several is only told; with `PADLAB_DRY`, all of it.
     #[test]
     #[ignore = "does it for real"]
     fn does_real_orders() {
         let said = std::env::var("PADLAB_SAY").expect("PADLAB_SAY says what to do");
         for phrase in said.split('|') {
             let went = plan(phrase).and_then(|plan| {
+                if std::env::var_os("PADLAB_DRY").is_some() {
+                    return Ok(format!("{:?}", plan.orders));
+                }
                 if plan.orders.iter().any(Order::asks) {
                     return Ok(question(&plan));
                 }
