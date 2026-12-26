@@ -868,6 +868,7 @@ pub fn set_private(words: Vec<String>) {
 }
 
 /// What Claude is told of all this, to choose from.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn told() -> String {
     use std::fmt::Write as _;
     let view = view();
@@ -906,11 +907,13 @@ fn remembered(saved: &Saved) -> String {
 }
 
 /// Whether an app or a page in front is one nobody may look at.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn is_private(text: &str) -> bool {
     brain(|b| b.saved.is_private(text))
 }
 
 /// What is said of an app you taught, when it is in front.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn rules_for(app: &str) -> Option<String> {
     let app = crate::arrange::words(app);
     brain(|b| {
