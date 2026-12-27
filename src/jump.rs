@@ -18,13 +18,37 @@ impl Target {
 
     /// Whether `other` is whole inside.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn covers(&self, other: &Target) -> bool {
+    pub fn covers(&self, other: &Target) -> bool {
         self.contains((other.x, other.y)) && self.contains((other.x + other.w, other.y + other.h))
+    }
+
+    /// The part of it that is in `view`; empty when none is.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn within(&self, view: &Target) -> Target {
+        let (x, y) = (self.x.max(view.x), self.y.max(view.y));
+        Target {
+            x,
+            y,
+            w: ((self.x + self.w).min(view.x + view.w) - x).max(0.0),
+            h: ((self.y + self.h).min(view.y + view.h) - y).max(0.0),
+        }
     }
 
     fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
+}
+
+/// The least a line of text takes up, in points.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LINE: f64 = 16.0;
+
+/// The first and the last line of a text of several.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn ends(text: Target) -> [Target; 2] {
+    let first = Target { h: LINE, ..text };
+    let y = text.y + text.h - LINE;
+    [first, Target { y, ..first }]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +120,7 @@ pub(crate) mod mac {
     use objc2::{class, msg_send};
     use objc2_foundation::{NSNumber, NSPoint, NSString};
 
-    use super::Target;
+    use super::{LINE, Target, ends};
     use crate::touch::{Kind, Thing};
 
     type CFTypeRef = *const c_void;
@@ -340,80 +364,94 @@ pub(crate) mod mac {
         unsafe { CFStringGetTypeID() }
     }
 
-    fn walk(
-        element: CFTypeRef,
-        names: &Cf,
-        bounds: &Target,
-        depth: usize,
-        visited: &mut usize,
-        out: &mut Vec<Target>,
-        clickable_parent: Option<Target>,
-    ) {
-        if depth > MAX_DEPTH || *visited >= MAX_NODES {
-            return;
-        }
-        *visited += 1;
-        let Some(node) = read(element, names) else {
-            return;
-        };
-        if let Some(frame) = node.frame {
-            // Off-screen (scrolled away) subtrees are skipped whole.
-            let outside = frame.x > bounds.x + bounds.w
-                || frame.y > bounds.y + bounds.h
-                || frame.x + frame.w < bounds.x
-                || frame.y + frame.h < bounds.y;
-            if outside && frame.w > 0.0 {
-                return;
-            }
-            let role = node.role.as_str();
-            let big_enough = frame.w >= 4.0 && frame.h >= 4.0;
-            let duplicate = clickable_parent.is_some_and(|p| same_spot(&p, &frame));
-            if big_enough && CLICKABLE.contains(&role) {
-                if !duplicate {
-                    out.push(frame);
-                }
-                // A row or cell's own buttons are still worth reaching; a button's insides are not.
-                if !matches!(role, "AXRow" | "AXCell") {
-                    return;
-                }
-                return walk_children(&node, names, bounds, depth, visited, out, Some(frame));
-            }
-            if big_enough && PRESSABLE.contains(&role) && pressable(element) {
-                if !duplicate {
-                    out.push(frame);
-                }
-                // Keep going: a clickable card can hold its own buttons.
-                return walk_children(&node, names, bounds, depth, visited, out, Some(frame));
-            }
-        }
-        walk_children(&node, names, bounds, depth, visited, out, clickable_parent);
+    /// A read of a window for what can be clicked in it.
+    struct Look {
+        names: Cf,
+        bounds: Target,
+        /// For the cursor, which goes to the middle of what it finds, and not for jump mode. A
+        /// link of several lines counts as its first and its last one, as its middle may fall
+        /// between two; and a cell or a row of a page counts only when it says it can be pressed.
+        to_pull: bool,
+        visited: usize,
+        out: Vec<Target>,
     }
 
-    fn walk_children(
-        node: &Node,
-        names: &Cf,
-        bounds: &Target,
-        depth: usize,
-        visited: &mut usize,
-        out: &mut Vec<Target>,
-        clickable_parent: Option<Target>,
-    ) {
-        for child in &node.children {
-            walk(
-                *child,
-                names,
-                bounds,
-                depth + 1,
-                visited,
-                out,
-                clickable_parent,
-            );
+    impl Look {
+        fn walk(
+            &mut self,
+            element: CFTypeRef,
+            depth: usize,
+            clickable_parent: Option<Target>,
+            in_page: bool,
+        ) {
+            if depth > MAX_DEPTH || self.visited >= MAX_NODES {
+                return;
+            }
+            self.visited += 1;
+            let Some(node) = read(element, &self.names) else {
+                return;
+            };
+            let mut parent = clickable_parent;
+            if let Some(frame) = node.frame {
+                // Off-screen (scrolled away) subtrees are skipped whole.
+                let bounds = &self.bounds;
+                let outside = frame.x > bounds.x + bounds.w
+                    || frame.y > bounds.y + bounds.h
+                    || frame.x + frame.w < bounds.x
+                    || frame.y + frame.h < bounds.y;
+                if outside && frame.w > 0.0 {
+                    return;
+                }
+                let role = node.role.as_str();
+                let big_enough = frame.w >= 4.0 && frame.h >= 4.0;
+                let duplicate = clickable_parent.is_some_and(|p| same_spot(&p, &frame));
+                let only_a_table = self.to_pull && in_page && matches!(role, "AXRow" | "AXCell");
+                let clickable = CLICKABLE.contains(&role) && !only_a_table;
+                let may_be = PRESSABLE.contains(&role) || only_a_table;
+                if big_enough && (clickable || may_be && pressable(element)) {
+                    let in_view = !self.to_pull || self.bounds.contains(frame.center());
+                    if !duplicate && in_view {
+                        self.found(&node, frame);
+                    }
+                    // What is in a row, a cell or a card is still worth reaching; a button's
+                    // insides are not.
+                    let card = frame.w > 120.0 && frame.h > 48.0 && role != "AXTextArea";
+                    if clickable && !card && !matches!(role, "AXRow" | "AXCell") {
+                        return;
+                    }
+                    parent = Some(frame);
+                }
+            }
+            let in_page = in_page || node.role == "AXWebArea";
+            // What is scrolled past its edge (under the browser's bar) is still in the tree.
+            let around = self.bounds;
+            if let Some(view) = node.frame.filter(|_| node.role == "AXScrollArea") {
+                self.bounds = around.within(&view);
+            }
+            for child in &node.children {
+                self.walk(*child, depth + 1, parent, in_page);
+            }
+            self.bounds = around;
+        }
+
+        fn found(&mut self, node: &Node, frame: Target) {
+            let lines = self.to_pull && node.role == "AXLink" && frame.h > 2.0 * LINE;
+            let text = |child: &CFTypeRef| {
+                read(*child, &self.names).is_some_and(|c| c.role == "AXStaticText")
+            };
+            if lines && !node.children.is_empty() && node.children.iter().all(text) {
+                self.out.extend(ends(frame));
+            } else {
+                self.out.push(frame);
+            }
         }
     }
 
     /// Clickable elements of the front app's focused window (and its menu bar), on screen.
     pub fn targets() -> Vec<Target> {
-        frontmost_pid().map(|pid| scan(pid).0).unwrap_or_default()
+        frontmost_pid()
+            .map(|pid| scan(pid, false).0)
+            .unwrap_or_default()
     }
 
     /// The same without those under another window, an open menu too.
@@ -421,7 +459,7 @@ pub(crate) mod mac {
         let Some(pid) = frontmost_pid() else {
             return Vec::new();
         };
-        let (mut targets, window) = scan(pid);
+        let (mut targets, window) = scan(pid, true);
         let over = window.map(|w| over(pid, &w)).unwrap_or_default();
         targets.retain(|t| !over.iter().any(|o| o.contains(t.center())));
         targets
@@ -875,32 +913,29 @@ pub(crate) mod mac {
     }
 
     /// The clickable elements of an app's focused window, and where that window is.
-    fn scan(pid: i32) -> (Vec<Target>, Option<Target>) {
+    fn scan(pid: i32, to_pull: bool) -> (Vec<Target>, Option<Target>) {
         autoreleasepool(|_| {
             let app = open_tree(pid);
-            let names_cf = attributes(&["AXRole", "AXPosition", "AXSize", "AXChildren"]);
-            let mut out = Vec::new();
-            let mut visited = 0;
+            let names = attributes(&["AXRole", "AXPosition", "AXSize", "AXChildren"]);
             let Some(window) = attribute(app.0, "AXFocusedWindow") else {
-                return (out, None);
+                return (Vec::new(), None);
             };
-            let frame = read(window.0, &names_cf).and_then(|n| n.frame);
+            let frame = read(window.0, &names).and_then(|n| n.frame);
             let bounds = frame.unwrap_or(Target {
                 x: -1e5,
                 y: -1e5,
                 w: 2e5,
                 h: 2e5,
             });
-            walk(
-                window.0,
-                &names_cf,
-                &bounds,
-                0,
-                &mut visited,
-                &mut out,
-                None,
-            );
-            (out, frame)
+            let mut look = Look {
+                names,
+                bounds,
+                to_pull,
+                visited: 0,
+                out: Vec::new(),
+            };
+            look.walk(window.0, 0, None, false);
+            (look.out, frame)
         })
     }
 
@@ -990,6 +1025,43 @@ mod tests {
             next(&[t(300.0, 0.0)], (10.0, 200.0), Dir::Up),
             Some(t(300.0, 0.0))
         );
+    }
+
+    #[test]
+    fn what_scrolled_under_the_bar_is_out_of_the_page() {
+        let window = Target {
+            x: 0.0,
+            y: 30.0,
+            w: 900.0,
+            h: 700.0,
+        };
+        let page = window.within(&Target {
+            y: 110.0,
+            h: 5000.0,
+            ..window
+        });
+        assert_eq!((page.y, page.y + page.h), (110.0, 730.0));
+        assert!(!page.contains(t(100.0, 60.0).center()));
+        assert!(page.contains(t(100.0, 200.0).center()));
+        let away = window.within(&Target {
+            x: 2000.0,
+            ..window
+        });
+        assert_eq!(away.w, 0.0);
+    }
+
+    #[test]
+    fn a_link_of_two_lines_is_its_two_lines() {
+        let link = Target {
+            x: 10.0,
+            y: 100.0,
+            w: 600.0,
+            h: 43.0,
+        };
+        let [first, last] = ends(link);
+        assert_eq!((first.y, first.h), (100.0, LINE));
+        assert_eq!((last.y, last.y + last.h), (127.0, 143.0));
+        assert!(link.covers(&first) && link.covers(&last));
     }
 
     #[test]

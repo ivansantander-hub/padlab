@@ -59,7 +59,8 @@ up, to about four times that, and crosses the screen in less than a second; easi
 back calms it at once.
 
 Near a button, a link, a field, a tab or a row, the cursor goes to it and stays: on the way when it
-moves slowly, and from a little further when you let go of the stick. A longer push takes it out. It
+moves slowly, and from a little further when you let go of the stick. A longer push takes it out. A row,
+a cell or a card with links or buttons inside does not pull, they do; a link of several lines is reached by its first or its last one. It
 does not pull when it goes fast, while you drag, in a page of text or a canvas, or under a menu
 or another window. What can be clicked is read from the window in front (macOS only), as in jump
 mode. Turn it off with «Pull the cursor to the buttons nearby». `padlab jump` says how many it finds

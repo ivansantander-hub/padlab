@@ -2675,7 +2675,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if !over {
                 let (across, down) = scrolls(left_x, left_y);
                 if across != 0.0 || down != 0.0 {
-                    buttons.changed();
+                    buttons.scrolled();
                 }
                 let by = cfg.scroll_speed * dt;
                 scroll(e, &mut carry_scroll, (across * by, down * by));
@@ -3268,7 +3268,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
         // Right stick moves the mouse, left stick scrolls.
         let (across, down) = scrolls(left_x, left_y);
-        if !pressed.is_empty() || rt_held != rt_was || across != 0.0 || down != 0.0 {
+        if across != 0.0 || down != 0.0 {
+            buttons.scrolled();
+        } else if !pressed.is_empty() || rt_held != rt_was {
             buttons.changed();
         }
         // Not while dragging: that chooses text, or puts something in its place.

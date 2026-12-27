@@ -50,8 +50,9 @@ fn spot(target: &Target, at: (f64, f64)) -> (f64, f64) {
     )
 }
 
-/// The button that pulls from `at`, if one is `near`. A row lets the buttons in it win, and the
-/// one that already holds the cursor is a little harder to leave.
+/// The button or link that pulls from `at`, if one is `near`. What holds others (a row, a card)
+/// does not pull: its middle is none of them. The one that already holds the cursor is a little
+/// harder to leave.
 fn pull(targets: &[Target], at: (f64, f64), near: f64, held: Option<Target>) -> Option<Target> {
     let outside = |v: f64, start: f64, length: f64| (start - v).max(v - start - length).max(0.0);
     let score = |t: &Target| {
@@ -61,9 +62,14 @@ fn pull(targets: &[Target], at: (f64, f64), near: f64, held: Option<Target>) -> 
             return None;
         }
         let away = outside(at.0, t.x, t.w).hypot(outside(at.1, t.y, t.h));
-        let long = if wide || tall { near / 2.0 } else { 0.0 };
+        if away > near + 4.0 {
+            return None;
+        }
+        if targets.iter().any(|o| o != t && t.covers(o)) {
+            return None;
+        }
         let kept = if held == Some(*t) { 4.0 } else { 0.0 };
-        let score = away + long - kept;
+        let score = away - kept;
         // Between two that hold it, the smaller one.
         (score <= near).then_some(score + t.w * t.h * 1e-6)
     };
@@ -196,6 +202,9 @@ pub struct Buttons {
     ask: Option<SyncSender<()>>,
 }
 
+/// After scrolling, the page still moves for this long.
+const STILL: Duration = Duration::from_millis(120);
+
 #[derive(Default)]
 struct Known {
     targets: Arc<Vec<Target>>,
@@ -213,8 +222,15 @@ impl Buttons {
         let (ask, asked) = sync_channel::<()>(1);
         let (kept, turns) = (Arc::clone(&known), Arc::clone(&turn));
         let reader = move || {
+            let mut read_at = 0;
             while asked.recv().is_ok() {
-                let turn = turns.load(Ordering::Relaxed);
+                // While it scrolls, where things are is not worth reading.
+                let mut turn = turns.load(Ordering::Relaxed);
+                while turn != read_at {
+                    std::thread::sleep(STILL);
+                    read_at = turn;
+                    turn = turns.load(Ordering::Relaxed);
+                }
                 let began = Instant::now();
                 let targets = Arc::new(read());
                 let took = began.elapsed();
@@ -227,7 +243,11 @@ impl Buttons {
                 // A page that takes long to read is read less often.
                 let rest =
                     (took * 4).clamp(Duration::from_millis(250), Duration::from_millis(1200));
-                std::thread::sleep(rest);
+                // Unless something changes: then what is known is no longer true.
+                let until = Instant::now() + rest;
+                while Instant::now() < until && turn == turns.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
         };
         let started = std::thread::Builder::new()
@@ -252,7 +272,15 @@ impl Buttons {
             .unwrap_or_default()
     }
 
-    /// Something was pressed or scrolled: the buttons may be elsewhere.
+    /// The page scrolled: they are read again as soon as it stops, for when the cursor moves.
+    pub fn scrolled(&self) {
+        self.changed();
+        if let Some(ask) = &self.ask {
+            let _ = ask.try_send(());
+        }
+    }
+
+    /// Something was pressed: the buttons may be elsewhere.
     pub fn changed(&self) {
         self.turn.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut known) = self.known.lock() {
@@ -371,17 +399,55 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_held_by_its_height_and_its_buttons_win() {
+    fn a_row_is_held_by_its_height_and_one_with_buttons_lets_them_win() {
         let row = t(0.0, 100.0, 900.0, 30.0);
         let inside = t(800.0, 105.0, 20.0, 20.0);
         let all = [row, inside];
         let at = |x, y| pull(&all, (x, y), NEAR, None);
-        assert_eq!(at(400.0, 104.0), Some(row));
+        assert_eq!(pull(&[row], (400.0, 104.0), NEAR, None), Some(row));
+        assert_eq!(at(400.0, 104.0), None);
         assert_eq!(spot(&row, (400.0, 104.0)), (400.0, 115.0));
         assert_eq!(at(796.0, 110.0), Some(inside));
         // A page of text holds nothing.
         let page = [t(0.0, 0.0, 900.0, 700.0)];
         assert_eq!(pull(&page, (400.0, 104.0), NEAR, None), None);
+    }
+
+    #[test]
+    fn a_long_link_pulls_like_a_button() {
+        let link = t(100.0, 100.0, 245.0, 19.0);
+        assert_eq!(pull(&[link], (200.0, 91.0), NEAR, None), Some(link));
+        // Let go above it, the cursor ends on its line.
+        let mut hand = Hand::new((200.0, 60.0), &[link]);
+        hand.push((0.0, -0.5), 0.15);
+        assert!(hand.at.1 < 90.0, "{:?}", hand.at);
+        assert!(near(hand.rest(), (200.0, 109.5)), "{:?}", hand.at);
+        // One in a row wins over the row.
+        let row = t(0.0, 90.0, 900.0, 40.0);
+        let all = [row, link];
+        assert_eq!(pull(&all, (92.0, 110.0), NEAR, None), Some(link));
+        assert_eq!(pull(&all, (600.0, 110.0), NEAR, None), None);
+        // A cell of a table does not take the cursor below the link at its top.
+        let cell = t(100.0, 90.0, 110.0, 83.0);
+        let title = t(104.0, 94.0, 88.0, 18.0);
+        assert_eq!(pull(&[cell, title], (140.0, 135.0), NEAR, None), None);
+        assert_eq!(
+            pull(&[cell, title], (140.0, 118.0), NEAR, None),
+            Some(title)
+        );
+    }
+
+    #[test]
+    fn after_a_scroll_they_are_read_without_moving_the_cursor() {
+        let buttons = Buttons::reading(|| vec![t(0.0, 0.0, 10.0, 10.0)]);
+        buttons.scrolled();
+        let known = || buttons.known.lock().is_ok_and(|k| k.until.is_some());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !known() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(buttons.now().len(), 1);
     }
 
     #[test]
