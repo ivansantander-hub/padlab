@@ -55,14 +55,35 @@ microphone.
 What an agent can do. The Brain chooses which ones each task needs. PadLab brings the browser, research,
 writing, files and code; windows and music it does itself, at once. Each one has:
 
-- **How it works**: directly, in a browser tab of its own (it needs the Claude in Chrome extension), or with
-  clicks on your screen, which only the Brain does, one thing at a time.
+- **How it works**, which can be both ways:
+  - *In its window*: the menus, buttons and steps that its manual teaches. The Brain follows them on your
+    screen when that app, or that page in your browser, is in front.
+  - *Behind the scenes*: its API, its commands, its scripts or a browser tab of its own (this one needs the
+    Claude in Chrome extension). The agents use it. If it needs your session, it says so, and no agent is sent.
 - **Your instructions**, which every agent that uses it follows.
 - **Permission**: *only looks* changes nothing; *asks* once per task; *acts* does it alone.
 
-Add yours with «Add a skill» or by voice: an agent finds out how the app is used, from its official
-documentation, and offers you the skill. It is not added until you say yes. You can also bring one that your
+Add yours with «Add a skill» or by voice («learn to use this page»): an agent reads its documentation and
+learns it in every way that it teaches: Blender by its commands and by its window, Notion by its connection and
+by its pages. If it comes back with only one it is asked for the other, and if it could not read how the app is
+used there is no skill. Then it offers it to you. It is not added until you say yes. You can also bring one that your
 Claude Code already has.
+
+«Learn it again» brings it up to date, and keeps your instructions and permission.
+
+### Here or apart
+
+| What you ask | Who does it |
+|---|---|
+| Something in the app or page in front | The Brain, there, in sight |
+| «Here», «in the window» | The Brain, there |
+| «Send an agent», «meanwhile» | An agent, if the app can be used without your session |
+| Research, files, code | An agent |
+
+PadLab decides it from your words and what is in front, whatever Claude would rather do. An agent has none of
+your passwords or sessions: if it runs into a sign-in it stops, does not ask for the password nor write
+anything that asks for it, and gives the task back. You are asked whether to do it in your window, and from
+then on that app is not given to agents.
 
 ## Memory
 

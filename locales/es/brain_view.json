@@ -83,5 +83,8 @@
   "always_about": "Enviar, publicar, pagar y borrar, aunque la habilidad esté en «Actúa».",
   "card_title": "PadLab · Agentes",
   "b_change": "Cambiar",
-  "b_no": "No, o después"
+  "b_no": "No, o después",
+  "in_window": "En su ventana, a la vista, cuando la tienes al frente",
+  "needs_you": "Un agente no puede entrar: necesita tu sesión. Lo hace el Cerebro en tu ventana.",
+  "learn_again": "Aprender de nuevo"
 }

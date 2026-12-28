@@ -582,6 +582,8 @@ impl Desk {
         Self {
             part: Part::from_flag(flag),
             teaches: flag == "teach",
+            // One that was taught, in the samples.
+            skill: (flag == "skills").then(|| "premiere".into()),
             ..Self::default()
         }
     }
@@ -879,7 +881,15 @@ impl TesterApp {
             text(ui, t!("brain_view.own"));
             return;
         }
-        text(ui, skill.way.text());
+        if !skill.window.is_empty() {
+            text(ui, t!("brain_view.in_window"));
+        }
+        if skill.way != brain::Way::Screen || skill.window.is_empty() {
+            text(ui, skill.way.text());
+        }
+        if skill.needs_you {
+            small(ui, t!("brain_view.needs_you"));
+        }
         told(ui, t!("brain_view.rules"));
         ui.add_space(4.0);
         let kept = self.desk.rules.take().filter(|(id, _)| *id == skill.id);
@@ -940,6 +950,15 @@ impl TesterApp {
                 brain::drop_skill(&skill.id);
             }
         });
+        // One that came from a lesson, and not one that your Claude has.
+        if !skill.is_first() && !skill.guide.contains("with the Skill tool") {
+            ui.add_space(8.0);
+            let size = Vec2::new(228.0, 34.0);
+            let again = widgets::ghost_button(ui, t!("brain_view.learn_again"), size);
+            if again.clicked() {
+                brain::learn(&skill.name, skill.places.last().map(String::as_str));
+            }
+        }
     }
 
     fn teach_part(&mut self, ui: &mut Ui, area: Rect) {
@@ -958,7 +977,7 @@ impl TesterApp {
                     let teach = t!("brain_view.teach_button");
                     let learn = widgets::primary_button(ui, teach, size, accent()).clicked();
                     if (learn || enter) && !self.desk.app.trim().is_empty() {
-                        brain::learn(&std::mem::take(&mut self.desk.app));
+                        brain::learn(&std::mem::take(&mut self.desk.app), None);
                         self.desk.taught = true;
                     }
                     if widgets::ghost_button(ui, t!("brain_view.close"), size).clicked() {

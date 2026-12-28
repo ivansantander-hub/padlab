@@ -66,6 +66,11 @@ pub fn judge(
     if names_private(saved, input) {
         return Verdict::No("The person does not let anyone look at that. Go on without it.");
     }
+    if matches!(tool, "Bash" | "Write" | "Edit") && asks_password(input) {
+        return Verdict::No(
+            "That asks the person for their password. Do not: end with NEEDS_PERSON, as you were told.",
+        );
+    }
     let need = need(tool, input);
     let family = match &need {
         Need::Nothing => return Verdict::Yes,
@@ -98,6 +103,23 @@ fn skill_of<'a>(saved: &'a Saved, family: &str) -> Option<&'a super::Skill> {
     })
 }
 
+/// Whether a script or a command would ask for a password, or take one from where it is kept.
+fn asks_password(input: &Value) -> bool {
+    const ASKS: [&str; 7] = [
+        "getpass",
+        "read -s",
+        "read -rs",
+        "stty -echo",
+        "hidden answer",
+        "find-generic-password",
+        "find-internet-password",
+    ];
+    ["command", "content", "new_string"].iter().any(|name| {
+        let text = input[*name].as_str().unwrap_or_default();
+        ASKS.iter().any(|a| text.contains(a))
+    })
+}
+
 /// Whether an address or an app in a call is one nobody may look at.
 fn names_private(saved: &Saved, input: &Value) -> bool {
     match input {
@@ -127,7 +149,7 @@ fn need(tool: &str, input: &Value) -> Need {
             let command = input["command"].as_str().unwrap_or_default();
             if crate::sessions::is_risky(command) {
                 Need::Firm("code".into())
-            } else if only_lists(command) {
+            } else if only_lists(command) || only_reads_page(command) {
                 Need::Nothing
             } else {
                 Need::Use("code".into())
@@ -143,6 +165,20 @@ fn only_lists(command: &str) -> bool {
     let plain = |c: char| c.is_alphanumeric() || " /.,_-~".contains(c);
     let program = command.split_whitespace().next().unwrap_or_default();
     matches!(program, "ls" | "pwd" | "date" | "wc" | "du" | "stat") && command.chars().all(plain)
+}
+
+/// `curl` with an address and nothing else: a page of this Mac cannot be read in any other way.
+fn only_reads_page(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let fine = |w: &str| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/.:_-~%=".contains(c);
+        let address = w.starts_with("http://") || w.starts_with("https://");
+        matches!(
+            w,
+            "-s" | "-S" | "-L" | "-f" | "-sS" | "-sL" | "-fsSL" | "-sSL"
+        ) || address && w.chars().all(plain)
+    };
+    words.next() == Some("curl") && words.clone().count() > 0 && words.all(fine)
 }
 
 fn in_browser(action: &str, input: &Value) -> Need {

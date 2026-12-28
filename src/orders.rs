@@ -1660,7 +1660,15 @@ fn for_brain(text: &str, assistant: bool) -> Option<Result<String, String>> {
         });
     }
     let app = after(&LEARN).filter(|_| assistant)?;
-    crate::brain::learn(&app);
+    // «This page» is only known by looking.
+    let this = ["esta", "este", "esto", "this"];
+    if crate::arrange::words(&app)
+        .iter()
+        .any(|w| this.contains(&w.as_str()))
+    {
+        return None;
+    }
+    crate::brain::learn(&app, None);
     Some(Ok(t!("orders.learning", app = app)))
 }
 
@@ -2685,8 +2693,12 @@ mod mac {
         // How it leaves it, once it ends by itself.
         let mut ends = None;
         let shortcuts = crate::system::shortcuts();
-        // The app whose rules were told.
+        // The skill, of what is in front, that was told.
         let mut ruled = None;
+        // What was done, to go on with it in a new conversation when this one is too long.
+        let mut log: Vec<String> = Vec::new();
+        // The last steps and what the window was then, and how many times they were the same.
+        let (mut again, mut same) = (None, 0);
         // It asked to look at the window.
         let mut looks = false;
         for _ in 0..assistant::ROUNDS {
@@ -2729,10 +2741,32 @@ mod mac {
                      Say so if the phrase is about it.",
                 );
             }
-            if name(front) != ruled.as_deref() {
-                ruled = name(front).map(str::to_string);
-                if let Some(rules) = ruled.as_deref().and_then(crate::brain::rules_for) {
-                    told.push_str(&format!("\n{rules}"));
+            if mind.is_heavy()
+                && let Some(fresh) = assistant::Mind::start()
+            {
+                *mind = fresh;
+                ruled = None;
+                told = format!(
+                    "{known}You are in the middle of something the person asked for: «{words}». What \
+                     you did, in order:\n{}\n{told}",
+                    log.join("\n")
+                );
+            }
+            let here = tabs
+                .iter()
+                .find(|t| t.current && Some(t.target.pid()) == front);
+            let site = here.map(|t| t.detail.as_str());
+            let skill = name(front).filter(|_| !private);
+            let skill = skill.and_then(|app| crate::brain::in_front(app, site));
+            if skill.as_ref().map(|s| &s.id) != ruled.as_ref() {
+                ruled = skill.as_ref().map(|s| s.id.clone());
+                if let Some(s) = &skill {
+                    let how = if s.window.is_empty() {
+                        &s.guide
+                    } else {
+                        &s.window
+                    };
+                    told.push_str(&format!("\nHow «{}» is used: {how} {}", s.name(), s.rules));
                 }
             }
             let scene = Scene {
@@ -2763,6 +2797,8 @@ mod mac {
                 tabs: &tabs,
                 front,
                 private,
+                skill: skill.as_ref(),
+                place: here.map(|t| format!("«{}» at {}", t.label, t.detail)),
                 written: writing.as_ref().map(|w| w.text.as_str()),
                 picture: picture.as_ref().map(|(_, size)| *size),
             };
@@ -2809,6 +2845,16 @@ mod mac {
             } else {
                 0
             };
+            let doing = (format!("{:?}", answer.steps), shown);
+            same = if answer.more && !private && again.as_ref() == Some(&doing) {
+                same + 1
+            } else {
+                0
+            };
+            again = Some(doing);
+            if same >= assistant::STUCK {
+                break;
+            }
             let last_words = interrupted()?;
             if let Some(words) = last_words {
                 (told, anew) = (words, true);
@@ -2821,6 +2867,12 @@ mod mac {
                     looks |= step == Step::Look;
                     if let Some(text) = telling(&step, &seen) {
                         conversation::did(&text);
+                        log.push(match &step {
+                            Step::Type { text: wrote, .. } => {
+                                format!("- {text}: «{}»", short(wrote))
+                            }
+                            _ => format!("- {text}"),
+                        });
                         show(Bar::Doing(text));
                     }
                     if let Step::Press(at, _) | Step::Type { at, .. } = &step {
@@ -2853,6 +2905,11 @@ mod mac {
                     look.do_ms = measure::since(did).saturating_sub(asked);
                 }
             });
+            if anew {
+                log.push(format!("- {told}"));
+            } else if !answer.say.is_empty() {
+                log.push(format!("- You said: {}", answer.say));
+            }
             if !anew && ((!answer.more && !looks) || nothing) {
                 ends = Some(answer.ends);
                 break;
@@ -2903,6 +2960,10 @@ mod mac {
         front: Option<i32>,
         /// What is in front is not to be touched.
         private: bool,
+        /// The one you taught of it.
+        skill: Option<&'a crate::brain::Skill>,
+        /// The page in front.
+        place: Option<String>,
         written: Option<&'a str>,
         picture: Option<(u32, u32)>,
     }
@@ -3150,6 +3211,10 @@ mod mac {
                 task,
                 skills,
             } => {
+                // All that was said, also what was added on the way.
+                let turn = conversation::last().unwrap_or_default();
+                let said = turn.said().join(" ");
+                crate::brain::may_send(&skills, seen.skill, &said)?;
                 crate::brain::start(&title, &task, &skills);
                 Ok(())
             }
@@ -3170,7 +3235,7 @@ mod mac {
                 Ok(())
             }
             Step::Learn(app) => {
-                crate::brain::learn(&app);
+                crate::brain::learn(&app, seen.place.as_deref().filter(|_| !seen.private));
                 Ok(())
             }
         }
