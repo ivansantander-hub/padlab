@@ -143,11 +143,16 @@ pub fn list(configs: &[PathBuf]) -> Vec<Past> {
 
 pub fn transcripts(config: &Path) -> Vec<PathBuf> {
     let folders = std::fs::read_dir(config.join("projects"));
-    folders
+    // A project that moved may have a link from its new name to the old one: the same files.
+    let folders: std::collections::BTreeSet<PathBuf> = folders
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|folder| std::fs::read_dir(folder.path()).ok())
+        .filter_map(|folder| folder.path().canonicalize().ok())
+        .collect();
+    folders
+        .into_iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
         .flat_map(|files| files.flatten().map(|f| f.path()))
         .filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
         .collect()
@@ -1061,6 +1066,18 @@ mod tests {
         assert_eq!((&*list[0].you, &*list[0].claude), ("Later", "Done."));
         assert_eq!(list[0].folder, Path::new("/work/shop"));
         assert_eq!(said.map(|p| p.lines), Some(vec![Line::You("Hello".into())]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_project_is_listed_once() {
+        let root = std::env::temp_dir().join(format!("padlab-moved-{}", std::process::id()));
+        let projects = root.join("projects");
+        std::fs::create_dir_all(projects.join("old")).unwrap();
+        std::fs::write(projects.join("old/a.jsonl"), "{}").unwrap();
+        std::os::unix::fs::symlink("old", projects.join("new")).unwrap();
+        assert_eq!(transcripts(&root).len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

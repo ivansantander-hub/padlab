@@ -432,7 +432,8 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         );
         return;
     }
-    // LT goes to the next one: Open, the brain, History, and the TV when it is on.
+    // LT, the trigger at the left, goes to the left: from Open to the brain, History, and the TV
+    // when it is on.
     let mut tabs = vec![(t!("panel_view.tab_open"), View::Open)];
     if screen.brain {
         tabs.push((t!("panel_view.tab_brain"), View::Brain));
@@ -441,6 +442,7 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     if screen.tv {
         tabs.push((t!("panel_view.tab_tv"), View::Tv));
     }
+    tabs.reverse();
     let mut x = left.x - 6.0;
     for (i, (text, view)) in tabs.into_iter().enumerate() {
         let on = screen.view == view;

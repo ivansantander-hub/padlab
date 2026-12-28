@@ -168,7 +168,7 @@ does not change while the panel is open.
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
-| LT | From tab to tab: open sessions, [the Brain](brain.md) when the assistant is on, history, and [the TV](tv.md) when it is on |
+| LT | From tab to tab, to the left: open sessions, [the Brain](brain.md) when the assistant is on, history, and [the TV](tv.md) when it is on |
 | RT | Clicks on what the mouse is over (see [The mouse and the panels](#the-mouse-and-the-panels)) |
 | LT + RT | In a conversation: a screenshot |
 | LT + ← → | The panel at the left, in the middle or at the right |
