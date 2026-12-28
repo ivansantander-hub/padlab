@@ -90,7 +90,8 @@ you turn it on, because of what it reads (below). Then any phrase is worth tryin
 It has what a person has: the orders above, the menus of the app in front, any keyboard shortcut, the
 buttons, links and fields of the window, its tabs, web addresses, files, settings and shortcuts, and the
 mouse (click, double and right click, drag). When a window does not say what it holds — a drawing, a map, a
-video — Claude asks for a picture of it. It looks again as soon as the window is still, up to 20 times. A
+video — Claude asks for a picture of it. It looks again as soon as the window is still, and goes on while it
+advances: it stops when the same thing changes nothing three times, or with B. A
 phrase takes one to three seconds for each look.
 
 **It is one conversation.** «Not that one, the other», «now the same with the second» go on from what came
@@ -102,7 +103,8 @@ before, for ten minutes. The bar says what it does, and a frame marks what it is
 - **When you asked to send something**, it counts four seconds before pressing Send, and B stops it. What
   pays or deletes always asks.
 
-What takes long goes to an agent, and it remembers what you ask it to: [The Brain](brain.md).
+What is done in the app or the page in front is done there, in sight, however long it is. What does not need
+it (research, files, code), or what you ask an agent for, goes to an agent, and it remembers what you ask it to: [The Brain](brain.md).
 
 **What Claude reads**, only when a phrase needs it: the phrase and the last ones, what it remembers of you, your
 agents, the names of the open

@@ -3,7 +3,7 @@
   "no": "No",
   "add": "Add",
   "learning": "Learn {app}",
-  "learned": "I learned to use {app}: {about}. Add the skill?",
+  "learned": "I learned to use {app} {ways}: {about}. Shall I add the skill?",
   "no_claude": "Claude Code with your account was not found on this computer.",
   "broke": "It broke off before the end. It can go on from there.",
   "you_said": "You said: {words}",
@@ -61,5 +61,11 @@
   "sample_serious": "Serious",
   "sample_warm": "Friendly",
   "sample_more": "## Hours\n\n| Day | Opens | Closes |\n|---|---|---|\n| Tuesday to Friday | 9 a.m. | 6 p.m. |\n| Saturday | 9 a.m. | 5 p.m. |\n| Sunday | 10 a.m. | 4 p.m. |\n\n## What to see first\n\n1. **The map room**, which closes an hour earlier.\n2. **The engraving workshop**, only at 11 a.m.\n3. **The terrace**, over the river.\n\n## Getting there\n\n- By metro, two streets from the station.\n- By bike: there is a place for it at the entrance.\n- By car, the parking lot is full before 10.\n\nThe museum's page: https://example.com/museum\n\n> It does not open on Mondays, and holidays have other hours.",
-  "voice": "Conversation with {X}"
+  "voice": "Conversation with {X}",
+  "learned_both": "in its window and behind the scenes",
+  "learned_window": "in its window",
+  "learned_behind": "behind the scenes, without its window",
+  "hands_back": "{why} I cannot go on without your session. Shall I do it here, in your window?",
+  "yes_here": "Yes, here",
+  "do_here": "Do it yourself here, in the window: {title}"
 }

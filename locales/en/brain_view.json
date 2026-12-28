@@ -83,5 +83,8 @@
   "always_about": "To send, publish, pay and delete, even when the skill «Acts».",
   "card_title": "PadLab · Agents",
   "b_change": "Change",
-  "b_no": "No, or later"
+  "b_no": "No, or later",
+  "in_window": "In its window, in sight, when it is in front",
+  "needs_you": "An agent cannot get in: it needs your session. The Brain does it in your window.",
+  "learn_again": "Learn it again"
 }

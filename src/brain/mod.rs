@@ -101,6 +101,10 @@ pub struct Agent {
     pub learns: Option<String>,
     /// What to tell it first when it goes on.
     next: String,
+    /// It was already asked for what its lesson left out.
+    again: bool,
+    /// It gave its task back: it needs your session, and is done in your window.
+    pub back: bool,
 }
 
 impl Agent {
@@ -140,6 +144,8 @@ enum Why {
     },
     /// It learned something.
     Skill(Box<Skill>),
+    /// It cannot go on without your session: whether to do it in your window.
+    Window,
     /// Not an agent's: an order said with X waits for a yes.
     Order,
 }
@@ -197,8 +203,10 @@ impl Saved {
             }
         }
         for skill in skills::first() {
-            if !self.skills.iter().any(|s| s.id == skill.id) {
-                self.skills.push(skill);
+            // How they are done comes with PadLab; the rest is as you left it.
+            match self.skills.iter_mut().find(|s| s.id == skill.id) {
+                Some(mine) => (mine.guide, mine.way) = (skill.guide, skill.way),
+                None => self.skills.push(skill),
             }
         }
         self.most = self.most.clamp(1, 6);
@@ -384,13 +392,14 @@ pub fn start(title: &str, task: &str, wanted: &[String]) -> String {
 }
 
 /// Sends one to find out how an app is used, and to bring a skill back.
-pub fn learn(app: &str) -> String {
+/// `place`: the page in front, when it may be that app.
+pub fn learn(app: &str, place: Option<&str>) -> String {
     let app = cut(app, 60);
     let title = t!("brain.learning", app = app);
     send(
         &title,
-        &skills::lesson(&app),
-        &["research".into()],
+        &skills::lesson(&app, place),
+        &["research".into(), "browser".into()],
         Some(app),
     )
 }
@@ -489,7 +498,7 @@ pub fn tell(id: u64, words: &str) -> bool {
                         worker.deny(&request, &words);
                     }
                 }
-                Why::Skill(_) | Why::Order => {}
+                Why::Skill(_) | Why::Window | Why::Order => {}
             }
         }
         let sent = b.workers.get_mut(&id).is_some_and(|w| {
@@ -635,7 +644,10 @@ pub fn step(id: u64, delta: isize) {
 pub fn refuse(id: u64) {
     let no = brain(|b| {
         let why = b.asks.get(&id).map(|a| &a.why);
-        matches!(why, Some(Why::Permission { .. } | Why::Skill(_)))
+        matches!(
+            why,
+            Some(Why::Permission { .. } | Why::Skill(_) | Why::Window)
+        )
     });
     if no { answer(id, 1) } else { later(id) }
 }
@@ -712,12 +724,29 @@ pub fn answer(id: u64, option: usize) {
             Why::Skill(skill) => {
                 b.asks.remove(&id);
                 if option == 0 {
+                    // Learned again: your instructions and what you let it do stay.
+                    let mut skill = *skill;
+                    if let Some(old) = b.saved.skill(&skill.id) {
+                        skill.rules.clone_from(&old.rules);
+                        (skill.mode, skill.on) = (old.mode, old.on);
+                    }
                     b.saved.skills.retain(|s| s.id != skill.id);
-                    b.saved.skills.push(*skill);
+                    b.saved.skills.push(skill);
                 }
                 over(b, id, State::Done, "");
                 b.buzz = false;
                 next_in_line(b);
+            }
+            Why::Window => {
+                b.asks.remove(&id);
+                over(b, id, State::Stopped, "");
+                next_in_line(b);
+                let title = agent(b, id).map(|a| a.title.clone()).unwrap_or_default();
+                if option == 0 && !cfg!(test) {
+                    // Apart: it asks the brain for things, and this has it taken.
+                    let words = t!("brain.do_here", title = title);
+                    std::thread::spawn(move || crate::orders::say(words));
+                }
             }
             Why::Order => {}
         }
@@ -836,6 +865,23 @@ fn wants(id: u64, request: &str, tool: &str, input: &Value) {
     });
 }
 
+/// What an agent says when it would need your password.
+const HANDS_BACK: &str = "NEEDS_PERSON:";
+
+/// Its skills are not for agents from now on, and you are asked whether to do it in your window.
+fn hand_back(b: &mut Brain, id: u64, why: &str) {
+    over(b, id, State::Stopped, why);
+    let Some(agent) = agent(b, id) else { return };
+    agent.back = true;
+    let used = agent.skills.clone();
+    let text = t!("brain.hands_back", why = agent.said);
+    for skill in &mut b.saved.skills {
+        skill.needs_you |= !skill.is_first() && used.contains(&skill.id);
+    }
+    let options = vec![t!("brain.yes_here").into(), t!("brain.no").into()];
+    asks(b, id, text, options, Why::Window);
+}
+
 fn ended(id: u64, run: u64, went: Result<&str, &str>) {
     change(|b| {
         // Something you said as it was ending: it goes on with that.
@@ -855,13 +901,39 @@ fn ended(id: u64, run: u64, went: Result<&str, &str>) {
         let learned = agent(b, id).and_then(|a| a.learns.clone());
         match went {
             Ok(said) => {
-                let skill = learned.and_then(|app| skills::learned(&app, said));
+                let skill = learned.as_ref().map(|app| skills::learned(app, said));
+                let lacks = skill.as_ref().and_then(|s| skills::missing(s.as_ref()));
+                if let Some(lacks) = lacks
+                    && let Some(agent) = agent(b, id).filter(|a| !a.again)
+                {
+                    agent.again = true;
+                    (agent.state, agent.next) = (State::Queued, lacks.into());
+                    b.workers.remove(&id);
+                    next_in_line(b);
+                    return;
+                }
+                let skill = skill.flatten();
+                if let Some((_, why)) = said.split_once(HANDS_BACK) {
+                    hand_back(b, id, why.trim());
+                    next_in_line(b);
+                    return;
+                }
                 over(b, id, State::Done, said);
                 if let Some(skill) = skill {
                     if let Some(agent) = agent(b, id) {
                         agent.said.clone_from(&skill.about);
                     }
-                    let text = t!("brain.learned", app = skill.name, about = skill.about);
+                    let ways = match (skill.window.is_empty(), skill.guide.is_empty()) {
+                        (false, false) => t!("brain.learned_both"),
+                        (false, true) => t!("brain.learned_window"),
+                        _ => t!("brain.learned_behind"),
+                    };
+                    let text = t!(
+                        "brain.learned",
+                        app = skill.name,
+                        about = skill.about,
+                        ways = ways
+                    );
                     let options = vec![t!("brain.add").into(), t!("brain.no").into()];
                     asks(b, id, text, options, Why::Skill(Box::new(skill)));
                 }
@@ -934,8 +1006,16 @@ pub fn told() -> String {
     use std::fmt::Write as _;
     let view = view();
     let mut out = String::from("Skills of the agents:\n");
-    for skill in view.saved.skills.iter().filter(|s| s.on && !s.is_own()) {
+    let skills = view.saved.skills.iter().filter(|s| s.on && !s.is_own());
+    let (theirs, yours): (Vec<_>, Vec<_>) = skills.partition(|s| s.for_agents());
+    for skill in theirs {
         let _ = writeln!(out, "- {}: {} ({})", skill.id, skill.name(), skill.about());
+    }
+    if !yours.is_empty() {
+        out.push_str("Apps that only you can use, in their window:\n");
+        for skill in yours {
+            let _ = writeln!(out, "- {} ({})", skill.name(), skill.about());
+        }
     }
     let agents = view.agents();
     if !agents.is_empty() {
@@ -949,6 +1029,13 @@ pub fn told() -> String {
             let said = cut(said.unwrap_or_default(), 200).replace('\n', " ");
             let state = format!("{:?}", agent.state).to_lowercase();
             let _ = writeln!(out, "- {} «{}» {state}: {said}", agent.id, agent.title);
+            if agent.back {
+                let task = cut(&agent.task, 3000).replace('\n', " ");
+                let _ = writeln!(
+                    out,
+                    "  It gave this back, to be done by you in the window: {task}"
+                );
+            }
         }
     }
     out.push_str(&remembered(&view.saved));
@@ -973,18 +1060,16 @@ pub fn is_private(text: &str) -> bool {
     brain(|b| b.saved.is_private(text))
 }
 
-/// What is said of an app you taught, when it is in front.
+/// The skill you taught of what is in front: an app, or the page of this site.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn rules_for(app: &str) -> Option<String> {
-    let app = crate::arrange::words(app);
-    brain(|b| {
-        let of = |s: &&Skill| s.on && !s.is_first() && crate::arrange::words(&s.name) == app;
-        let skill = b.saved.skills.iter().find(of)?;
-        Some(format!(
-            "How this app is used: {} {}",
-            skill.guide, skill.rules
-        ))
-    })
+pub fn in_front(app: &str, site: Option<&str>) -> Option<Skill> {
+    brain(|b| skills::in_front(&b.saved, app, site).cloned())
+}
+
+/// Whether an agent may be sent with these skills; if not, why.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn may_send(wanted: &[String], front: Option<&Skill>, said: &str) -> Result<(), String> {
+    brain(|b| skills::may_send(&b.saved, wanted, front, said))
 }
 
 /// The agents of a demo, with nothing behind them.

@@ -16,7 +16,7 @@ use crate::panel::Chat;
 
 /// What is kept: this many phrases, and this many steps of each.
 const TURNS: usize = 30;
-const STEPS: usize = 40;
+const STEPS: usize = 150;
 
 /// How something you said ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,11 +56,16 @@ pub struct Turn {
 impl Turn {
     /// The phrase it began with.
     pub fn words(&self) -> &str {
-        let you = self.parts.iter().find_map(|p| match p {
+        self.said().first().copied().unwrap_or_default()
+    }
+
+    /// All that you said, with what you added meanwhile.
+    pub fn said(&self) -> Vec<&str> {
+        let you = self.parts.iter().filter_map(|p| match p {
             Part::You(words) => Some(words.as_str()),
             Part::Did(_) => None,
         });
-        you.unwrap_or_default()
+        you.collect()
     }
 
     pub fn steps(&self) -> Vec<&str> {

@@ -419,6 +419,9 @@ own question; with PadLab closed it does nothing. After updating from an older v
 again to add the new hooks. The reminder Claude sends after a minute idle does not
 vibrate (the end of the turn already did).
 
+Two notices never overlap: the second one waits for the first. After each one the pad is told twice more to
+stop, with a touch that is not felt, because some pads miss the first time and go on vibrating.
+
 ## Menu bar (macOS)
 
 A pad icon with the controller mode, on-screen label and Claude vibration switches, the apps to

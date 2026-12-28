@@ -3,7 +3,7 @@
   "no": "No",
   "add": "Agregar",
   "learning": "Aprender {app}",
-  "learned": "Aprendí a usar {app}: {about}. ¿Agrego la habilidad?",
+  "learned": "Aprendí a usar {app} {ways}: {about}. ¿Agrego la habilidad?",
   "no_claude": "No encontré Claude Code con tu cuenta en este computador.",
   "broke": "Se cortó antes de terminar. Puede seguir donde quedó.",
   "you_said": "Le dijiste: {words}",
@@ -61,5 +61,11 @@
   "sample_serious": "Serio",
   "sample_warm": "Cercano",
   "sample_more": "## Horarios\n\n| Día | Abre | Cierra |\n|---|---|---|\n| Martes a viernes | 9 a. m. | 6 p. m. |\n| Sábado | 9 a. m. | 5 p. m. |\n| Domingo | 10 a. m. | 4 p. m. |\n\n## Qué ver primero\n\n1. **La sala de los mapas**, que cierra una hora antes.\n2. **El taller de grabado**, solo a las 11 a. m.\n3. **La terraza**, con vista al río.\n\n## Cómo llegar\n\n- En metro, a dos calles de la estación.\n- En bici: hay lugar para dejarla en la entrada.\n- En carro, el parqueadero se llena antes de las 10.\n\nLa página del museo: https://example.com/museo\n\n> Los lunes no abre, y en festivos cambia el horario.",
-  "voice": "Conversación con {X}"
+  "voice": "Conversación con {X}",
+  "learned_both": "en su ventana y por detrás",
+  "learned_window": "en su ventana",
+  "learned_behind": "por detrás, sin ventana",
+  "hands_back": "{why} Sin tu sesión no puedo seguir. ¿Lo hago aquí, en tu ventana?",
+  "yes_here": "Sí, aquí",
+  "do_here": "Hazlo tú aquí, en la ventana: {title}"
 }

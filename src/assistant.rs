@@ -22,7 +22,9 @@ use crate::touch::{Kind, Thing};
 const MODEL: &str = "sonnet";
 /// How long an answer may take, and how many times it may look at the screen for one phrase.
 const PATIENCE: Duration = Duration::from_secs(25);
-pub const ROUNDS: usize = 20;
+pub const ROUNDS: usize = 80;
+/// After this many times doing the same with nothing changing, it is going nowhere.
+pub const STUCK: usize = 3;
 /// What of a window is told, at most.
 const LINES: usize = 220;
 
@@ -48,10 +50,13 @@ Steps, done in order:
 {"do":"stop_agent","id":N}
 {"do":"remember","about":"you|place|recipe","text":"one short sentence"} keeps something of the person: their tastes and how they call things (you), what they use an app or a page for (place), steps that worked (recipe)
 {"do":"forget","id":N} a thing you remember
-{"do":"learn","app":"..."} an agent finds out how an app is used and offers it as a new skill: for «aprende a usar X»
+{"do":"learn","app":"its short name"} an agent finds out how an app or a page is used, in its window and without it, and offers it as a new skill: for «aprende a usar X»
 
 Quick or agent:
-- What takes a few steps on the screen you do yourself, now. What takes long (research, comparing, long texts, working on many files or pages, code), or what the person asks to leave working, goes to an agent; for two unrelated tasks, two agents. Then "more":false, and "say" only that it is on it.
+- What is done in the app or the page in front you do yourself, now, in its window, also when it takes many steps: the person is signed in there and sees it. For several records, one after another, and check that each one was saved before the next. If it is long, begin with a "say" that tells what you are going to do there.
+- An agent is for what does not need that window: research, comparing, long texts, working on many files, code; or for what the person asks to leave to an agent or to go on meanwhile. For two unrelated tasks, two agents. Then "more":false, and "say" only that it is on it.
+- An agent has no session of the person. What needs them signed in, you do in the window.
+- If you doubt whether they want it here or apart, ask in "say".
 - An agent whose skill is not in the list, or an app that only works with clicks, is not possible: do it yourself, or say so.
 - When a phrase is about something an agent did or is doing, tell that agent. When you doubt which one, ask in "say" and do nothing.
 - This is one conversation: «the other one», «not that», «now the same with…» are about what came before. If the person corrects you while you work, drop what was wrong and do what they say now.
@@ -166,7 +171,7 @@ impl Drop for Mind {
 }
 
 impl Mind {
-    fn start() -> Option<Self> {
+    pub fn start() -> Option<Self> {
         let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
         let folder = crate::controller::settings_dir()?.join("assistant");
         std::fs::create_dir_all(&folder).ok()?;
@@ -219,6 +224,12 @@ impl Mind {
             used: None,
             tokens: 0,
         })
+    }
+
+    /// Its conversation got so long that it is slow, and near what it can hold.
+    pub const fn is_heavy(&self) -> bool {
+        const HEAVY: u64 = 90_000;
+        self.tokens > HEAVY
     }
 
     /// What Claude answers; `None` when it does not, or it was told to stop.
@@ -706,6 +717,53 @@ mod tests {
             let text = format!("{}\n{known}The person says now: «{said}»", scene.text());
             let answer = mind.answer(&text, None, &|| false);
             println!("{said}\n  {:?} {answer:?}", since.elapsed());
+        }
+    }
+
+    /// Where it does things, for real: `cargo test -- --ignored asks_where --nocapture`.
+    #[test]
+    #[ignore = "uses the account"]
+    fn asks_where() {
+        let button = |label: &str| Thing {
+            kind: Kind::Button,
+            label: label.into(),
+            value: String::new(),
+            title: false,
+        };
+        let things = [button("Inicio"), button("Clientes"), button("Productos")];
+        let scene = Scene {
+            front: "Microsoft Edge",
+            open: vec!["Microsoft Edge"],
+            tabs: vec![(1, "Tienda".into())],
+            title: "Tienda",
+            things: &things,
+            menus: &[],
+            writing: None,
+            shortcuts: &[],
+        };
+        let known = "Skills of the agents:\n- research: Investigar (Buscar y comparar)\n- tienda: \
+            Tienda (Clientes y productos)\n";
+        let how = "How «Tienda» is used: Clientes, at the left › Nuevo, at the top › Nombre › \
+            Guardar. Productos is the same.";
+        for (said, apart) in [
+            ("crea un cliente ficticio y dos productos", false),
+            ("en la tienda crea veinte productos de prueba", false),
+            (
+                "manda un agente a crear veinte productos de prueba en la tienda",
+                true,
+            ),
+            ("compara los precios de tres hoteles en Santa Marta", true),
+        ] {
+            // A new one each: the first answer does not lean on the one before.
+            let mut mind = Mind::start().expect("claude starts");
+            let text = format!(
+                "{}\n{how}\n{known}The person says now: «{said}»",
+                scene.text()
+            );
+            let answer = mind.answer(&text, None, &|| false).expect("it answers");
+            println!("{said}\n  {answer:?}");
+            let sends = |s: &Step| matches!(s, Step::Agent { .. });
+            assert_eq!(answer.steps.iter().any(sends), apart, "{said}");
         }
     }
 }

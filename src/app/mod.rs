@@ -546,7 +546,7 @@ impl TesterApp {
             self.rumble
                 .set_level(&mut self.gilrs, Motor::Right, self.state.rt.value);
         }
-        self.rumble.tick();
+        self.rumble.tick(&mut self.gilrs);
         if self
             .playing
             .is_some_and(|(start, length)| now.duration_since(start).as_secs_f32() > length + 0.15)
@@ -1678,7 +1678,7 @@ impl eframe::App for TesterApp {
             } else {
                 &[seg(0.0, 0.07, 0.7, false), seg(0.14, 0.07, 0.7, false)]
             };
-            let _ = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
+            let _ = self.rumble.notice(&mut self.gilrs, Motor::Both, pulses);
         }
         let claude = self
             .controller
@@ -1723,7 +1723,7 @@ impl eframe::App for TesterApp {
                 ],
                 _ => &[],
             };
-            let result = self.rumble.play(&mut self.gilrs, Motor::Both, pulses);
+            let result = self.rumble.notice(&mut self.gilrs, Motor::Both, pulses);
             let what = match event {
                 crate::claude_hooks::Event::Done => t!("app.claude_done"),
                 crate::claude_hooks::Event::NeedsInput => t!("app.claude_needs_you"),

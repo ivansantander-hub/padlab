@@ -2,7 +2,7 @@
 //! feedback there), gilrs force feedback (XInput / evdev) on Windows and Linux.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gilrs::Gilrs;
 
@@ -37,14 +37,53 @@ pub fn pattern_length(segments: &[Segment]) -> f32 {
 pub struct Rumble {
     backend: backend::Backend,
     last_level_pulse: HashMap<Motor, Instant>,
+    /// When the pattern being played ends.
+    ends: Option<Instant>,
+    /// A notice that waits for it, not to be mixed with it.
+    next: Option<(Motor, Vec<Segment>)>,
+    /// When to say again that it is over, and to which motor.
+    hush: Vec<(Instant, Motor)>,
 }
+
+/// A pad can miss the order to stop, and then it goes on until it is told something else: so it is
+/// told again, twice, with a touch that is not felt.
+const HUSH: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(900)];
+const TOUCH: Segment = Segment {
+    start: 0.0,
+    seconds: 0.03,
+    intensity: 0.02,
+    ramp: false,
+};
 
 impl Rumble {
     pub fn new() -> Self {
         Self {
             backend: backend::Backend::new(),
             last_level_pulse: HashMap::new(),
+            ends: None,
+            next: None,
+            hush: Vec::new(),
         }
+    }
+
+    /// Plays it once what is being played ends. Only the last one waits.
+    pub fn notice(
+        &mut self,
+        gilrs: &mut Gilrs,
+        motor: Motor,
+        segments: &[Segment],
+    ) -> Result<(), String> {
+        if self.ends.is_some_and(|at| Instant::now() < at) {
+            self.next = Some((motor, segments.to_vec()));
+            return Ok(());
+        }
+        self.play(gilrs, motor, segments)
+    }
+
+    fn settle(&mut self, motor: Motor, length: f32) {
+        let ends = Instant::now() + Duration::from_secs_f32(length.max(0.0));
+        self.ends = Some(ends);
+        self.hush = HUSH.iter().map(|by| (ends + *by, motor)).collect();
     }
 
     pub fn play(
@@ -53,7 +92,9 @@ impl Rumble {
         motor: Motor,
         segments: &[Segment],
     ) -> Result<(), String> {
-        self.backend.play(gilrs, motor, segments)
+        self.backend.play(gilrs, motor, segments)?;
+        self.settle(motor, pattern_length(segments));
+        Ok(())
     }
 
     /// Continuous vibration that follows `level` (0 stops it); called every frame.
@@ -78,17 +119,34 @@ impl Rumble {
                 intensity: level,
                 ramp: false,
             };
-            let _ = self.backend.play(gilrs, motor, &[segment]);
+            let _ = self.play(gilrs, motor, &[segment]);
         }
     }
 
     pub fn stop_all(&mut self) {
+        (self.ends, self.next) = (None, None);
+        self.hush.clear();
         self.backend.stop_all();
     }
 
     /// Drops finished effects; call once per frame.
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self, gilrs: &mut Gilrs) {
         self.backend.tick();
+        let now = Instant::now();
+        if self.next.is_some() && self.ends.is_none_or(|at| now >= at) {
+            if let Some((motor, segments)) = self.next.take() {
+                let _ = self.play(gilrs, motor, &segments);
+            }
+        } else if let Some(at) = self.hush.iter().position(|(at, _)| now >= *at) {
+            let (_, motor) = self.hush.remove(at);
+            let _ = self.backend.play(gilrs, motor, &[TOUCH]);
+        }
+        // Nothing else may be drawing.
+        let due = self.hush.iter().map(|(at, _)| *at);
+        let due = due.chain(self.ends.filter(|_| self.next.is_some())).min();
+        if let Some(due) = due {
+            crate::pace::soon(due.saturating_duration_since(now));
+        }
     }
 
     pub fn capabilities(&self, gilrs: &Gilrs) -> Capabilities {
