@@ -85,6 +85,7 @@ pub fn show_hud(ctx: &egui::Context, hud: Option<&(&'static str, String, std::ti
 
 /// How much of a dictation is in sight, from its end.
 const DICTATED_LINES: f32 = 5.0;
+const DICTATED_LINE: f32 = 21.0;
 
 /// What Claude hears while you dictate in any app.
 pub fn show_dictation(
@@ -93,24 +94,69 @@ pub fn show_dictation(
     button: &'static str,
     order: bool,
 ) {
-    use crate::talk::Phase;
-
-    let (label, color) = match view.phase {
-        Phase::Listening => (t!("switcher_view.dictation_listening"), GREEN),
-        Phase::Opening | Phase::Trust => (t!("switcher_view.dictation_opening"), MUTED),
-        _ => (t!("switcher_view.dictation_writing"), AMBER),
-    };
+    let (label, color) = hears(view);
     let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
     if order {
         let does = (button, BLUE, t!("switcher_view.order_do"));
-        bottom_bar(ctx, &view.text, label, color, &[does, cancel]);
+        bottom_bar(ctx, &view.text, label, color, &[does, cancel], false);
     } else {
         let keys = [
             ("A", GREEN, t!("switcher_view.dictation_send")),
             (button, AMBER, t!("switcher_view.dictation_insert")),
             cancel,
         ];
-        bottom_bar(ctx, &view.text, label, color, &keys);
+        bottom_bar(ctx, &view.text, label, color, &keys, false);
+    }
+}
+
+/// How far the voice is.
+fn hears(view: &crate::talk::View) -> (&'static str, Color32) {
+    use crate::talk::Phase;
+
+    match view.phase {
+        Phase::Listening => (t!("switcher_view.dictation_listening"), GREEN),
+        Phase::Opening | Phase::Trust => (t!("switcher_view.dictation_opening"), MUTED),
+        _ => (t!("switcher_view.dictation_writing"), AMBER),
+    }
+}
+
+type Keys<'a> = Vec<(&'static str, Color32, &'a str)>;
+
+/// What the line below says of an order, and what the buttons do.
+fn told(bar: &crate::orders::Bar, open: bool) -> (&'static str, Color32, Keys<'static>) {
+    use crate::orders::Bar;
+
+    let see = if open {
+        ("L", MUTED, t!("panel_view.scroll"))
+    } else {
+        ("DU", MUTED, t!("switcher_view.order_see"))
+    };
+    let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
+    let close = ("B", RED, t!("switcher_view.order_close"));
+    let halt = ("B", RED, t!("switcher_view.order_halt"));
+    let yes = ("A", GREEN, t!("switcher_view.order_yes"));
+    let reply = ("X", BLUE, t!("switcher_view.order_reply"));
+    let talk = ("X", BLUE, t!("switcher_view.order_talk"));
+    match bar {
+        Bar::Doing(_) => (t!("switcher_view.order_doing"), CYAN, vec![see, halt]),
+        Bar::Asks(_) => (t!("switcher_view.order_sure"), AMBER, vec![yes, cancel]),
+        Bar::Soon(_) => (t!("switcher_view.order_soon"), AMBER, vec![cancel]),
+        Bar::Done(_) if open => (
+            t!("switcher_view.order_done"),
+            GREEN,
+            vec![see, talk, close],
+        ),
+        Bar::Done(_) => (t!("switcher_view.order_done"), GREEN, vec![see]),
+        Bar::Needs(_) => (
+            t!("switcher_view.order_needs"),
+            AMBER,
+            vec![see, reply, close],
+        ),
+        Bar::Failed(_) => (
+            t!("switcher_view.order_failed"),
+            AMBER,
+            vec![see, talk, close],
+        ),
     }
 }
 
@@ -118,22 +164,126 @@ pub fn show_dictation(
 pub fn show_order(ctx: &egui::Context, bar: &crate::orders::Bar) {
     use crate::orders::Bar;
 
-    match bar {
-        Bar::Doing(said) => bottom_bar(ctx, said, t!("switcher_view.order_doing"), CYAN, &[]),
-        Bar::Asks(what) => {
-            let keys = [
-                ("A", GREEN, t!("switcher_view.order_yes")),
-                ("B", RED, t!("switcher_view.legend_cancel")),
-            ];
-            bottom_bar(ctx, what, t!("switcher_view.order_sure"), AMBER, &keys);
+    let (Bar::Doing(text)
+    | Bar::Asks(text)
+    | Bar::Soon(text)
+    | Bar::Done(text)
+    | Bar::Needs(text)
+    | Bar::Failed(text)) = bar;
+    let (label, color, keys) = told(bar, false);
+    // These can be there for long.
+    let still = matches!(bar, Bar::Asks(_) | Bar::Needs(_) | Bar::Failed(_));
+    bottom_bar(ctx, text, label, color, &keys, still);
+}
+
+/// The conversation with X, where the bar was: all that was said and done, and how it goes now.
+/// `says`: what you are saying to it, and the button that sends it.
+pub fn show_conversation(
+    ctx: &egui::Context,
+    chat: &crate::panel::Chat,
+    bar: Option<&crate::orders::Bar>,
+    says: Option<(&crate::talk::View, &'static str)>,
+) {
+    use crate::orders::Bar;
+    const HIGH: f32 = 480.0;
+
+    let (label, color, keys) = match (says, bar) {
+        (Some((view, button)), _) => {
+            let (label, color) = hears(view);
+            let does = (button, BLUE, t!("switcher_view.order_do"));
+            let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
+            (label, color, vec![does, cancel])
         }
-        Bar::Soon(what) => {
-            let keys = [("B", RED, t!("switcher_view.legend_cancel"))];
-            bottom_bar(ctx, what, t!("switcher_view.order_soon"), AMBER, &keys);
+        (None, Some(bar)) => told(bar, true),
+        // It is still open, some time after the last answer.
+        (None, None) => {
+            let how = crate::conversation::last().map(|t| t.how);
+            if how == Some(crate::conversation::How::Needs) {
+                told(&Bar::Needs(String::new()), true)
+            } else {
+                let (_, _, keys) = told(&Bar::Done(String::new()), true);
+                (t!("brain.voice"), MUTED, keys)
+            }
         }
-        Bar::Done(done) => bottom_bar(ctx, done, t!("switcher_view.order_done"), GREEN, &[]),
-        Bar::Failed(why) => bottom_bar(ctx, why, t!("switcher_view.order_failed"), AMBER, &[]),
-    }
+    };
+    // The rest is already in the conversation.
+    let text = match (says, bar) {
+        (Some((view, _)), _) => view.text.as_str(),
+        (None, Some(Bar::Asks(text) | Bar::Soon(text))) => text,
+        _ => "",
+    };
+    let text = ctx.fonts_mut(|f| f.layout(text.to_string(), theme::semibold(16.0), TEXT, 640.0));
+    let seen = text.size().y.min(DICTATED_LINES * DICTATED_LINE);
+    let seen = if text.text().is_empty() { 0.0 } else { seen };
+    let monitor = main_screen(ctx);
+    let size = Vec2::new(680.0, HIGH.min(monitor.y - 220.0));
+    let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("conversation"),
+        overlay(
+            t!("switcher_view.window_title_conversation"),
+            position,
+            size,
+        ),
+        |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    glass::card(ui, rect.shrink(1.0), 16.0, 1.0);
+                    let foot =
+                        Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - 56.0), rect.max);
+                    let mut end = foot.min.y;
+                    if seen > 0.0 {
+                        end -= seen + 12.0;
+                        let words = Rect::from_min_size(
+                            Pos2::new(rect.min.x + 20.0, end + 12.0),
+                            Vec2::new(640.0, seen),
+                        );
+                        last_lines(&painter, words, &text);
+                    }
+                    let line = Stroke::new(1.0_f32, BORDER);
+                    painter.hline(rect.shrink(16.0).x_range(), end, line);
+                    let list = Rect::from_min_max(
+                        rect.min + Vec2::new(4.0, 14.0),
+                        Pos2::new(rect.max.x - 4.0, end - 8.0),
+                    );
+                    super::chat_view::draw_lines(ui, &painter, list, chat, false);
+                    bar_foot(&painter, foot, label, color, &keys);
+                });
+        },
+    );
+}
+
+/// What was said, its last lines if it does not fit, and only whole ones.
+fn last_lines(painter: &egui::Painter, place: Rect, text: &std::sync::Arc<egui::Galley>) {
+    let start = Pos2::new(place.min.x, place.max.y - text.size().y);
+    painter
+        .with_clip_rect(place)
+        .galley(start, text.clone(), TEXT);
+}
+
+/// How it goes, and what the buttons do.
+fn bar_foot(
+    painter: &egui::Painter,
+    foot: Rect,
+    label: &str,
+    color: Color32,
+    keys: &[(&'static str, Color32, &str)],
+) {
+    let dot = Pos2::new(foot.min.x + 26.0, foot.center().y);
+    painter.circle_filled(dot, 5.0, color);
+    painter.text(
+        dot + Vec2::new(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        theme::semibold(14.0),
+        color,
+    );
+    let wide = 154.0 * keys.len() as f32;
+    let right = Rect::from_min_max(Pos2::new(foot.max.x - wide, foot.min.y), foot.max);
+    legend(painter, right, keys);
 }
 
 /// A text at the bottom of the screen, with a line below that says how it goes.
@@ -143,10 +293,10 @@ fn bottom_bar(
     label: &str,
     color: Color32,
     keys: &[(&'static str, Color32, &str)],
+    still: bool,
 ) {
     let text = ctx.fonts_mut(|f| f.layout(text.to_string(), theme::semibold(16.0), TEXT, 640.0));
-    let line = 21.0;
-    let seen = text.size().y.min(DICTATED_LINES * line);
+    let seen = text.size().y.min(DICTATED_LINES * DICTATED_LINE);
     let size = Vec2::new(
         680.0,
         58.0 + if text.text().is_empty() {
@@ -157,9 +307,14 @@ fn bottom_bar(
     );
     let monitor = main_screen(ctx);
     let position = Pos2::new((monitor.x - size.x) / 2.0, monitor.y - size.y - 110.0);
+    let title = t!("switcher_view.window_title_dictation");
+    let window = overlay(title, position, size);
+    if still {
+        crate::pace::panel_still();
+    }
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("dictation"),
-        overlay(t!("switcher_view.window_title_dictation"), position, size),
+        window,
         |ctx, _| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
@@ -174,23 +329,8 @@ fn bottom_bar(
                         rect.min + Vec2::new(20.0, 14.0),
                         Vec2::new(640.0, seen),
                     );
-                    let start = Pos2::new(words.min.x, words.max.y - text.size().y);
-                    painter
-                        .with_clip_rect(words)
-                        .galley(start, text.clone(), TEXT);
-                    let dot = Pos2::new(foot.min.x + 26.0, foot.center().y);
-                    painter.circle_filled(dot, 5.0, color);
-                    painter.text(
-                        dot + Vec2::new(14.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        label,
-                        theme::semibold(14.0),
-                        color,
-                    );
-                    let wide = 154.0 * keys.len() as f32;
-                    let right =
-                        Rect::from_min_max(Pos2::new(foot.max.x - wide, foot.min.y), foot.max);
-                    legend(&painter, right, keys);
+                    last_lines(&painter, words, &text);
+                    bar_foot(&painter, foot, label, color, keys);
                 });
         },
     );

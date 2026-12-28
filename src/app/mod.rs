@@ -1771,6 +1771,7 @@ impl eframe::App for TesterApp {
             // As egui decides it.
             painted: ctx.input(|i| i.viewport().visible()) != Some(false),
             panel,
+            still: false,
             measures: matches!(self.tab, Tab::Live | Tab::Precision | Tab::Guided),
             moving: self.demo.is_some()
                 || self.playing.is_some()
@@ -1862,10 +1863,13 @@ impl TesterApp {
         let dictation = status
             .ok()
             .and_then(|s| Some((s.dictation.clone()?, s.dictation_button, s.ordering)));
+        // Over the bar, and also while you talk to it.
+        let writes = dictation.as_ref().is_some_and(|(_, _, ordering)| !ordering);
+        let talk = crate::conversation::shown().filter(|_| panel.is_none() && !writes);
         let order = crate::orders::bar().filter(|_| dictation.is_none() && panel.is_none());
         // What the brain says goes in the panel while it is open.
         let over = panel.is_some() || picker.is_some() || dictation.is_some();
-        let card = crate::brain::card().filter(|_| !over && order.is_none());
+        let card = crate::brain::card().filter(|_| !over && order.is_none() && talk.is_none());
         let pointed = crate::orders::mark().filter(|_| !over);
         if let Some(card) = &card {
             brain_view::show_card(ctx, card);
@@ -1880,11 +1884,14 @@ impl TesterApp {
             || jump
             || capture.is_some()
             || dictation.is_some()
-            || order.is_some();
-        if let Some((view, button, ordering)) = dictation.filter(|_| panel.is_none()) {
+            || order.is_some()
+            || talk.is_some();
+        if let Some(chat) = &talk {
+            let says = dictation.as_ref().map(|(view, button, _)| (view, *button));
+            switcher_view::show_conversation(ctx, chat, order.as_ref(), says);
+        } else if let Some((view, button, ordering)) = dictation.filter(|_| panel.is_none()) {
             switcher_view::show_dictation(ctx, &view, button, ordering);
-        }
-        if let Some(bar) = &order {
+        } else if let Some(bar) = &order {
             switcher_view::show_order(ctx, bar);
         }
         if let Some(selection) = &capture {

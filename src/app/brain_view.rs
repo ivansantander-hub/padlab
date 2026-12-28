@@ -110,8 +110,9 @@ fn core(painter: &Painter, center: Pos2, radius: f32, view: &View) {
 }
 
 fn summary(view: &View) -> String {
+    let voice = |state| usize::from(view.voice.as_ref().is_some_and(|v| v.state == state));
     let working = view.count(State::Working) + view.count(State::Queued);
-    let asking = view.count(State::Asks);
+    let asking = view.count(State::Asks) + voice(State::Asks);
     let words = |key, count| crate::i18n::plural(key, count);
     match (working, asking) {
         (0, 0) => t!("brain_view.calm").into(),
@@ -154,7 +155,7 @@ pub(super) fn header(painter: &Painter, right: Pos2) {
 pub(super) fn draw(ui: &Ui, painter: &Painter, list: Rect, remote: &Remote) {
     const ROW: f32 = 60.0;
     let view = brain::view();
-    let agents = view.agents();
+    let agents = view.rows();
     if agents.is_empty() {
         let hint = t!("brain_view.empty_hint");
         empty(painter, list, t!("brain_view.empty"), hint);
@@ -334,7 +335,7 @@ fn steps(painter: &Painter, at: Pos2, list: &[String], state: State, letters: us
 /// What each button does now, for the panel's footer.
 pub(super) fn buttons(remote: &Remote) -> Buttons {
     let view = brain::view();
-    let agents = view.agents();
+    let agents = view.rows();
     let back = ("B", RED, t!("brain_view.b_back"));
     let Some(agent) = agents.get(remote.row(&view)) else {
         return vec![("A", GREEN, t!("brain_view.b_new")), back];
@@ -369,6 +370,13 @@ pub(super) fn buttons(remote: &Remote) -> Buttons {
         }
     }
     items.extend(does.map(|does| ("A", GREEN, does)));
+    if agent.id == brain::VOICE {
+        if !remote.open {
+            items.push(("Y", AMBER, talk));
+        }
+        items.extend([("X", BLUE, t!("brain_view.b_talk")), back]);
+        return items;
+    }
     items.extend([("Y", AMBER, talk), ("X", BLUE, ends), back]);
     items
 }
@@ -1207,6 +1215,7 @@ fn memory_part(ui: &mut Ui, area: Rect) {
             let size = Vec2::new(140.0, 30.0);
             if widgets::ghost_button(ui, t!("brain_view.forget_all"), size).clicked() {
                 let _ = crate::measure::erase();
+                let _ = crate::conversation::erase();
             }
         });
     });

@@ -5,13 +5,13 @@
 // Most of this feeds the macOS backend; elsewhere it only builds.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::collections::VecDeque;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::arrange::{Item, Names, Side, Who, Wish};
-use crate::assistant::How;
+use crate::assistant::{Ends, How};
+use crate::conversation::{self, How as Went};
 use crate::keymap::Act;
 use crate::measure::{self, By, End, Voice};
 use crate::media::Track;
@@ -1235,23 +1235,17 @@ pub enum Bar {
     /// It is about to be done, unless B stops it.
     Soon(String),
     Done(String),
+    /// It needs something from you to go on, and stays until you see to it.
+    Needs(String),
     Failed(String),
-}
-
-/// An order that was said, and how it went.
-#[derive(Clone, Debug)]
-pub struct Said {
-    pub words: String,
-    pub went: Result<String, String>,
-    pub at: Instant,
 }
 
 #[derive(Default)]
 struct State {
-    bar: Option<(Bar, Instant)>,
+    /// With when it goes away, if it does by itself.
+    bar: Option<(Bar, Option<Instant>)>,
     /// What waits for a yes.
     waits: Option<Waits>,
-    said: VecDeque<Said>,
     /// Keys for whoever has the keyboard, and how many are still to be pressed.
     keys: Vec<Act>,
     pending: usize,
@@ -1288,10 +1282,19 @@ struct Plan {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// One phrase after another.
 static TURN: Mutex<()> = Mutex::new(());
-/// How long the result stays, and how long a question waits.
+/// How long a short result stays, and a long one at most.
 const SHOWN: Duration = Duration::from_secs(5);
+const READ: Duration = Duration::from_secs(20);
+/// After waiting this long for a yes, what it was about may have changed.
 const ASKED: Duration = Duration::from_secs(15);
-const KEPT: usize = 12;
+
+/// The time it takes to read it, and a little more.
+fn reading(text: &str) -> Duration {
+    const SHORT: usize = 60;
+    const A_SECOND: usize = 14;
+    let long = text.chars().count().saturating_sub(SHORT) / A_SECOND;
+    (SHOWN + Duration::from_secs(long as u64)).min(READ)
+}
 
 fn state<T>(with: impl FnOnce(&mut State) -> T) -> T {
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1299,12 +1302,13 @@ fn state<T>(with: impl FnOnce(&mut State) -> T) -> T {
 }
 
 fn show(bar: Bar) {
-    let stays = if matches!(bar, Bar::Asks(_)) {
-        ASKED
-    } else {
-        SHOWN
-    };
-    state(|s| s.bar = Some((bar, Instant::now())));
+    state(|s| s.bar = Some((bar, None)));
+    crate::pace::wake();
+}
+
+/// The same, but it goes away by itself.
+fn show_for(bar: Bar, stays: Duration) {
+    state(|s| s.bar = Some((bar, Some(Instant::now() + stays))));
     crate::pace::wake();
     std::thread::spawn(move || {
         std::thread::sleep(stays + Duration::from_millis(50));
@@ -1315,23 +1319,37 @@ fn show(bar: Bar) {
 /// What to show now.
 pub fn bar() -> Option<Bar> {
     state(|s| {
-        let (bar, since) = s.bar.as_ref()?;
-        let stays = match bar {
-            Bar::Doing(_) | Bar::Soon(_) => Duration::MAX,
-            Bar::Asks(_) => ASKED,
-            Bar::Done(_) | Bar::Failed(_) => SHOWN,
-        };
-        if since.elapsed() >= stays {
-            (s.bar, s.waits) = (None, None);
+        let (bar, until) = s.bar.as_ref()?;
+        if until.is_some_and(|until| Instant::now() >= until) {
+            s.bar = None;
             return None;
         }
         Some(bar.clone())
     })
 }
 
-/// The last orders, the newest first.
-pub fn said() -> Vec<Said> {
-    state(|s| s.said.iter().cloned().collect())
+/// Whether what is shown stays until you close it.
+pub fn rests() -> bool {
+    matches!(bar(), Some(Bar::Needs(_) | Bar::Failed(_)))
+}
+
+/// What waits for a yes.
+pub fn waits_for_yes() -> Option<String> {
+    match bar() {
+        Some(Bar::Asks(what)) => Some(what),
+        _ => None,
+    }
+}
+
+/// You saw it. What is being done, and what waits for a yes, goes on.
+pub fn close() {
+    conversation::close();
+    state(|s| {
+        if !s.busy && s.waits.is_none() {
+            s.bar = None;
+        }
+    });
+    crate::pace::wake();
 }
 
 pub fn asks() -> bool {
@@ -1400,7 +1418,7 @@ fn confirm(question: String) -> bool {
     state(|s| s.waits = Some(Waits::Step(tell)));
     show(Bar::Asks(question));
     let since = Instant::now();
-    let yes = answer.recv_timeout(ASKED).unwrap_or_default();
+    let yes = answer.recv().unwrap_or_default();
     measure::note(|e| e.ask_ms += measure::since(since));
     yes
 }
@@ -1408,6 +1426,10 @@ fn confirm(question: String) -> bool {
 /// Nothing on screen, nor waiting. What is being done stops.
 pub fn clear() {
     crate::assistant::cool();
+    drop_all();
+}
+
+fn drop_all() {
     let waited = state(|s| {
         s.bar = None;
         // What Claude does is not thrown away: what is said next may only correct it.
@@ -1418,8 +1440,15 @@ pub fn clear() {
     // Nobody answered.
     if let Some(Waits::Plan(plan, _)) = waited {
         measure::left(&plan.words);
+        conversation::end(&plan.words, Went::Stopped, t!("orders.left"));
     }
     crate::pace::wake();
+}
+
+/// Said to it from the panel.
+pub fn say(words: String) {
+    drop_all();
+    hear(words, false, true, Voice::now());
 }
 
 /// What was heard cannot be done.
@@ -1436,25 +1465,45 @@ pub fn fail(words: &str, why: String, voice: Option<Voice>) {
 }
 
 fn finish(words: &str, went: Result<String, String>) {
-    show(match &went {
-        Ok(done) => Bar::Done(done.clone()),
-        Err(why) => Bar::Failed(why.clone()),
-    });
-    let (end, text) = match &went {
-        Ok(done) => (End::Done, done),
-        Err(why) if why == t!("orders.left") || why == t!("orders.stopped") => (End::Stopped, why),
-        Err(why) => (End::Failed, why),
-    };
-    measure::end(words, end, text);
-    let words = words.trim().to_string();
-    if words.is_empty() {
-        return;
+    end(words, went.map(|done| (done, Ends::Done)));
+}
+
+/// Where it got to, when it was left half done.
+fn got_to(why: String) -> String {
+    let turn = conversation::last().filter(|t| t.how == Went::Going);
+    let step = turn.and_then(|t| t.steps().last().map(ToString::to_string));
+    match step {
+        Some(step) => format!("{why}\n{}", t!("orders.got_to", step = step)),
+        None => why,
     }
-    state(|s| {
-        let at = Instant::now();
-        s.said.push_front(Said { words, went, at });
-        s.said.truncate(KEPT);
-    });
+}
+
+fn end(words: &str, went: Result<(String, Ends), String>) {
+    let (how, text) = match went {
+        Ok((done, Ends::Done)) => (Went::Done, done),
+        Ok((asks, Ends::Asks)) => (Went::Needs, asks),
+        Ok((short, Ends::Short)) => (Went::Failed, short),
+        Err(why) if why == t!("orders.left") || why == t!("orders.stopped") => (Went::Stopped, why),
+        Err(why) => (Went::Failed, got_to(why)),
+    };
+    let ended = match how {
+        Went::Stopped => End::Stopped,
+        Went::Failed => End::Failed,
+        _ => End::Done,
+    };
+    measure::end(words, ended, &text);
+    conversation::end(words, how, &text);
+    // Nothing was said, or you stopped it: there is nothing to see to.
+    let small = how == Went::Stopped || words.trim().is_empty();
+    match how {
+        Went::Needs => show(Bar::Needs(text)),
+        Went::Failed if !small => show(Bar::Failed(text)),
+        Went::Failed | Went::Stopped => show_for(Bar::Failed(text), SHOWN),
+        _ => {
+            let stays = reading(&text);
+            show_for(Bar::Done(text), stays);
+        }
+    }
 }
 
 /// Does what was said, in another thread. `paused`: the voice may have paused what plays.
@@ -1467,6 +1516,7 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
         correct(words);
         return;
     }
+    conversation::begin(&words);
     show(Bar::Doing(words.clone()));
     measure::begin(voice);
     std::thread::spawn(move || {
@@ -1538,11 +1588,11 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
             // Turned on, it would have been for Claude.
             Err((why, true)) => Err(format!("{why} · {}", t!("orders.hint"))),
             Err((why, false)) => Err(why),
-            Ok(done) => Ok(done),
+            Ok(done) => Ok((done, Ends::Done)),
         };
         crate::assistant::cool();
         state(|s| s.busy = false);
-        finish(&words, went);
+        end(&words, went);
     });
 }
 
@@ -1551,6 +1601,7 @@ fn correct(words: String) {
     const ENOUGH: &str =
         "para pare detente cancela cancelalo stop basta alto olvidalo dejalo ya no";
     measure::note(|e| e.corrected = true);
+    conversation::add(&words);
     show(Bar::Doing(words.clone()));
     let said = crate::arrange::words(&words);
     let stops = !said.is_empty()
@@ -1650,6 +1701,7 @@ pub fn answer(yes: bool) {
         }
         Some(Waits::Plan(plan, _)) => {
             measure::left(&plan.words);
+            conversation::end(&plan.words, Went::Stopped, t!("orders.left"));
             clear();
             return;
         }
@@ -1893,7 +1945,7 @@ fn follow(_plan: &Plan) -> Result<String, Stuck> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn help(_words: &str) -> Result<String, String> {
+fn help(_words: &str) -> Result<(String, Ends), String> {
     Err(t!("orders.only_mac").into())
 }
 
@@ -1921,13 +1973,14 @@ use mac::help;
 mod mac {
     use std::thread::sleep;
 
+    use super::{ASKED, Bar, confirm, find_tab, press_all, show};
     use super::{
         Act, Duration, Order, Plan, Side, Tab, Target as Who, Track, Volume, Which, apps_of, state,
     };
-    use super::{Bar, confirm, find_tab, press_all, show};
     use super::{Entry, short};
     use crate::arrange;
-    use crate::assistant::{self, How, Scene, Step};
+    use crate::assistant::{self, Ends, How, Scene, Step};
+    use crate::conversation::{self, How as Went};
     use crate::keymap::Mod;
     use crate::measure::{self, Look};
     use crate::switcher::mac::{Window, hide};
@@ -2579,7 +2632,7 @@ mod mac {
     }
 
     /// What Claude chooses, one look at the screen after another.
-    pub fn help(words: &str) -> Result<String, String> {
+    pub fn help(words: &str) -> Result<(String, Ends), String> {
         if !crate::controller::accessibility_granted() {
             return Err(t!("orders.no_permission").into());
         }
@@ -2590,33 +2643,47 @@ mod mac {
         went
     }
 
-    /// What was done before this phrase, that the conversation does not know of yet.
+    /// What was done before this phrase, that this Claude does not know of yet.
     fn earlier(since: Option<Instant>) -> String {
         const RECENT: Duration = Duration::from_secs(2 * 3600);
+        const TOLD: usize = 6;
+        let now = chrono::Utc::now().timestamp_millis();
+        let ago = |by: Duration| now - i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
+        let recent = ago(RECENT);
+        let since = since.map(|s| ago(s.elapsed()) + 1000);
         let mut before = String::new();
-        let list = super::said();
-        let new = |s: &&super::Said| {
-            s.at.elapsed() < RECENT
-                && since.is_none_or(|since| s.at > since + Duration::from_secs(1))
-        };
-        let list: Vec<_> = list.iter().filter(new).take(4).collect();
-        for said in list.into_iter().rev() {
-            let (Ok(went) | Err(went)) = &said.went;
+        let list = conversation::before(TOLD).into_iter().enumerate();
+        let new = list.filter(|(at, turn)| {
+            // What it asked you waits for as long as it takes.
+            let waits = *at == 0 && turn.how == Went::Needs;
+            (turn.ended > recent || waits) && since.is_none_or(|since| turn.ended > since)
+        });
+        let list: Vec<_> = new.map(|(_, turn)| turn).collect();
+        for turn in list.into_iter().rev() {
+            let steps = turn.steps();
+            let did = if turn.how == Went::Done || steps.is_empty() {
+                String::new()
+            } else {
+                format!(" (it was left there, after: {})", steps.join(", "))
+            };
             before.push_str(&format!(
-                "Earlier the person said «{}»: {went}\n",
-                said.words
+                "Earlier the person said «{}»: {}{did}\n",
+                turn.words(),
+                turn.answer
             ));
         }
         before
     }
 
-    fn work(mind: &mut assistant::Mind, words: &str) -> Result<String, String> {
+    fn work(mind: &mut assistant::Mind, words: &str) -> Result<(String, Ends), String> {
         let stopped = || state(|s| s.stop);
         let gone = || t!("orders.no_claude").to_string();
         let known = crate::brain::told();
         let before = earlier(mind.used);
         let mut told = format!("{known}{before}The person says now: «{words}»");
         let mut last = String::new();
+        // How it leaves it, once it ends by itself.
+        let mut ends = None;
         let shortcuts = crate::system::shortcuts();
         // The app whose rules were told.
         let mut ruled = None;
@@ -2753,6 +2820,7 @@ mod mac {
                     }
                     looks |= step == Step::Look;
                     if let Some(text) = telling(&step, &seen) {
+                        conversation::did(&text);
                         show(Bar::Doing(text));
                     }
                     if let Step::Press(at, _) | Step::Type { at, .. } = &step {
@@ -2786,6 +2854,7 @@ mod mac {
                 }
             });
             if !anew && ((!answer.more && !looks) || nothing) {
+                ends = Some(answer.ends);
                 break;
             }
             if !answer.say.is_empty() && !anew {
@@ -2797,10 +2866,18 @@ mod mac {
                 settle(shown, patience);
             }
         }
+        let Some(ends) = ends else {
+            // It looked as many times as it may.
+            return Err(t!("orders.too_long", said = last).trim().to_string());
+        };
         if last.is_empty() {
-            last = t!("orders.done").into();
+            last = match ends {
+                Ends::Done => t!("orders.done"),
+                Ends::Asks | Ends::Short => t!("orders.unclear_end"),
+            }
+            .into();
         }
-        Ok(last)
+        Ok((last, ends))
     }
 
     /// All the page if it is short; if not, what is in sight.
@@ -2842,9 +2919,16 @@ mod mac {
     }
 
     fn sure(question: String) -> Result<(), String> {
-        confirm(question)
-            .then_some(())
-            .ok_or_else(|| t!("orders.left").into())
+        let before = look_of();
+        let since = Instant::now();
+        if !confirm(question) {
+            return Err(t!("orders.left").into());
+        }
+        // You took your time: the yes was for what the window had then.
+        if since.elapsed() > ASKED && look_of() != before {
+            return Err(t!("orders.changed").into());
+        }
+        Ok(())
     }
 
     /// Before sending something. When you asked for exactly that, B has a moment to stop it.
@@ -2874,8 +2958,8 @@ mod mac {
     /// Whether a note is made of what you said, and not of what a page did.
     fn is_yours(note: &str) -> bool {
         let mut said = arrange::words(&state(|s| s.helps.clone()).unwrap_or_default());
-        for before in super::said().iter().take(4) {
-            said.extend(arrange::words(&before.words));
+        for before in conversation::before(4) {
+            said.extend(arrange::words(before.words()));
         }
         let words = arrange::words(note);
         words.iter().any(|w| w.len() > 3 && said.contains(w))
@@ -3233,23 +3317,19 @@ pub fn sample(bar: Option<&str>) {
         Ok(t!("orders.sample_many").to_string()),
         Err(t!("orders.unknown", word = "firefox", said = words(2))),
     ];
-    let last = went.iter().cloned().enumerate();
+    let last = went.into_iter().enumerate();
     measure::sample(last.map(|(n, w)| (words(n).into(), w)).collect());
-    state(|s| {
-        let said = went.into_iter().enumerate();
-        s.said = said
-            .map(|(n, went)| Said {
-                words: words(n).into(),
-                went,
-                at: Instant::now(),
-            })
-            .collect();
-    });
+    conversation::sample();
     match bar {
         Some("asks") => show(Bar::Asks(t!(
             "orders.ask_quit",
             apps = "Word, Excel, Spotify"
         ))),
+        Some("needs") => show(Bar::Needs(t!("orders.sample_needs").into())),
+        Some("talk") => {
+            show(Bar::Needs(t!("orders.sample_needs").into()));
+            conversation::open();
+        }
         Some("done") => show(Bar::Done(t!("orders.sample_many").into())),
         Some("failed") => show(Bar::Failed(t!(
             "orders.unknown",
@@ -3315,6 +3395,47 @@ mod tests {
 
     const fn app(at: usize) -> Who {
         Who::App { at, all: false }
+    }
+
+    #[test]
+    fn a_long_result_stays_longer_and_what_needs_you_stays() {
+        assert_eq!(reading("Listo"), SHOWN);
+        assert!(reading(&"a".repeat(200)) > Duration::from_secs(10));
+        assert_eq!(reading(&"a".repeat(4000)), READ);
+
+        // The only test that uses the bar: it is one for the whole app.
+        let how = || conversation::last().map(|t| t.how);
+        let words = "Escribe a Ana";
+        conversation::begin(words);
+        end(words, Ok(("¿A qué hora?".into(), Ends::Asks)));
+        assert!(rests() && how() == Some(Went::Needs));
+        assert!(state(|s| s
+            .bar
+            .as_ref()
+            .is_some_and(|(_, until)| until.is_none())));
+        // Closed without an answer, it is still pending.
+        close();
+        assert!(bar().is_none() && how() == Some(Went::Needs));
+
+        // What failed says where it got to; what you stopped goes away by itself.
+        conversation::begin(words);
+        conversation::did("Voy a «Correo»");
+        end(words, Err("No se pudo".into()));
+        let Some(Bar::Failed(text)) = bar() else {
+            panic!("it stays");
+        };
+        assert!(text.starts_with("No se pudo\n") && text.contains("Voy a «Correo»"));
+        conversation::begin(words);
+        end(words, Err(t!("orders.stopped").into()));
+        assert!(state(|s| s
+            .bar
+            .as_ref()
+            .is_some_and(|(_, until)| until.is_some())));
+        assert_eq!(how(), Some(Went::Stopped));
+        // Nothing was heard: nothing to keep.
+        fail("", t!("orders.silent").into(), None);
+        assert_eq!(how(), Some(Went::Stopped));
+        close();
     }
 
     #[test]
@@ -3854,7 +3975,7 @@ mod tests {
             let since = Instant::now();
             let went = match plan(phrase) {
                 Ok(plan) => follow(&plan).map_err(|(why, _)| why),
-                Err(_) => help(phrase),
+                Err(_) => help(phrase).map(|(said, _)| said),
             };
             println!("{phrase}: {went:?} in {:?}", since.elapsed());
         }

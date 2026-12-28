@@ -53,6 +53,13 @@
   "order_sure": "Sure?",
   "order_yes": "Yes",
   "order_done": "Done",
-  "order_failed": "Not done",
-  "order_soon": "Shortly"
+  "order_failed": "Not finished",
+  "order_soon": "Shortly",
+  "order_needs": "Waits for you",
+  "order_see": "See it all",
+  "order_reply": "Reply",
+  "order_talk": "Talk",
+  "order_close": "Close",
+  "order_halt": "Stop",
+  "window_title_conversation": "PadLab · conversation"
 }

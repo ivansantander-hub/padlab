@@ -49,6 +49,8 @@ static LOADED: AtomicBool = AtomicBool::new(false);
 static SCREENS: AtomicU64 = AtomicU64::new(0);
 /// Some panel was drawn in this frame.
 static PANELS: AtomicBool = AtomicBool::new(false);
+/// The last one drawn does not change by itself.
+static STILL: AtomicBool = AtomicBool::new(false);
 /// What is being drawn moves: the next frame, in milliseconds. `u64::MAX` when nothing does.
 static SOON: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -101,6 +103,12 @@ pub fn loaded() {
 /// A panel is drawn in this frame, in its own window.
 pub fn panel_drawn() {
     PANELS.store(true, Ordering::Relaxed);
+    STILL.store(false, Ordering::Relaxed);
+}
+
+/// That panel can be there for long, and whoever changes it says so.
+pub fn panel_still() {
+    STILL.store(true, Ordering::Relaxed);
 }
 
 fn whole_letters(ctx: &egui::Context) {
@@ -145,6 +153,8 @@ pub struct Shown {
     pub painted: bool,
     /// Something over the other apps.
     pub panel: bool,
+    /// Nothing changes in it by itself.
+    pub still: bool,
     /// The section in the window shows what the pad says as it says it.
     pub measures: bool,
     /// A demo, a vibration or a notice on its way.
@@ -163,9 +173,9 @@ fn wait(shown: Shown, touched: Option<u64>, heard: Option<u64>, soon: u64) -> Du
     }
     let calm = if recent(touched, AFTERWARDS) {
         READY
-    } else if shown.panel {
+    } else if shown.panel && !shown.still {
         PANEL
-    } else if shown.window {
+    } else if shown.window || shown.panel {
         WINDOW
     } else {
         HIDDEN
@@ -284,6 +294,8 @@ impl Pace {
             (at > 0).then(|| millis().saturating_sub(at))
         };
         let soon = SOON.swap(u64::MAX, Ordering::Relaxed);
+        let still = STILL.swap(false, Ordering::Relaxed);
+        let shown = Shown { still, ..shown };
         let wait = wait(shown, ago(&TOUCHED), ago(&HEARD), soon);
         if wait >= PANEL && self.gave.is_none_or(|at| at.elapsed() > GIVING) {
             give_back();
@@ -315,6 +327,12 @@ mod tests {
         assert_eq!(wait(hidden, None, None, NOTHING), HIDDEN);
         assert_eq!(wait(window, Some(9000), None, NOTHING), WINDOW);
         assert_eq!(wait(panel, Some(9000), Some(10), NOTHING), PANEL);
+        let still = Shown {
+            still: true,
+            ..panel
+        };
+        assert_eq!(wait(still, Some(9000), None, NOTHING), WINDOW);
+        assert_eq!(wait(still, Some(10), None, NOTHING), SMOOTH);
         assert_eq!(wait(window, None, None, 100), TURNING);
         // Never faster than the screen.
         assert_eq!(wait(window, None, None, 0), SMOOTH);

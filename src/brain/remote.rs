@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{State, View};
+use super::{State, VOICE, View};
 use crate::history::Line;
 use crate::input::Control;
 use crate::page::Page;
@@ -34,6 +34,10 @@ pub enum Command {
 impl Command {
     pub fn run(self) {
         match self {
+            // The conversation with X is not an agent: it does it here, now.
+            Self::Tell(VOICE, words) => crate::orders::say(words),
+            Self::Answer(VOICE, option) => crate::orders::answer(option == 0),
+            Self::GoOn(VOICE) => crate::orders::say(t!("orders.go_ahead").into()),
             Self::Start(words) => {
                 let title: String = words.chars().take(48).collect();
                 let skills = super::view().saved.skills;
@@ -64,7 +68,7 @@ pub enum Outcome {
 impl Remote {
     /// The chosen row.
     pub fn row(&self, view: &View) -> usize {
-        let list = view.agents();
+        let list = view.rows();
         let at = list.iter().position(|a| Some(a.id) == self.id);
         at.unwrap_or_default()
     }
@@ -74,13 +78,13 @@ impl Remote {
         if self.open {
             self.at = row;
         } else {
-            self.id = view.agents().get(row).map(|a| a.id);
+            self.id = view.rows().get(row).map(|a| a.id);
         }
     }
 
     /// Keeps at hand the conversation of the open agent. Until its file is read, what is known.
     pub fn read(&mut self, view: &View) {
-        let agent = view.agents().into_iter().find(|a| Some(a.id) == self.id);
+        let agent = view.rows().into_iter().find(|a| Some(a.id) == self.id);
         let Some(agent) = agent.filter(|_| self.open) else {
             self.chat = None;
             return;
@@ -88,6 +92,14 @@ impl Remote {
         let id = agent.id.to_string();
         let chat = self.chat.take().filter(|c| c.id == id);
         let mut chat = chat.unwrap_or_else(|| Chat::of_brain(id));
+        if agent.id == VOICE {
+            if let Some((known, page)) = crate::conversation::page(chat.read) {
+                chat.read = known;
+                chat.set_page(page);
+            }
+            self.chat = Some(chat);
+            return;
+        }
         let known = agent.steps.len() as u64 * 16 + agent.state as u64 + 1;
         if chat.file.is_none() && chat.read != known {
             let mut lines = vec![Line::You(agent.task.clone())];
@@ -111,7 +123,7 @@ impl Remote {
 
     fn act(&mut self, view: &View, keys: &Keys) -> Outcome {
         let on = |control: Control| keys.pressed.contains(&control);
-        let list = view.agents();
+        let list = view.rows();
         let row = self.row(view);
         let Some(agent) = list.get(row) else {
             self.open = false;
@@ -129,6 +141,10 @@ impl Remote {
         }
         self.id = Some(agent.id);
         let id = agent.id;
+        // As everywhere else, X talks to it.
+        if on(Control::X) && id == VOICE {
+            return Outcome::Listen(Some(id));
+        }
         if on(Control::X) {
             return Outcome::Do(if agent.state.is_over() {
                 Command::Dismiss(id)

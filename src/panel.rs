@@ -2607,13 +2607,18 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
-        "brain" | "brain-agent" | "brain-done" => {
+        "brain" | "brain-agent" | "brain-done" | "brain-voice" => {
             crate::brain::sample("panel");
             (screen.view, screen.brain) = (View::Brain, true);
             let view = crate::brain::view();
             let done = kind == "brain-done";
             let shown = |a: &&&crate::brain::Agent| !done || a.state.is_over();
             screen.agents.id = view.agents().iter().find(shown).map(|a| a.id);
+            if matches!(kind, "brain" | "brain-voice") {
+                crate::conversation::sample();
+                screen.agents.id = Some(crate::brain::VOICE);
+            }
+            let view = crate::brain::view();
             screen.agents.open = kind != "brain";
             screen.agents.read(&view);
         }

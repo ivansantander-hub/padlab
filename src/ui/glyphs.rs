@@ -112,6 +112,8 @@ fn other(painter: &Painter, face: &Face, center: Pos2, name: &str, color: Color3
         }
         // To the left, with the d-pad.
         "DL" => arrows(painter, center, Some(Control::Left)),
+        // Up.
+        "DU" => arrows(painter, center, Some(Control::Up)),
         "→" | "←" => {
             painter.circle_filled(center, RADIUS, color);
             let ink = Stroke::new(1.8_f32, INK);
