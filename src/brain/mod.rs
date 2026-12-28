@@ -140,6 +140,8 @@ enum Why {
     },
     /// It learned something.
     Skill(Box<Skill>),
+    /// Not an agent's: an order said with X waits for a yes.
+    Order,
 }
 
 /// What is saved (`brain.json`).
@@ -293,6 +295,34 @@ pub fn cut(text: &str, most: usize) -> String {
 pub struct View {
     pub saved: Saved,
     pub asks: HashMap<u64, Ask>,
+    /// The conversation with X, as one more.
+    pub voice: Option<Agent>,
+}
+
+/// The id of the conversation with X: the agents begin at 1.
+pub const VOICE: u64 = 0;
+
+/// How the conversation with X goes, by the last thing you said.
+fn voice() -> Option<Agent> {
+    use crate::conversation::How;
+    let turn = crate::conversation::last()?;
+    Some(Agent {
+        id: VOICE,
+        title: t!("brain.voice").into(),
+        task: turn.words().to_string(),
+        state: match turn.how {
+            How::Going => State::Working,
+            How::Done => State::Done,
+            How::Needs => State::Asks,
+            How::Failed => State::Failed,
+            How::Stopped => State::Stopped,
+        },
+        steps: turn.steps().iter().map(ToString::to_string).collect(),
+        at: turn.at / 1000,
+        ended: (turn.how != How::Going).then_some(turn.ended / 1000),
+        said: turn.answer,
+        ..Agent::default()
+    })
 }
 
 impl View {
@@ -311,6 +341,11 @@ impl View {
         list
     }
 
+    /// What the panel lists: the conversation with X, and the agents.
+    pub fn rows(&self) -> Vec<&Agent> {
+        self.voice.iter().chain(self.agents()).collect()
+    }
+
     pub fn count(&self, state: State) -> usize {
         let of = |a: &&Agent| a.state == state;
         self.saved.agents.iter().filter(of).count()
@@ -318,10 +353,27 @@ impl View {
 }
 
 pub fn view() -> View {
-    brain(|b| View {
+    let mut voice = voice();
+    let question = crate::orders::waits_for_yes().filter(|_| voice.is_some());
+    let mut view = brain(|b| View {
         saved: b.saved.clone(),
         asks: b.asks.clone(),
-    })
+        voice: None,
+    });
+    if let (Some(text), Some(voice)) = (question, voice.as_mut()) {
+        voice.state = State::Asks;
+        let ask = Ask {
+            text,
+            options: vec![t!("brain.yes").into(), t!("brain.no").into()],
+            at: 0,
+            why: Why::Order,
+            since: Instant::now(),
+            later: false,
+        };
+        view.asks.insert(VOICE, ask);
+    }
+    view.voice = voice;
+    view
 }
 
 // Agents.
@@ -437,7 +489,7 @@ pub fn tell(id: u64, words: &str) -> bool {
                         worker.deny(&request, &words);
                     }
                 }
-                Why::Skill(_) => {}
+                Why::Skill(_) | Why::Order => {}
             }
         }
         let sent = b.workers.get_mut(&id).is_some_and(|w| {
@@ -667,6 +719,7 @@ pub fn answer(id: u64, option: usize) {
                 b.buzz = false;
                 next_in_line(b);
             }
+            Why::Order => {}
         }
     });
 }

@@ -22,6 +22,7 @@ mod clipboard;
 mod commands;
 mod console;
 mod controller;
+mod conversation;
 mod dictation;
 #[cfg(target_os = "macos")]
 mod dictation_mac;
@@ -93,7 +94,7 @@ fn main() -> ExitCode {
         },
         Some("daemon") => wake::daemon(),
         Some("orders") => match std::env::args().nth(2).as_deref() {
-            Some("clear") => match measure::erase() {
+            Some("clear") => match measure::erase().and_then(|()| conversation::erase()) {
                 Ok(()) => {
                     println!("{}", t!("measure.erased"));
                     ExitCode::SUCCESS

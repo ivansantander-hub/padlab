@@ -225,13 +225,10 @@ fn an_agent_from_beginning_to_end() {
     assert_eq!(find(&title).state, State::Queued);
 
     // The panel.
-    let mut remote = Remote::default();
-    let row = view()
-        .agents()
-        .iter()
-        .position(|a| a.id == id)
-        .expect("it is listed");
-    remote.choose(&view(), row);
+    let mut remote = Remote {
+        id: Some(id),
+        ..Remote::default()
+    };
     let press = |remote: &mut Remote, control| {
         let keys = crate::panel::Keys {
             pressed: &[control],
@@ -340,4 +337,66 @@ fn an_agent_for_real() {
     let agent = view().saved.agents.into_iter().find(|a| a.id == id);
     println!("{agent:?}");
     assert!(agent.is_some_and(|a| a.said.contains("AZUL")));
+}
+
+#[test]
+fn the_conversation_with_x_is_the_first_row_and_x_talks_to_it() {
+    use crate::input::Control;
+    use remote::{Command, Outcome, Remote};
+    let agent = |id, state| Agent {
+        id,
+        state,
+        ..Agent::default()
+    };
+    let mut view = View {
+        saved: Saved {
+            agents: vec![agent(1, State::Asks)],
+            ..Saved::default()
+        },
+        asks: HashMap::new(),
+        voice: Some(agent(VOICE, State::Failed)),
+    };
+    let ids: Vec<u64> = view.rows().iter().map(|a| a.id).collect();
+    assert_eq!(ids, [VOICE, 1]);
+    let mut second = Remote::default();
+    second.choose(&view, 1);
+    assert_eq!((second.id, second.row(&view)), (Some(1), 1));
+
+    let press = |remote: &mut Remote, view: &View, control| {
+        let keys = crate::panel::Keys {
+            pressed: &[control],
+            ..Default::default()
+        };
+        remote.input(view, &keys)
+    };
+    let mut remote = Remote::default();
+    let talk = Outcome::Listen(Some(VOICE));
+    assert_eq!(press(&mut remote, &view, Control::X), talk);
+    assert_eq!(press(&mut remote, &view, Control::Y), Outcome::Listen(None));
+    assert_eq!(press(&mut remote, &view, Control::A), Outcome::Stay);
+    assert!(remote.open);
+    // It is never taken away nor stopped by X, and Y talks to it too.
+    assert_eq!(press(&mut remote, &view, Control::X), talk);
+    assert_eq!(press(&mut remote, &view, Control::Y), talk);
+    // Left half done, A says to go on.
+    let go_on = Outcome::Do(Command::GoOn(VOICE));
+    assert_eq!(press(&mut remote, &view, Control::A), go_on);
+    // What waits for a yes is answered there.
+    view.voice = Some(agent(VOICE, State::Asks));
+    view.asks.insert(
+        VOICE,
+        Ask {
+            text: "¿Cerrar Word?".into(),
+            options: vec!["Sí".into(), "No".into()],
+            at: 0,
+            why: Why::Order,
+            since: Instant::now(),
+            later: false,
+        },
+    );
+    press(&mut remote, &view, Control::Right);
+    let no = Outcome::Do(Command::Answer(VOICE, 1));
+    assert_eq!(press(&mut remote, &view, Control::A), no);
+    press(&mut remote, &view, Control::B);
+    assert!(!remote.open);
 }

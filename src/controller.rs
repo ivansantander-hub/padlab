@@ -365,7 +365,7 @@ impl Controller {
         });
     }
 
-    /// Shows the bar of the orders without the pad (`--order=listening|asks|done|failed`).
+    /// Shows the bar of the orders without the pad (`--order=listening|asks|needs|talk|done|failed`).
     pub fn preview_order(&self, bar: &str) {
         if let Some(kind) = bar.strip_prefix("agent-") {
             crate::brain::sample(kind);
@@ -989,6 +989,8 @@ fn open_panel(status: &Mutex<Status>, brain: bool) {
         panel.places = places;
         panel.tv = crate::tv::is_on();
         panel.brain = brain;
+        // What the bar said is in there.
+        crate::orders::close();
         // An agent waits for you, and no conversation does.
         if brain && s.board.waiting() == 0 {
             panel.see_asking();
@@ -2099,6 +2101,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     // What is being said is an order for the Mac.
     let mut ordering = false;
     let mut voice = crate::measure::Voice::now();
+    // Which way the conversation over the bar scrolls, and when again.
+    let (mut reads, mut read_next) = (0, Instant::now());
 
     loop {
         thread::sleep(Duration::from_millis(4));
@@ -2278,6 +2282,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if crate::orders::asks() {
                 crate::orders::clear();
             }
+            // Without the pad nothing would close it.
+            if crate::orders::rests() || crate::conversation::is_open() {
+                crate::orders::close();
+            }
             x_tap = None;
             send_at = None;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
@@ -2376,6 +2384,40 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             crate::orders::stop();
             pressed.retain(|c| *c != Control::B);
         }
+        // What waits for you stays until B, and up opens the conversation.
+        let talks = !panel_open && !picker_open && !layer && !jump_mode;
+        if talks && dictating.is_none() {
+            let on = |control: Control| pressed.contains(&control);
+            let open = crate::conversation::is_open();
+            if on(Control::B) && !crate::orders::busy() && (open || crate::orders::rests()) {
+                crate::orders::close();
+                pressed.retain(|c| *c != Control::B);
+            } else if on(Control::Up)
+                && !open
+                && crate::orders::bar().is_some()
+                && crate::conversation::last().is_some()
+            {
+                crate::conversation::open();
+                (reads, read_next) = (-1, now + Duration::from_millis(380));
+            }
+        }
+        // While it is open, the left stick and the d-pad go through it.
+        let reading = talks && crate::conversation::is_open();
+        if reading {
+            let way = match (held.contains(&Control::Up), held.contains(&Control::Down)) {
+                (true, false) => -1,
+                (false, true) => 1,
+                _ if left_y.abs() > 0.4 => -left_y.signum() as i32,
+                _ => 0,
+            };
+            if way != 0 && (way != reads || now >= read_next) {
+                let wait = if way == reads { 80 } else { 300 };
+                read_next = now + Duration::from_millis(wait);
+                crate::conversation::scroll(way);
+            }
+            reads = way;
+            pressed.retain(|c| !matches!(c, Control::Up | Control::Down));
+        }
         // The mouse in your hand: Claude lets go of it.
         let by_hand = right.0.hypot(right.1) > 0.35;
         if by_hand && crate::orders::helps() {
@@ -2386,6 +2428,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             && !picker_open
             && dictating.is_none()
             && !crate::orders::busy()
+            // It is not on the screen while the bar is.
+            && crate::orders::bar().is_none()
+            && !crate::conversation::is_open()
             && let Some(crate::brain::Card::Ask { id, ask, ready, .. }) = crate::brain::card()
         {
             let on = |control: Control| pressed.contains(&control);
@@ -3105,7 +3150,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     ordering = order && dictating.is_some();
                     voice = crate::measure::Voice::now();
                     if order {
-                        answering = match crate::brain::card() {
+                        let bar = crate::orders::bar().is_some() || crate::conversation::is_open();
+                        answering = match crate::brain::card().filter(|_| !bar) {
                             Some(crate::brain::Card::Ask { id, .. }) => {
                                 crate::brain::later(id);
                                 Some(id)
@@ -3237,7 +3283,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let Some(since) = held_since.get(&control).filter(|_| held.contains(&control)) else {
                 continue;
             };
-            if now.duration_since(*since) < Duration::from_millis(380) {
+            let read = reading && matches!(control, Control::Up | Control::Down);
+            if read || now.duration_since(*since) < Duration::from_millis(380) {
                 continue;
             }
             let due = next_repeat.get(&control).is_none_or(|t| now >= *t);
@@ -3267,7 +3314,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             rt_held = rt_now;
         }
         // Right stick moves the mouse, left stick scrolls.
-        let (across, down) = scrolls(left_x, left_y);
+        let (across, down) = if reading {
+            (0.0, 0.0)
+        } else {
+            scrolls(left_x, left_y)
+        };
         if across != 0.0 || down != 0.0 {
             buttons.scrolled();
         } else if !pressed.is_empty() || rt_held != rt_was {

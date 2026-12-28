@@ -94,5 +94,14 @@
   "does_press": "Clicking «{name}»",
   "does_type": "Writing in «{name}»",
   "does_write": "Writing",
-  "does_look": "Looking at the window"
+  "does_look": "Looking at the window",
+  "got_to": "The last thing I did: {step}. Say «go on» and I continue from there.",
+  "too_long": "{said} It is long, and I stopped halfway.",
+  "unclear_end": "It was not finished. Tell me how to go on.",
+  "changed": "The window changed while it waited.",
+  "go_ahead": "Go on",
+  "sample_mail": "Write to Ana to move the meeting",
+  "sample_tab": "Mail",
+  "sample_button": "Compose",
+  "sample_needs": "The draft for Ana is ready, not sent. What time do we move the meeting to?"
 }

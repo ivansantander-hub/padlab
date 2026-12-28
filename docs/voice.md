@@ -10,9 +10,38 @@ Tell the Mac what to do, from any app (macOS only). **Y writes what you say; X d
 | X again | Does it. The bar says what was done, or what was not understood |
 | B | Cancels, and stops what is being done |
 | A | Says yes when it asks |
+| Up | With the bar on the screen, opens the conversation |
 
 In the Claude panel X keeps its own use, and in Orca two quick X still remove the selected session, so
 there a single X takes a moment.
+
+## The bar and the conversation
+
+The bar stays for as long as what it says needs:
+
+| It says | It stays |
+|---|---|
+| **Done** | About five seconds, and longer for a long answer |
+| **Waits for you**: it asks something, or needs a name, a time, a choice | Until you answer with X, or close it with B |
+| **Not finished**: it could not, or was left half done. It says the last thing it did and what you can say next | Until X or B |
+| **Sure?**, before something that cannot be undone | Until A or B. If the window changed while it waited, it looks again |
+
+**Up opens the conversation** over the bar: what you said, what it did step by step and what it answered. The
+left stick, or up and down, go through it; X talks right there, and B closes it.
+
+![Conversation](screenshots/conversation.png)
+
+The same conversation is the first row of the «Brain» tab of the panel (LB twice, then LT), also when there
+is no bar. If you close a question without answering it, its yellow dot stays there until you talk to it
+again.
+
+Claude forgets what was said after ten minutes without talking, but the conversation stays: what you say next
+goes with the last things of it (of the last two hours, and what it was waiting for however long ago), so
+«go on» works.
+
+The last 30 phrases are kept in `conversation.json`, next to PadLab's settings, only on this computer and
+readable only by you: your words, the names of what it pressed or opened, and its answers. What it types in a
+field is not there. «Erase the diary», in «Brain › Memory», and `padlab orders clear` erase it.
 
 ## What can be said
 
@@ -79,7 +108,8 @@ What takes long goes to an agent, and it remembers what you ask it to: [The Brai
 agents, the names of the open
 apps and of your shortcuts, the titles of the browser tabs, the text of the window in front with its menus
 (not the history nor the bookmarks), the text you are writing in it, and a picture of that window if it asks
-for one. It goes to the first account of Claude Code, and PadLab does not keep it. The apps and pages of
+for one. It goes to the first account of Claude Code, and of that PadLab keeps only the
+conversation above. The apps and pages of
 «Never look at» (in «Brain › Settings») are left out: they are not read nor used.
 
 **What it cannot do**, checked in PadLab and not by Claude:
@@ -103,7 +133,7 @@ asks before you press A.
   «Pay» or «Delete».
 - **Closing asks the app to quit**, as ⌘Q does: it can offer to save, and it is never forced.
 - **Closing several apps, windows or tabs at once asks first**, with their names: A for yes, B for no. The
-  question goes away by itself after 15 seconds. «Close everything» leaves Finder and PadLab open.
+  question waits for you. «Close everything» leaves Finder and PadLab open.
 
 Claude writes down what is said, as with Y: it needs Claude Code signed in, and the network. What the
 table has is understood in PadLab, without asking Claude. Moving windows needs the Accessibility permission.
@@ -127,8 +157,8 @@ what it waited for your answer.
 
 ## Checking it
 
-`padlab --demo --tab=brain --brain=settings` shows the section with samples, and `padlab --order=listening` (`asks`, `done`,
-`failed`) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
+`padlab --demo --tab=brain --brain=settings` shows the section with samples, and `padlab --order=listening` (`asks`, `needs`,
+`talk`, `done`, `failed`) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
 --nocapture` does it for real, but for what closes several things.
 
 `PADLAB_SAY="Fill in the form…" cargo test -- --ignored helps_for_real --nocapture` tries the assistant on

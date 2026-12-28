@@ -25,6 +25,8 @@ Three work at the same time (one to five, in «Settings»), and the others wait 
 - **LB twice, then LT**: the «Brain» tab of the panel. Up and down choose, A opens one, Y talks to it (in
   the list, it asks for something new), X stops it or takes away one that ended, B goes back. If an agent
   waits for you and no conversation does, the panel opens there.
+  The first row is [your conversation with X](voice.md#the-bar-and-the-conversation): there X talks to it, and a
+  yellow dot says that it waits for an answer of yours.
   An open one shows its whole conversation, live, as any other: the left stick or up and down scroll it, ← → go
   to its links, code, pictures and steps, A uses the one chosen, and LT + Y copies the last answer. What it
   asks stays below, where ← → choose.
@@ -89,5 +91,5 @@ Code, as any other.
 ## Checking it
 
 `padlab --demo --tab=brain` (`--brain=skills`, `teach`, `memory`, `settings`), `padlab --panel=brain`
-(`brain-agent`, `brain-done`) and `padlab --order=agent-asks` (`agent-news`) show samples.
+(`brain-voice`, `brain-agent`, `brain-done`) and `padlab --order=agent-asks` (`agent-news`) show samples.
 `cargo test -- --ignored an_agent_for_real --nocapture` sends one with your account.

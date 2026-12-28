@@ -53,6 +53,13 @@
   "order_sure": "¿Seguro?",
   "order_yes": "Sí",
   "order_done": "Listo",
-  "order_failed": "No se hizo",
-  "order_soon": "Enseguida"
+  "order_failed": "No terminó",
+  "order_soon": "Enseguida",
+  "order_needs": "Te espera",
+  "order_see": "Ver el hilo",
+  "order_reply": "Responder",
+  "order_talk": "Hablar",
+  "order_close": "Cerrar",
+  "order_halt": "Parar",
+  "window_title_conversation": "PadLab · conversación"
 }
