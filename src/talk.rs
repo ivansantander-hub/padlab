@@ -5,7 +5,7 @@
 // Pseudo-terminals are Unix only; elsewhere this only builds.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -114,6 +114,10 @@ impl Talk {
             if converse(&place, &inbox, &set).is_err() {
                 set(Phase::Failed, "");
             }
+            #[cfg(unix)]
+            if place.write_only && KEPT.lock().is_ok_and(|k| *k == place.command) {
+                keep_ready(&place);
+            }
         });
         Talk { view, orders }
     }
@@ -199,6 +203,88 @@ fn open(place: &Place) -> std::io::Result<(terminal::Terminal, Arc<Mutex<vt100::
     Ok((terminal, screen))
 }
 
+/// A prompt that is already open, for whoever talks next: Claude takes seconds to start.
+#[cfg(unix)]
+struct Spare {
+    command: String,
+    size: (u16, u16),
+    terminal: terminal::Terminal,
+    screen: Arc<Mutex<vt100::Parser>>,
+    since: Instant,
+}
+
+#[cfg(unix)]
+static SPARE: Mutex<Option<Spare>> = Mutex::new(None);
+/// The last one that was kept: after it is used there is another.
+#[cfg(unix)]
+static KEPT: Mutex<String> = Mutex::new(String::new());
+/// How long one waits for somebody: it uses about 200 MB.
+#[cfg(unix)]
+const SPARE_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// Keeps a prompt like this one open for a while. It does not listen until somebody talks.
+#[cfg(unix)]
+pub fn keep_ready(place: &Place) {
+    if let Ok(mut kept) = KEPT.lock() {
+        kept.clone_from(&place.command);
+    }
+    let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(s) = spare.as_mut()
+        && s.command == place.command
+        && s.size == place.size
+        && !s.terminal.ended()
+    {
+        s.since = Instant::now();
+        return;
+    }
+    // The one it replaces takes a moment to close.
+    let old = spare.take();
+    if let Ok((terminal, screen)) = open(place) {
+        *spare = Some(Spare {
+            command: place.command.clone(),
+            size: place.size,
+            terminal,
+            screen,
+            since: Instant::now(),
+        });
+        std::thread::spawn(close_unused);
+    }
+    drop(spare);
+    drop(old);
+}
+
+#[cfg(not(unix))]
+pub fn keep_ready(_: &Place) {}
+
+#[cfg(unix)]
+fn close_unused() {
+    loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(s) = spare.as_ref() else { return };
+        if s.since.elapsed() > SPARE_FOR {
+            let old = spare.take();
+            drop(spare);
+            drop(old);
+            return;
+        }
+    }
+}
+
+/// The one kept for this place, if there is.
+#[cfg(unix)]
+fn take_ready(place: &Place) -> Option<(terminal::Terminal, Arc<Mutex<vt100::Parser>>)> {
+    if !place.write_only {
+        return None;
+    }
+    let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = |s: &&mut Spare| s.command == place.command && s.size == place.size;
+    if spare.as_mut().filter(same)?.terminal.ended() {
+        return None;
+    }
+    spare.take().map(|s| (s.terminal, s.screen))
+}
+
 /// Text as if it was pasted, so nothing in it is taken for a key.
 fn pasted(text: &str) -> Vec<u8> {
     let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
@@ -224,7 +310,7 @@ fn converse(
 ) -> std::io::Result<()> {
     use std::io::Write;
 
-    let (mut terminal, screen) = open(place)?;
+    let (mut terminal, screen) = take_ready(place).map_or_else(|| open(place), Ok)?;
     let look = || {
         screen
             .lock()
@@ -1280,6 +1366,31 @@ mod tests {
         let suggested = read(&format!("{rule}\n❯ \x1b[2mrun the tests\x1b[0m\n{rule}\n"));
         assert_eq!(suggested.map(|p| p.text).as_deref(), Some(""));
         assert_eq!(read("Do you want to proceed?\n❯ 1. Yes\n  2. No"), None);
+    }
+
+    #[test]
+    fn a_prompt_kept_ready_is_the_one_that_listens() {
+        let mark = std::env::temp_dir().join(format!("padlab-spare-{}", std::process::id()));
+        let place = Place {
+            write_only: true,
+            ..place(&format!("echo x >> '{}'; {FAKE}", mark.display()))
+        };
+        let opened = || std::fs::read_to_string(&mark).map_or(0, |t| t.lines().count());
+        keep_ready(&place);
+        keep_ready(&place);
+        let end = Instant::now() + Duration::from_secs(5);
+        while opened() == 0 && Instant::now() < end {
+            std::thread::sleep(REPEAT);
+        }
+        let talk = Talk::start(place);
+        wait(&talk, Phase::Listening);
+        assert_eq!(opened(), 1);
+        assert!(
+            SPARE.lock().is_ok_and(|s| s.is_none()),
+            "nobody else gets it"
+        );
+        KEPT.lock().expect("not poisoned").clear();
+        let _ = std::fs::remove_file(mark);
     }
 
     /// A stand-in for Claude: a prompt that listens while Space is held, then writes the text.

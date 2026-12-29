@@ -61,18 +61,7 @@ impl Dictation {
         if !cfg!(target_os = "macos") {
             return None;
         }
-        let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
-        let folder = crate::controller::settings_dir()?.join("dictation");
-        std::fs::create_dir_all(&folder).ok()?;
-        let place = Place {
-            command: command(&accounts.first()?.config, &folder, language),
-            size: crate::talk::LONG,
-            write_only: true,
-            before: String::new(),
-            first: crate::talk::First::Listen,
-            back: None,
-        };
-        Some(Self::with(Talk::start(place)))
+        Some(Self::with(Talk::start(place(language)?)))
     }
 
     fn with(talk: Talk) -> Self {
@@ -151,6 +140,22 @@ impl Dictation {
 
 /// Claude Code in PadLab's own folder, only to listen: without hooks (they would announce it) or
 /// tool servers, and with the voice on whatever the account's settings say.
+/// A prompt of our own to write down what is said, in an empty folder and with nothing of yours
+/// that would make it slower to open.
+pub fn place(language: &str) -> Option<Place> {
+    let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
+    let folder = crate::controller::settings_dir()?.join("dictation");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(Place {
+        command: command(&accounts.first()?.config, &folder, language),
+        size: crate::talk::LONG,
+        write_only: true,
+        before: String::new(),
+        first: crate::talk::First::Listen,
+        back: None,
+    })
+}
+
 fn command(config: &Path, folder: &Path, language: &str) -> String {
     let mut settings = serde_json::json!({
         "voice": { "enabled": true, "mode": "hold" },

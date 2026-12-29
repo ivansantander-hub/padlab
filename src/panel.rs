@@ -1974,15 +1974,12 @@ impl Screen {
         }
     }
 
-    /// Listens to a phrase that goes with a command, in the session's folder.
+    /// Listens to a phrase that goes with a command.
     fn ask(&mut self, purpose: Purpose, job: Option<crate::sessions::Job>) {
-        let Some(job) = job else { return };
-        self.close_sheet();
-        self.listen(
-            To::Draft(Aim::Words(purpose)),
-            &job.config,
-            Path::new(&job.cwd),
-        );
+        if job.is_some() {
+            self.close_sheet();
+            self.dictate_into(Aim::Words(purpose));
+        }
     }
 
     /// Listens to a phrase that belongs to no session.
@@ -2424,27 +2421,7 @@ impl Screen {
     }
 
     fn dictate(&mut self, start: Start) {
-        let (config, folder) = (start.config.clone(), start.folder.clone());
-        self.listen(To::Draft(Aim::Start(start)), &config, &folder);
-    }
-
-    /// Listens in an empty prompt, only to write down what you say.
-    fn listen(&mut self, to: To, config: &Path, folder: &Path) {
-        self.sure = None;
-        let place = Place {
-            command: crate::agents::prompt_in(config, folder),
-            size: crate::talk::LONG,
-            write_only: true,
-            before: String::new(),
-            first: First::Listen,
-            back: None,
-        };
-        self.voice = Some(Voice {
-            talk: Talk::start(place),
-            to,
-            taken: false,
-            sends: false,
-        });
+        self.dictate_into(Aim::Start(start));
     }
 
     /// Shows this voice, for the samples and the tests.

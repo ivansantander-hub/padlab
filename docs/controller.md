@@ -298,8 +298,8 @@ Nothing leaves the computer except your voice, which Claude writes down.
 **New agent.** Choose a folder, say what you want and A starts it in the background
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
 space used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
-→ goes in, ← goes up, A adds. X twice takes a folder off the list; nothing is deleted. The first
-time in a folder Claude asks whether you trust it, and the panel asks you. If the new agent stops on
+→ goes in, ← goes up, A adds. X twice takes a folder off the list; nothing is deleted. When you
+send something to a folder for the first time, Claude asks whether you trust it, and the panel asks you. If the new agent stops on
 a question before it starts, the panel shows that question too: ↑ ↓ moves, A chooses, B leaves it for
 later. It may be the same one about trust: another app that uses Claude Code can keep its own list of
 trusted folders. One that does not start in half a minute is said, instead of waiting forever.
@@ -350,6 +350,10 @@ new agent, a task for the Brain, a search or a video. PadLab listens in a termin
 voice, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
 takes you back to the app you were in.
+
+Opening the panel, or talking anywhere, keeps an empty Claude prompt ready for 15 minutes (about 200
+MB of memory), so the next time it does not have to start. The microphone is off until you press the
+button.
 
 **Writing.** Everything Y says can also be written, with the keyboard of the Mac:
 
