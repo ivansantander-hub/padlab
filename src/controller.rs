@@ -2873,8 +2873,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             // A click on the panel: on one of its buttons, or on what it shows.
             let mut spot = None;
-            let box_under = mouse.and_then(floating::under) == Some(floating::Spot::Typing);
-            crate::typing::hover(panel_open && box_under);
+            crate::typing::hover(panel_open && mouse.is_some_and(floating::inside));
             if panel_open && now >= next_watch {
                 next_watch = now + Duration::from_millis(60);
                 // Over the panel, what is written is for it, as the pad is.

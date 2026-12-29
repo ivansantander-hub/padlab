@@ -226,6 +226,11 @@ fn covers(mouse: (f32, f32)) -> bool {
     drawn(|d| d.card.contains(d.at(mouse))).unwrap_or(true)
 }
 
+/// Whether the mouse is on the panel that is drawn: a click there is not for what is behind.
+pub fn inside(mouse: (f32, f32)) -> bool {
+    drawn(|d| d.card.contains(d.at(mouse))).unwrap_or(false)
+}
+
 /// Whether the panel has the pad.
 pub fn lit() -> bool {
     LIT.load(Ordering::Relaxed)
@@ -299,7 +304,13 @@ mod tests {
         assert!(reach.has(None), "without a mouse it is the panel's");
         assert_eq!(under((200.0, 150.0)), Some(Spot::Row(1)));
         assert_eq!(under((200.0, 400.0)), None);
+        assert!(
+            inside((200.0, 400.0)),
+            "between two rows it is still the panel"
+        );
+        assert!(!inside((900.0, 200.0)));
         clear();
+        assert!(!inside((200.0, 200.0)), "nothing to click");
         assert!(reach.has(Some((900.0, 200.0))), "over the whole screen");
     }
 

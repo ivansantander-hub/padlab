@@ -436,6 +436,7 @@ of the mouse decides**, and the right stick always moves it.
 | Left stick | Moves the list or the conversation | Scrolls the page or app under the mouse |
 | RT | Clicks on the panel: tabs, accounts, rows, links and the buttons at the bottom | Clicks and drags there, as always |
 | D-pad, A, B, X, Y, LB, RB, Menu, View | The panel's | The panel's |
+| The trackpad or a mouse, in the Claude panel | Clicks and scrolls the panel, however it was opened, and gives it the keyboard | Works there, as always |
 
 - The panel has a colored edge while the stick and RT are its own, and is dimmer while they are not.
 - It opens with the control, wherever the mouse was left; moving the mouse, or clicking, is what gives
