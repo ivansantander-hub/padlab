@@ -441,6 +441,7 @@ of the mouse decides**, and the right stick always moves it.
 - The panel has a colored edge while the stick and RT are its own, and is dimmer while they are not.
 - It opens with the control, wherever the mouse was left; moving the mouse, or clicking, is what gives
   it to what is behind.
+- What the mouse is on is shaded when it can be clicked: a tab, a space, a row or a button.
 - Clicking elsewhere does not close it: B does.
 - Clicking a session only opens its conversation. What it asks is approved with A held, or holding RT
   on that button.

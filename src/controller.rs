@@ -2834,6 +2834,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             let over = zone || reach.has(points);
             floating::light(over);
+            floating::point(mouse.filter(|_| reach.used() && !zone));
             if !zone {
                 let pulls = (cfg.magnet && !over && !rt_down).then_some(&buttons);
                 aim(e, &mut hand, right, cfg.mouse_speed, pulls, rt_down);
