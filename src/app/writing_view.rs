@@ -1,19 +1,20 @@
 //! The box of the panel to write in with the keyboard, over its legend.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, CornerRadius, Key, KeyboardShortcut, Modifiers, Painter, Pos2, Rect, Stroke,
-    StrokeKind, Vec2, ViewportCommand,
+    self, Align2, Color32, CornerRadius, Key, KeyboardShortcut, Modifiers, Painter, Pos2, Rect,
+    RichText, Stroke, StrokeKind, Vec2, ViewportCommand,
 };
 
 use crate::floating::{self, Spot};
 use crate::input::Control;
-use crate::panel::{Aim, Purpose, Screen};
+use crate::panel::{Aim, Purpose, Screen, Voice};
 use crate::sessions::Board;
+use crate::talk::Phase;
 use crate::typing::{self, Event};
-use crate::ui::theme::{self, AMBER, BORDER, FAINT, GREEN, MUTED, PANEL_HI, TEXT, accent};
+use crate::ui::theme::{self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, TEXT, accent};
 
 const LINE: f32 = 20.0;
 /// How many lines are in sight, at most.
@@ -26,6 +27,8 @@ thread_local! {
     /// The window had the keyboard, or since when it asks for it.
     static HAD: Cell<bool> = const { Cell::new(false) };
     static ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Who the text was for and how it was, the last time it was drawn.
+    static LAST: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
     static SCROLLED: Cell<f32> = const { Cell::new(0.0) };
 }
 
@@ -34,18 +37,25 @@ pub fn height(ui: &egui::Ui, screen: &Screen, board: &Board, width: f32) -> f32 
     let Some(aim) = screen.aim(board) else {
         return 0.0;
     };
-    if !screen.keyboard && screen.adds().is_none() {
+    if !screen.writes() && screen.adds().is_none() {
         return LINE + PAD * 2.0;
     }
-    let text = typing::text(&aim.key());
-    let galley = ui.painter().layout(
-        text,
-        theme::regular(LETTERS),
-        TEXT,
-        width - PAD * 2.0 - 12.0,
-    );
-    let lines = (galley.size().y / LINE).ceil().clamp(1.0, LINES);
-    LABEL + lines * LINE + PAD * 2.0
+    let tall = |text: String| {
+        let font = theme::regular(LETTERS);
+        let galley = ui
+            .painter()
+            .layout(text, font, TEXT, width - PAD * 2.0 - 12.0);
+        galley.size().y
+    };
+    let written = typing::text(&aim.key());
+    let mut high = 0.0;
+    if let Some(voice) = screen.adds() {
+        high += tall(heard(voice));
+    }
+    if high == 0.0 || !written.is_empty() || screen.keyboard {
+        high += tall(written);
+    }
+    LABEL + high.clamp(LINE, LINE * LINES) + PAD * 2.0
 }
 
 /// Whose it is, in a few words.
@@ -81,16 +91,34 @@ fn name(aim: &Aim, board: &Board) -> String {
     }
 }
 
-/// Draws the box. `shortcut`: what opens it from any app.
+/// What is being said, or what the voice is doing until there is something.
+fn heard(voice: &Voice) -> String {
+    let view = voice.talk.view();
+    if view.text.is_empty() {
+        return "…".into();
+    }
+    view.text
+}
+
+fn hears(voice: &Voice) -> (&'static str, Color32) {
+    match voice.talk.view().phase {
+        Phase::Opening => (t!("panel_view.talk_opening"), MUTED),
+        Phase::Listening => (t!("panel_view.talk_listening"), GREEN),
+        _ => (t!("panel_view.talk_transcribing"), CYAN),
+    }
+}
+
+/// Draws the box.
 pub fn draw(ui: &mut egui::Ui, painter: &Painter, rect: Rect, screen: &Screen, board: &Board) {
     let Some(aim) = screen.aim(board) else { return };
     let key = aim.key();
     let on = screen.keyboard;
-    let edge = if on { accent() } else { BORDER };
+    let open = screen.writes() || screen.adds().is_some();
+    let edge = if open { accent() } else { BORDER };
     painter.rect(
         rect,
         CornerRadius::same(12),
-        PANEL_HI.gamma_multiply(if on { 0.9 } else { 0.5 }),
+        PANEL_HI.gamma_multiply(if open { 0.9 } else { 0.5 }),
         Stroke::new(1.0_f32, edge),
         StrokeKind::Inside,
     );
@@ -98,7 +126,7 @@ pub fn draw(ui: &mut egui::Ui, painter: &Painter, rect: Rect, screen: &Screen, b
     let inside = rect.shrink2(Vec2::new(PAD + 2.0, PAD));
     let whom = name(&aim, board);
     let written = typing::text(&key);
-    if !on && screen.adds().is_none() {
+    if !open {
         let middle = inside.left_center();
         let (text, color) = if written.is_empty() {
             (whom, MUTED)
@@ -133,13 +161,8 @@ pub fn draw(ui: &mut egui::Ui, painter: &Painter, rect: Rect, screen: &Screen, b
     );
     let aside = screen.sets_aside(board, &aim);
     let help = if let Some(voice) = screen.adds() {
-        let view = voice.talk.view();
-        let hears = if view.text.is_empty() {
-            t!("panel_view.talk_listening").to_string()
-        } else {
-            view.text
-        };
-        Some((super::switcher_view::elide(&hears, 60), GREEN))
+        let (says, color) = hears(voice);
+        Some((says.to_string(), color))
     } else if aside {
         Some((t!("typing.sets_aside").to_string(), AMBER))
     } else {
@@ -162,14 +185,45 @@ pub fn draw(ui: &mut egui::Ui, painter: &Painter, rect: Rect, screen: &Screen, b
         egui::ScrollArea::vertical()
             .id_salt("writing")
             .max_height(field.height())
+            .stick_to_bottom(true)
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let live = screen.adds().map(heard);
+                let says = |ui: &mut egui::Ui| {
+                    if let Some(live) = live.clone() {
+                        let live = RichText::new(live).font(theme::regular(LETTERS));
+                        ui.add(egui::Label::new(live.color(GREEN)).wrap());
+                    }
+                };
+                if live.is_some() && text.is_empty() && !on {
+                    says(ui);
+                    return;
+                }
+                let id = egui::Id::unique("writing-text");
+                // Something else wrote in it: it goes on at the end.
+                let new = LAST.with_borrow_mut(|last| {
+                    let new = *last != (key.clone(), text.clone());
+                    *last = (key.clone(), text.clone());
+                    new
+                });
+                if new {
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                    let end = egui::text::CCursor::new(text.chars().count());
+                    let end = egui::text::CCursorRange::one(end);
+                    state.cursor.set_char_range(Some(end));
+                    state.store(ui.ctx(), id);
+                }
                 let edit = egui::TextEdit::multiline(&mut text)
-                    .id(egui::Id::unique("writing-text"))
+                    .id(id)
                     .frame(egui::Frame::NONE)
                     .margin(Vec2::ZERO)
                     .font(theme::regular(LETTERS))
                     .text_color(TEXT)
-                    .hint_text(t!("typing.hint"))
+                    .hint_text(if live.is_some() {
+                        ""
+                    } else {
+                        t!("typing.hint")
+                    })
                     .desired_rows(1)
                     .desired_width(f32::INFINITY)
                     .lock_focus(true)
@@ -180,7 +234,9 @@ pub fn draw(ui: &mut egui::Ui, painter: &Painter, rect: Rect, screen: &Screen, b
                 }
                 if field.changed() {
                     typing::set(&key, text.clone());
+                    LAST.set((key.clone(), text.clone()));
                 }
+                says(ui);
             });
     });
 }

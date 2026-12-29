@@ -262,10 +262,7 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
             list.min.y += STATUS;
         }
         draw_chat(ui, &painter, list, screen, chat, board);
-    } else if matches!(
-        screen.purpose(),
-        Some(Purpose::Search | Purpose::Watch | Purpose::Agent(_))
-    ) {
+    } else if screen.talks() && screen.purpose().is_some() {
         let blocks = voice_blocks(&painter, screen, list.width() - 28.0);
         stack(
             &painter,
@@ -1069,7 +1066,7 @@ fn draw_chat(
     }
     let prompt = below.is_empty();
     // The box says it already.
-    if prompt && screen.keyboard {
+    if prompt && (screen.writes() || screen.adds().is_some()) {
         draw_lines(ui, painter, list, chat, state == Some(State::Working));
         return;
     }
@@ -2095,13 +2092,25 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         });
         return items;
     }
-    let written = screen.aim(board).filter(|_| screen.keyboard);
-    if written.is_some_and(|a| !crate::typing::text(&a.key()).is_empty()) {
+    let written = screen.aim(board).filter(|_| screen.writes());
+    if let Some(aim) = written.filter(|a| !crate::typing::text(&a.key()).is_empty()) {
+        let looks = matches!(
+            aim,
+            crate::panel::Aim::Words(Purpose::Search | Purpose::Watch)
+        );
         return vec![
-            ("A", GREEN, t!("panel_view.send")),
+            if looks {
+                ("A", GREEN, t!("panel_view.search"))
+            } else {
+                ("A", GREEN, t!("panel_view.send"))
+            },
             ("Y", AMBER, t!("panel_view.write_say")),
             ("X", BLUE, t!("panel_view.erase_word")),
-            ("B", RED, t!("panel_view.write_leave")),
+            if screen.unsays(board) {
+                ("B", RED, t!("panel_view.discard"))
+            } else {
+                ("B", RED, t!("panel_view.write_leave"))
+            },
         ];
     }
     let back = ("B", RED, t!("panel_view.back"));

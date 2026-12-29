@@ -308,10 +308,13 @@ To name them, edit `claude.json` in PadLab's settings folder (`~/Library/Applica
 Support/PadLab`), where the folder choices are saved too:
 `{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
 
-**Talking.** With a background session you never leave the panel: Y listens, what you say appears
-as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, LT + A pastes
-what you copied and B cancels (a draft the session already had stays). PadLab opens the session in a terminal nobody sees and uses
-Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
+**Talking.** With a background session you never leave the panel: Y listens, and what you say appears in the
+box at the bottom as Claude writes it down. Y again ends it, and **the text stays in the box with the
+keyboard ready, to correct a word without saying it all again**. Then A or Enter sends it, Y adds more, X erases
+the last word, LT + A pastes what you copied and B takes away what you just said (what you had written, or
+corrected by hand, stays). A while you talk ends it and sends it at once, without looking. It is the same for a
+new agent, a task for the Brain, a search or a video. PadLab listens in a terminal nobody sees with Claude's own
+voice, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
 takes you back to the app you were in.
 
@@ -337,8 +340,8 @@ takes you back to the app you were in.
 | ⌘V | Pastes text; files and pictures go in as their path | The same |
 
 The pad goes on working: **Y adds what you say to what is written**, X erases the last word, A sends it and
-B leaves it. If you were talking and touch the keyboard, what was heard so far is in the box, to be
-corrected. What is not sent waits there while PadLab is open, one text per conversation, and one that
+B leaves it. If you touch the keyboard while you talk, it stops listening and the last words go after what
+you write. What is not sent waits there while PadLab is open, one text per conversation, and one that
 could not be sent comes back. When you finish, the keyboard goes back to the app that had it.
 
 PadLab looks at the keys only while the panel is open, has the pad and has something to write in, and only

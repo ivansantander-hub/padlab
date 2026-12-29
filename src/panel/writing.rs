@@ -38,6 +38,15 @@ impl Aim {
     }
 }
 
+/// What the voice added to what was written.
+#[derive(Clone, Debug)]
+pub struct Said {
+    before: String,
+    after: String,
+    /// The keyboard was not in use: it goes back once this is sent.
+    lent: bool,
+}
+
 impl Screen {
     /// Who can be written to from here, first the one that Y would talk to.
     pub fn aims(&self, board: &Board) -> Vec<Aim> {
@@ -46,8 +55,9 @@ impl Screen {
         if busy || self.sheet.is_some() || self.showing().is_some_and(reads) {
             return Vec::new();
         }
-        if let Some(voice) = &self.voice {
-            return self.said_to(voice).into_iter().collect();
+        if self.voice.is_some() {
+            let aim = self.adds().and_then(|v| v.aim());
+            return aim.cloned().into_iter().collect();
         }
         let mut aims: Vec<Aim> = self.held.iter().cloned().collect();
         let mut offer = |aim: Option<Aim>| {
@@ -102,54 +112,49 @@ impl Screen {
         aims
     }
 
-    /// Who the voice is for, when what it wrote down can be corrected with the keyboard.
-    fn said_to(&self, voice: &Voice) -> Option<Aim> {
-        if voice.taken || voice.back {
-            return None;
-        }
-        match voice.talk.view().phase {
-            Phase::Opening
-            | Phase::Listening
-            | Phase::Transcribing
-            | Phase::Ready
-            | Phase::Silent => {}
-            _ => return None,
-        }
-        Some(match &voice.to {
-            To::Session => Aim::Session(self.list.order.get(self.list.selected)?.clone()),
-            To::Agent(start) => Aim::Start(start.clone()),
-            To::Words(purpose) => Aim::Words(purpose.clone()),
-            To::Draft(aim) => aim.clone(),
-        })
-    }
-
     pub fn aim(&self, board: &Board) -> Option<Aim> {
         let aims = self.aims(board);
         let at = self.aimed.checked_rem(aims.len())?;
         aims.into_iter().nth(at)
     }
 
-    /// Writes the next words said in what is being written.
+    /// What is being said for the box.
     pub fn adds(&self) -> Option<&Voice> {
-        self.voice.as_ref().filter(|v| matches!(v.to, To::Draft(_)))
+        let voice = self.voice.as_ref()?;
+        // Before it listens, Claude may ask something.
+        let trust = voice.talk.view().phase == Phase::Trust;
+        (voice.aim().is_some() && !trust).then_some(voice)
     }
 
-    /// The voice, when it is not for what is being written.
+    /// The voice, when it is not for the box.
     pub fn talks(&self) -> bool {
         self.voice.is_some() && self.adds().is_none()
     }
 
+    /// Whether the buttons are for what is in the box.
+    pub fn writes(&self) -> bool {
+        self.keyboard || self.said.is_some()
+    }
+
+    /// Whether B takes away what was just said, which nobody corrected by hand.
+    pub fn unsays(&self, board: &Board) -> bool {
+        let aim = self.aim(board);
+        let text = aim.map(|a| typing::text(&a.key())).unwrap_or_default();
+        self.said
+            .as_ref()
+            .is_some_and(|s| s.after.starts_with(&text))
+    }
+
     /// Takes the keyboard. `order`: to tell the Mac something.
     pub fn take_keyboard(&mut self, board: &Board, order: bool) {
-        // What was being said goes on in writing.
-        if self.talks()
-            && let Some(voice) = &self.voice
+        if self.talks() {
+            return;
+        }
+        // It hears the last words, and they go after what is written meanwhile.
+        if let Some(voice) = self.adds()
+            && voice.talk.view().phase == Phase::Listening
         {
-            let Some(aim) = self.said_to(voice) else {
-                return;
-            };
-            typing::add(&aim.key(), &voice.talk.view().text);
-            (self.voice, self.held, self.aimed) = (None, Some(aim), 0);
+            voice.talk.toggle();
         }
         if order && let Some(at) = self.aims(board).iter().position(|a| *a == Aim::Order) {
             self.aimed = at;
@@ -159,6 +164,7 @@ impl Screen {
 
     fn drop_keyboard(&mut self) {
         (self.keyboard, self.held, self.aimed) = (false, None, 0);
+        self.said = None;
     }
 
     /// What the keyboard says. Returns how to leave the panel, if so.
@@ -177,6 +183,8 @@ impl Screen {
                     typing::set(&from, String::new());
                 }
             }
+            // The pad still has what was said.
+            Event::Lost if self.said.is_some() => self.keyboard = false,
             Event::Leave | Event::Lost => self.drop_keyboard(),
             Event::Call | Event::Press(_) | Event::Click(_) => {}
         }
@@ -186,14 +194,26 @@ impl Screen {
     fn send_written(&mut self, board: &mut Board) -> Option<Leave> {
         let aim = self.aim(board)?;
         let key = aim.key();
-        let waits = self.sending || self.starting || self.voice.is_some();
+        if let Some(voice) = &mut self.voice {
+            // Once it is heard.
+            voice.talk.send();
+            voice.sends = true;
+            return None;
+        }
+        let waits = self.sending || self.starting;
         if waits || typing::text(&key).trim().is_empty() {
             return None;
         }
         let words = typing::send(&key).trim().to_string();
         (self.held, self.aimed) = (None, 0);
+        if self.said.take().is_some_and(|s| s.lent) {
+            self.keyboard = false;
+        }
         match aim {
             Aim::Session(id) => {
+                if let Some(at) = self.list.order.iter().position(|o| *o == id) {
+                    self.list.selected = at;
+                }
                 // What it asks is set aside, so it listens.
                 self.list.speak(board);
                 let shot = self.shot.take();
@@ -218,16 +238,28 @@ impl Screen {
     /// The buttons of the pad while something is written: A sends it, X erases a word, Y adds what
     /// you say and B leaves it for later. Returns whether they were for that.
     pub(super) fn writing_input(&mut self, board: &mut Board, keys: Keys) -> Option<Option<Leave>> {
-        if !self.keyboard || keys.keyboard || self.voice.is_some() || self.menu.is_some() {
+        if !self.writes() || keys.keyboard || self.voice.is_some() || self.menu.is_some() {
             return None;
         }
         let on = |control: Control| keys.pressed.contains(&control);
         let aim = self.aim(board)?;
+        let key = aim.key();
         if on(Control::B) {
+            if self.unsays(board)
+                && let Some(said) = self.said.take()
+            {
+                typing::set(&key, said.before);
+            }
             self.drop_keyboard();
             return Some(None);
         }
-        let key = aim.key();
+        #[cfg(unix)]
+        if keys.layer && on(Control::A) {
+            if let Some(copied) = crate::clipboard::content() {
+                typing::add(&key, &copied);
+            }
+            return Some(None);
+        }
         if typing::text(&key).is_empty() || keys.layer || keys.click.is_some() {
             return None;
         }
@@ -247,33 +279,56 @@ impl Screen {
         Some(None)
     }
 
-    fn dictate_into(&mut self, aim: Aim) {
+    /// Listens, and leaves what it hears in the box. In a prompt of its own: there a long message
+    /// is read whole, and nothing is written in the session until it is sent.
+    pub(super) fn dictate_into(&mut self, aim: Aim) {
         let account = self.accounts.first().map(|a| a.config.clone());
         let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
         if let (Some(config), Some(folder)) = (account, folder) {
+            // An empty folder, as for dictating in any app.
             let _ = std::fs::create_dir_all(&folder);
             self.listen(To::Draft(aim), &config, &folder);
+        } else {
+            self.note = Some(t!("panel.voice_needs_claude").into());
         }
     }
 
-    /// What was said is added to what is written, once it is final.
-    pub(super) fn add_said(&mut self) {
-        let Some(Voice {
-            talk,
-            to: To::Draft(aim),
-            ..
-        }) = &self.voice
-        else {
-            return;
-        };
-        let view = talk.view();
-        if matches!(view.phase, Phase::Ready | Phase::Sent) && !view.text.is_empty() {
-            typing::add(&aim.key(), &view.text);
-            self.voice = None;
-        } else if matches!(view.phase, Phase::Silent | Phase::Failed) {
-            self.note = Some(t!("panel_view.talk_silent").into());
-            self.voice = None;
+    /// Once what was said is final it is in the box, to be corrected, or it goes at once if A was
+    /// already pressed. Returns whether it was, and how to leave the panel.
+    pub(super) fn add_said(&mut self, board: &mut Board) -> Option<Option<Leave>> {
+        let voice = self.voice.as_ref()?;
+        let aim = voice.aim()?.clone();
+        let view = voice.talk.view();
+        let sends = voice.sends || view.phase == Phase::Sent;
+        match view.phase {
+            Phase::Ready | Phase::Sent if !view.text.is_empty() => {}
+            Phase::Silent | Phase::Failed => {
+                self.note = Some(if view.phase == Phase::Silent {
+                    t!("panel_view.talk_silent").into()
+                } else {
+                    t!("panel_view.talk_failed_new").into()
+                });
+                self.voice = None;
+                return Some(None);
+            }
+            _ => return None,
         }
+        let key = aim.key();
+        let before = typing::text(&key);
+        typing::add(&key, &view.text);
+        self.voice = None;
+        self.said = Some(Said {
+            // Said in parts, it is all one.
+            before: self.said.take().map_or(before, |s| s.before),
+            after: typing::text(&key),
+            lent: !self.keyboard,
+        });
+        (self.held, self.aimed) = (Some(aim), 0);
+        if sends {
+            return Some(self.send_written(board));
+        }
+        self.keyboard = true;
+        Some(None)
     }
 
     /// Whether this click is for the box.
@@ -298,6 +353,15 @@ impl Screen {
         matches!(aim, Aim::Session(id) if board
             .get(id)
             .is_some_and(|s| s.state() == State::Waiting))
+    }
+}
+
+impl Voice {
+    fn aim(&self) -> Option<&Aim> {
+        match &self.to {
+            To::Draft(aim) => Some(aim),
+            To::Session => None,
+        }
     }
 }
 
@@ -326,6 +390,65 @@ mod tests {
         assert_eq!(pad.screen.aims(&pad.board)[0], Aim::Order);
         pad.screen.hidden = true;
         assert_eq!(pad.screen.aims(&pad.board), []);
+    }
+
+    /// What Y says for the selected conversation is final.
+    fn say(pad: &mut Pad, phase: Phase, text: &str) -> String {
+        let aim = pad.screen.aim(&pad.board).expect("somebody to talk to");
+        let key = aim.key();
+        pad.screen
+            .sample_voice(crate::talk::Talk::sample(phase, text), None);
+        if let Some(voice) = &mut pad.screen.voice {
+            voice.to = To::Draft(aim);
+        }
+        pad.wait(std::time::Duration::from_millis(10));
+        key
+    }
+
+    fn named(name: &str) -> Pad {
+        let mut board = two();
+        for session in &mut board.sessions {
+            session.id = format!("{name}-{}", session.id);
+        }
+        Pad::new(board)
+    }
+
+    #[test]
+    fn what_was_said_is_in_the_box_to_be_corrected() {
+        let mut pad = named("said");
+        let id = say(&mut pad, Phase::Ready, "corre las prueba");
+        assert!(pad.screen.voice.is_none() && pad.screen.keyboard);
+        assert_eq!(typing::text(&id), "corre las prueba");
+        assert!(pad.screen.take_tasks().is_empty(), "it waits for you");
+        typing::set(&id, "corre las pruebas".into());
+        // Another app takes the keyboard: the pad still sends it.
+        pad.screen.typed(Event::Lost, &mut pad.board);
+        pad.tap(Control::A);
+        let sent = Task::Type(id, "corre las pruebas".into());
+        assert!(pad.screen.take_tasks().contains(&sent));
+        assert!(!pad.screen.keyboard && !pad.screen.writes(), "given back");
+    }
+
+    #[test]
+    fn b_takes_away_what_was_said_and_leaves_what_was_written() {
+        let mut pad = named("unsaid");
+        write(&mut pad, "hola");
+        pad.screen.typed(Event::Leave, &mut pad.board);
+        let id = say(&mut pad, Phase::Ready, "mundo");
+        assert_eq!(typing::text(&id), "hola mundo");
+        say(&mut pad, Phase::Ready, "cruel");
+        assert_eq!(typing::text(&id), "hola mundo cruel");
+        pad.tap(Control::B);
+        assert_eq!(typing::text(&id), "hola");
+        // Corrected by hand, it stays.
+        say(&mut pad, Phase::Ready, "a todos");
+        typing::set(&id, "hola a todas".into());
+        pad.tap(Control::B);
+        assert_eq!(typing::text(&id), "hola a todas");
+        // With A before it ends there is nothing to look at.
+        say(&mut pad, Phase::Sent, "ya");
+        let sent = Task::Type(id, "hola a todas ya".into());
+        assert!(pad.screen.take_tasks().contains(&sent));
     }
 
     #[test]

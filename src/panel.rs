@@ -572,9 +572,7 @@ impl Viewer {
 #[derive(Clone, Debug)]
 enum To {
     Session,
-    Agent(Start),
-    Words(Purpose),
-    /// What is being written with the keyboard.
+    /// What is written in the box: it can be corrected there before it is sent.
     Draft(Aim),
 }
 
@@ -584,8 +582,8 @@ pub struct Voice {
     to: To,
     /// It was waiting for Claude: to cancel is to discard it.
     pub taken: bool,
-    /// It goes back in the conversation before it is sent.
-    back: bool,
+    /// It is sent as soon as it is heard, without looking at it.
+    sends: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -610,8 +608,9 @@ pub struct Screen {
     pub keyboard: bool,
     /// Who what is written is for, among the ones offered here.
     aimed: usize,
-    /// Who the voice was for, when it goes on in writing.
+    /// Who what was said is for, while it is in the box.
     held: Option<Aim>,
+    said: Option<writing::Said>,
     /// The Mac does what is said with X.
     pub orders: bool,
     /// `None` until they are read.
@@ -852,7 +851,7 @@ impl Screen {
 
     /// Leaves what belongs to one conversation.
     fn leave_sheet(&mut self) {
-        (self.aimed, self.held) = (0, None);
+        (self.aimed, self.held, self.said) = (0, None, None);
         self.sheet = None;
         self.commands = None;
         self.written = Vec::new();
@@ -892,7 +891,7 @@ impl Screen {
     }
 
     fn go(&mut self, view: View) {
-        (self.aimed, self.held) = (0, None);
+        (self.aimed, self.held, self.said) = (0, None, None);
         self.view = view;
         self.sure = None;
         self.list.hold = None;
@@ -1035,7 +1034,7 @@ impl Screen {
             if let Some(chat) = &mut self.chat {
                 chat.scroll_by(keys.moved);
             }
-            return self.talking(keys);
+            return self.talking(board, keys);
         }
         if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
             self.sure = None;
@@ -1777,7 +1776,16 @@ impl Screen {
             && let Some(name) = command
         {
             self.sheet = None;
-            return self.speak_after(board, format!("/{name} "));
+            let id = self.chat.as_ref()?.id.clone();
+            if board.get(&id).is_some_and(|s| s.job.is_some()) {
+                let aim = Aim::Session(id);
+                if crate::typing::text(&aim.key()).is_empty() {
+                    crate::typing::set(&aim.key(), format!("/{name} "));
+                }
+                self.dictate_into(aim);
+                return None;
+            }
+            return self.speak(board);
         }
         None
     }
@@ -1903,20 +1911,16 @@ impl Screen {
     fn ask(&mut self, purpose: Purpose, job: Option<crate::sessions::Job>) {
         let Some(job) = job else { return };
         self.close_sheet();
-        self.listen(To::Words(purpose), &job.config, Path::new(&job.cwd));
+        self.listen(
+            To::Draft(Aim::Words(purpose)),
+            &job.config,
+            Path::new(&job.cwd),
+        );
     }
 
     /// Listens to a phrase that belongs to no session.
     fn ask_here(&mut self, purpose: Purpose) {
-        let config = self.accounts.first().map(|a| a.config.clone());
-        let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
-        if let (Some(config), Some(folder)) = (config, folder) {
-            // An empty folder of its own, as for dictating in any app.
-            let _ = std::fs::create_dir_all(&folder);
-            self.listen(To::Words(purpose), &config, &folder);
-        } else {
-            self.note = Some(t!("panel.voice_needs_claude").into());
-        }
+        self.dictate_into(Aim::Words(purpose));
     }
 
     /// What was said is there: looks for it, or sends it after its command.
@@ -2292,9 +2296,12 @@ impl Screen {
         if self.sending {
             return None;
         }
-        let shot = self.shot.as_ref();
-        let before = shot.map(|s| s.file.to_string_lossy().into_owned());
-        self.speak_after(board, before.unwrap_or_default())
+        let session = self.list.session(board)?;
+        if session.job.is_none() {
+            return self.list.speak(board);
+        }
+        self.dictate_into(Aim::Session(session.id.clone()));
+        None
     }
 
     /// Starts a message with the text that was copied. Nothing is sent yet.
@@ -2314,11 +2321,6 @@ impl Screen {
         self.write(board, before.unwrap_or_default(), First::Copied, None);
     }
 
-    /// The same, with something written before.
-    fn speak_after(&mut self, board: &mut Board, before: String) -> Option<Leave> {
-        self.write(board, before, First::Listen, None)
-    }
-
     /// Writes a message in the open session, with something put before it, or going back first.
     fn write(
         &mut self,
@@ -2335,7 +2337,7 @@ impl Screen {
         let taken = first == First::Queue;
         self.voice = Some(Voice {
             taken,
-            back: back.is_some(),
+            sends: false,
             talk: Talk::start(Place {
                 before,
                 first,
@@ -2349,7 +2351,7 @@ impl Screen {
 
     fn dictate(&mut self, start: Start) {
         let (config, folder) = (start.config.clone(), start.folder.clone());
-        self.listen(To::Agent(start), &config, &folder);
+        self.listen(To::Draft(Aim::Start(start)), &config, &folder);
     }
 
     /// Listens in an empty prompt, only to write down what you say.
@@ -2367,7 +2369,7 @@ impl Screen {
             talk: Talk::start(place),
             to,
             taken: false,
-            back: false,
+            sends: false,
         });
     }
 
@@ -2375,32 +2377,24 @@ impl Screen {
     pub fn sample_voice(&mut self, talk: Talk, start: Option<Start>) {
         self.voice = Some(Voice {
             talk,
-            to: start.map_or(To::Session, To::Agent),
+            to: start.map_or(To::Session, |s| To::Draft(Aim::Start(s))),
             taken: false,
-            back: false,
+            sends: false,
         });
     }
 
     /// The buttons while talking: Y stops or goes on, A sends, X erases, RT (or LT + A) pastes, B
     /// cancels.
-    fn talking(&mut self, keys: Keys) -> Option<Leave> {
-        self.add_said();
+    fn talking(&mut self, board: &mut Board, keys: Keys) -> Option<Leave> {
+        if let Some(leave) = self.add_said(board) {
+            return leave;
+        }
         let on = |control: Control| keys.pressed.contains(&control);
         let (a, b, y) = (on(Control::A), on(Control::B), on(Control::Y));
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
-            let to = to.clone();
-            self.voice = None;
-            match to {
-                To::Agent(start) => {
-                    self.starting = true;
-                    self.tasks.push(Task::Start(start, view.text));
-                }
-                To::Words(purpose) => self.use_words(purpose, &view.text),
-                To::Session => self.shot = None,
-                To::Draft(_) => {}
-            }
+            (self.voice, self.shot) = (None, None);
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
         } else if b {
@@ -2418,6 +2412,10 @@ impl Screen {
             }
         } else if a {
             talk.send();
+            let trusts = view.phase == Phase::Trust;
+            if let Some(voice) = self.voice.as_mut().filter(|_| !trusts) {
+                voice.sends = true;
+            }
         } else if y {
             talk.toggle();
         } else if on(Control::X) {
@@ -2434,7 +2432,7 @@ impl Screen {
     /// What the phrase being said is for, when it is not a message.
     pub fn purpose(&self) -> Option<&Purpose> {
         match &self.voice.as_ref()?.to {
-            To::Words(purpose) => Some(purpose),
+            To::Draft(Aim::Words(purpose)) => Some(purpose),
             _ => None,
         }
     }
@@ -2840,7 +2838,13 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     }
     let said = t!("panel_view.sample_said");
     match kind {
-        "talk" | "dictate" => screen.sample_voice(Talk::sample(Phase::Listening, said), None),
+        "talk" | "dictate" => {
+            let aim = screen.aim(board);
+            screen.sample_voice(Talk::sample(Phase::Listening, said), None);
+            if let (Some(voice), Some(aim)) = (&mut screen.voice, aim) {
+                voice.to = To::Draft(aim);
+            }
+        }
         "search" | "aside" => {
             let words = if kind == "search" {
                 Purpose::Search
@@ -2854,7 +2858,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
             screen.sample_voice(Talk::sample(Phase::Listening, said), None);
             if let Some(voice) = &mut screen.voice {
-                voice.to = To::Words(words);
+                voice.to = To::Draft(Aim::Words(words));
             }
         }
         "trust" => screen.sample_voice(Talk::sample(Phase::Trust, ""), None),
@@ -2969,7 +2973,7 @@ mod tests {
             leave.or_else(|| self.keys(Keys::default()))
         }
 
-        fn wait(&mut self, time: Duration) -> Option<Leave> {
+        pub(super) fn wait(&mut self, time: Duration) -> Option<Leave> {
             self.now += time;
             self.keys(Keys::default())
         }
