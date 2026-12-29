@@ -42,6 +42,8 @@ pub struct Config {
     pub claude_dictation: bool,
     /// The language to dictate in, as «es»; empty follows the computer's.
     pub dictation_language: String,
+    /// The words it writes wrong, as [`crate::words::Words`] reads them.
+    pub dictation_words: String,
     /// Control the TV from the panel.
     pub tv: bool,
     /// Orders for the Mac, said with X.
@@ -67,6 +69,7 @@ impl Default for Config {
             claude_haptics: true,
             claude_dictation: true,
             dictation_language: String::new(),
+            dictation_words: String::new(),
             tv: false,
             voice_orders: true,
             assistant: false,
@@ -130,6 +133,9 @@ impl Config {
             if let Some(language) = v["dictation_language"].as_str() {
                 config.dictation_language = language.to_string();
             }
+            if let Some(words) = v["dictation_words"].as_str() {
+                config.dictation_words = words.to_string();
+            }
             if let Some(on) = v["voice_orders"].as_bool() {
                 config.voice_orders = on;
             }
@@ -177,6 +183,7 @@ impl Config {
             "claude_haptics": self.claude_haptics,
             "claude_dictation": self.claude_dictation,
             "dictation_language": self.dictation_language,
+            "dictation_words": self.dictation_words,
         });
         let _ = std::fs::write(path, value.to_string());
     }
