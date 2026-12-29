@@ -55,5 +55,8 @@
   "order_talk": "Hablar",
   "order_close": "Cerrar",
   "order_halt": "Parar",
-  "window_title_conversation": "PadLab · conversación"
+  "window_title_conversation": "PadLab · conversación",
+  "order_let_go": "Suelta y lo hago",
+  "order_say_yes": "Di «sí»",
+  "order_say_stop": "Corregir o «para»"
 }

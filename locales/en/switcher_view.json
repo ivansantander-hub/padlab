@@ -55,5 +55,8 @@
   "order_talk": "Talk",
   "order_close": "Close",
   "order_halt": "Stop",
-  "window_title_conversation": "PadLab · conversation"
+  "window_title_conversation": "PadLab · conversation",
+  "order_let_go": "Let go to do it",
+  "order_say_yes": "Say “yes”",
+  "order_say_stop": "Correct it, or “stop”"
 }

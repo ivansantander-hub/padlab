@@ -85,7 +85,7 @@
   "hint_order": "Press, say what the Mac should do and press again. The Voice tab lists the phrases.",
   "shortcut": "Write",
   "shortcut_press": "Press the keys…",
-  "shortcut_about": "Opens the panel ready to write from any app, also with the pad off. Click to change it.",
+  "shortcut_about": "Tap: opens the panel ready to write from any app, also with the pad off. Hold: you talk to the Mac. Click to change it.",
   "shortcut_not_free": "Use Control, or Option with Command, and a key",
   "shortcut_taken": "Another app already uses those keys: choose others."
 }

@@ -9,10 +9,38 @@ Tell the Mac what to do, from any app (macOS only). **Y writes what you say; X d
 | X | Starts to listen, with a bar at the bottom of the screen that shows what it hears |
 | X again | Does it. The bar says what was done, or what was not understood |
 | B | Cancels, and stops what is being done |
-| A | Says yes when it asks |
+| A | Says yes when it asks. X and «yes», or «no», also answer it |
 | Up | With the bar on the screen, opens the conversation |
 
 In the Claude panel X keeps its own use.
+
+### Without the pad
+
+**Hold ⌃⌥Space, talk, and let go**: it does it. It works in any app, also with the pad off, not connected or
+in a game. Wait for «Listening» before you talk; the first time in a while it takes a few seconds. A tap
+opens the panel, as always.
+
+| Keys | Do |
+|---|---|
+| Hold ⌃⌥Space | Talks; also to answer what it asks («yes», «no»), or to correct it or stop it while it works |
+| Esc | Cancels, silences it and closes the bar |
+
+PadLab takes Esc only while it listens, speaks or waits for you: the rest of the time it is of the app in
+front. Nothing listens until the keys are held.
+
+## It answers out loud
+
+What you ask by voice is answered with a voice of the Mac, besides the bar: what it did, what it asks and
+why it could not. B or Esc silence it, and so does talking to it again.
+
+- It is made on this Mac, without the network, and costs nothing.
+- Marks and long addresses are not read, and of a long answer only the beginning: the rest is on the screen.
+- A short answer goes over your music; for a long one, it waits.
+- What you stop, or write instead of saying, is not answered so.
+
+«Brain › Settings» has when it speaks (when you talk to it, always or never), the voice, a button to
+listen to it, and how fast. It takes the best one installed in the language of the app. macOS has more natural ones to
+download, for free: System Settings › Accessibility › Read & Speak › System voice › Manage Voices.
 
 ## The bar and the conversation
 
@@ -167,7 +195,7 @@ what it waited for your answer.
 ## Checking it
 
 `padlab --demo --tab=brain --brain=settings` shows the section with samples, and `padlab --order=listening` (`asks`, `needs`,
-`talk`, `done`, `failed`) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
+`talk`, `done`, `failed`; with `--keys`, without the pad) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders
 --nocapture` does it for real, but for what closes several things.
 
 `PADLAB_SAY="Fill in the form…" cargo test -- --ignored helps_for_real --nocapture` tries the assistant on

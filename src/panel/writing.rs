@@ -194,7 +194,7 @@ impl Screen {
             // The pad still has what was said.
             Event::Lost if self.held.is_some() => self.keyboard = false,
             Event::Leave | Event::Lost => self.drop_keyboard(),
-            Event::Call | Event::Press(_) | Event::Click(_) => {}
+            Event::Call | Event::Release | Event::Escape | Event::Press(_) | Event::Click(_) => {}
         }
         None
     }

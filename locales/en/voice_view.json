@@ -1,7 +1,7 @@
 {
   "title": "Voice orders",
   "about": "Tell the Mac what to do from any app. Claude only writes down what you say; PadLab understands it right here.",
-  "toggle": "Give orders with {X}",
+  "toggle": "Give orders with {X}, or holding the shortcut to write",
   "say": "What you can say",
   "windows": "Windows",
   "windows_say": "“Full screen”, “minimize Edge”, “maximize”, “to the left”, “close this window”, “restore Word”",
@@ -23,5 +23,17 @@
   "works": "Work",
   "orders": "{count} orders",
   "half": "Half in under",
-  "no_measures": "No orders measured yet."
+  "no_measures": "No orders measured yet.",
+  "speech": "Answer out loud",
+  "speech_about": "With a voice of this Mac, without the network. {B} or Esc silence it, and so does talking to it again.",
+  "speech_only_mac": "Only on a Mac.",
+  "speech_spoken": "When I talk",
+  "speech_always": "Always",
+  "speech_never": "Never",
+  "speech_best": "The best one installed",
+  "speech_try": "Listen to it",
+  "speech_slow": "Slow",
+  "speech_normal": "Normal",
+  "speech_fast": "Fast",
+  "speech_more": "For more natural voices: System Settings › Accessibility › Read & Speak › System voice › Manage Voices."
 }

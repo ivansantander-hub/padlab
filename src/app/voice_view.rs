@@ -87,6 +87,87 @@ impl TesterApp {
     }
 }
 
+impl TesterApp {
+    /// When it answers out loud, with which voice and how fast.
+    pub(super) fn speech_settings(&mut self, ui: &mut Ui) {
+        use crate::speech::{self, When};
+
+        ui.label(
+            RichText::new(t!("voice_view.speech"))
+                .font(theme::semibold(13.5))
+                .color(TEXT),
+        );
+        if !cfg!(target_os = "macos") {
+            widgets::faint_text(ui, t!("voice_view.speech_only_mac"));
+            return;
+        }
+        widgets::faint_text(ui, t!("voice_view.speech_about"));
+        ui.add_space(4.0);
+        let Ok(before) = self.controller.config.lock().map(|c| c.speech.clone()) else {
+            return;
+        };
+        let mut speech = before.clone();
+        let wide = ui.available_width() - 24.0;
+        let names = When::ALL.map(|w| match w {
+            When::Spoken => t!("voice_view.speech_spoken"),
+            When::Always => t!("voice_view.speech_always"),
+            When::Never => t!("voice_view.speech_never"),
+        });
+        let chosen = When::ALL.iter().position(|w| *w == speech.when);
+        if let Some(when) = widgets::segmented(ui, &names, chosen.unwrap_or_default(), wide) {
+            speech.when = When::ALL[when];
+        }
+        if speech.when != When::Never {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let shown = if speech.voice.is_empty() {
+                    t!("voice_view.speech_best")
+                } else {
+                    speech.voice.as_str()
+                };
+                let shown = shown.to_string();
+                egui::ComboBox::from_id_salt("speech-voice")
+                    .width(wide - 130.0)
+                    .selected_text(shown)
+                    .truncate()
+                    .height(260.0)
+                    .show_ui(ui, |ui| {
+                        let best = t!("voice_view.speech_best");
+                        ui.selectable_value(&mut speech.voice, String::new(), best);
+                        for voice in speech::known(crate::i18n::lang()) {
+                            let name = voice.name.clone();
+                            ui.selectable_value(&mut speech.voice, voice.name, name);
+                        }
+                    });
+                let size = Vec2::new(110.0, 26.0);
+                let test = widgets::ghost_button(ui, t!("voice_view.speech_try"), size);
+                if test.clicked() && !crate::controller::Controller::still() {
+                    speech::try_out(speech.clone());
+                }
+            });
+            ui.add_space(6.0);
+            let speeds = [
+                t!("voice_view.speech_slow"),
+                t!("voice_view.speech_normal"),
+                t!("voice_view.speech_fast"),
+            ];
+            let chosen = speech::SPEEDS.iter().position(|s| *s == speech.speed);
+            if let Some(speed) = widgets::segmented(ui, &speeds, chosen.unwrap_or(1), wide) {
+                speech.speed = speech::SPEEDS[speed];
+            }
+            ui.add_space(2.0);
+            widgets::faint_text(ui, t!("voice_view.speech_more"));
+        }
+        if speech != before
+            && self.demo.is_none()
+            && let Ok(mut config) = self.controller.config.lock()
+        {
+            config.speech = speech;
+            config.save();
+        }
+    }
+}
+
 /// How many worked and how long they take, for each one that does them.
 fn measures(ui: &mut Ui) {
     const DAYS: i64 = 7;

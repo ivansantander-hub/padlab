@@ -45,8 +45,8 @@ something does too, also once it is done.
 
 ## Sound
 
-X pauses what plays only while you talk, and it goes on when you send it. Agents never speak nor open the
-microphone.
+X pauses what plays while you talk, and it goes on when you send it. What you ask with X is
+[answered out loud](voice.md#it-answers-out-loud); agents never speak nor open the microphone.
 
 ## Skills
 

@@ -1259,6 +1259,8 @@ struct State {
     added: Vec<String>,
     /// You moved the mouse yourself.
     hand: bool,
+    /// It was asked by voice, and is answered so.
+    aloud: bool,
     /// What it is about to press.
     mark: Option<(crate::jump::Target, Instant)>,
 }
@@ -1352,6 +1354,11 @@ pub fn close() {
     crate::pace::wake();
 }
 
+/// Whether it counts down to something that B stops.
+pub fn soon() -> bool {
+    matches!(bar(), Some(Bar::Soon(_)))
+}
+
 pub fn asks() -> bool {
     matches!(bar(), Some(Bar::Asks(_)))
 }
@@ -1416,6 +1423,7 @@ fn press_all(acts: Vec<Act>) {
 fn confirm(question: String) -> bool {
     let (tell, answer) = channel();
     state(|s| s.waits = Some(Waits::Step(tell)));
+    tell_aloud(&question);
     show(Bar::Asks(question));
     let since = Instant::now();
     let yes = answer.recv().unwrap_or_default();
@@ -1427,6 +1435,47 @@ fn confirm(question: String) -> bool {
 pub fn clear() {
     crate::assistant::cool();
     drop_all();
+}
+
+/// You are going to speak: it is quiet, and what is on the screen goes. What it asks stays, to be
+/// answered so.
+pub fn listen() {
+    crate::speech::hush();
+    if asks() {
+        crate::pace::wake();
+    } else {
+        clear();
+    }
+}
+
+/// Says it, when it was asked by voice or the settings want it always.
+fn tell_aloud(text: &str) -> bool {
+    let says = crate::speech::answers(state(|s| s.aloud));
+    if says {
+        crate::speech::say(text);
+    }
+    says
+}
+
+/// A yes or a no said to what it asks. Only a whole phrase of them counts.
+fn reply(text: &str) -> Option<bool> {
+    const YES: &str = "si yes yeah sure ok okay vale dale hazlo listo claro confirmo confirma \
+        adelante correcto do it go ahead por favor please";
+    const NO: &str =
+        "no nope cancela cancelalo cancel dejalo para detente stop mejor gracias thanks";
+    let words = crate::arrange::words(text);
+    let all = |list: &str| words.iter().all(|w| crate::arrange::has(list, w));
+    let polite = |w: &String| crate::arrange::has("por favor please mejor gracias thanks", w);
+    if words.iter().all(polite) {
+        return None;
+    }
+    if all(YES) {
+        Some(true)
+    } else if all(NO) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn drop_all() {
@@ -1448,17 +1497,26 @@ fn drop_all() {
 /// Written in the panel, instead of said with X.
 pub fn written(words: String, assistant: bool) {
     clear();
-    hear(words, false, assistant, Voice::now());
+    state(|s| s.aloud = false);
+    take(words, false, assistant, Voice::now());
 }
 
 /// Said to it from the panel.
 pub fn say(words: String) {
     drop_all();
-    hear(words, false, true, Voice::now());
+    state(|s| s.aloud = false);
+    take(words, false, true, Voice::now());
 }
 
 /// What was heard cannot be done.
 pub fn fail(words: &str, why: String, voice: Option<Voice>) {
+    // What it asks still waits, and it was not answered.
+    if asks() {
+        release();
+        crate::pace::wake();
+        return;
+    }
+    state(|s| s.aloud = true);
     if helps() {
         release();
         show(Bar::Doing(why));
@@ -1485,12 +1543,18 @@ fn got_to(why: String) -> String {
 }
 
 fn end(words: &str, went: Result<(String, Ends), String>) {
+    let failed = went.is_err();
     let (how, text) = match went {
         Ok((done, Ends::Done)) => (Went::Done, done),
         Ok((asks, Ends::Asks)) => (Went::Needs, asks),
         Ok((short, Ends::Short)) => (Went::Failed, short),
         Err(why) if why == t!("orders.left") || why == t!("orders.stopped") => (Went::Stopped, why),
-        Err(why) => (Went::Failed, got_to(why)),
+        Err(why) => (Went::Failed, why),
+    };
+    let said = text.clone();
+    let text = match how {
+        Went::Failed if failed => got_to(text),
+        _ => text,
     };
     let ended = match how {
         Went::Stopped => End::Stopped,
@@ -1501,20 +1565,45 @@ fn end(words: &str, went: Result<(String, Ends), String>) {
     conversation::end(words, how, &text);
     // Nothing was said, or you stopped it: there is nothing to see to.
     let small = how == Went::Stopped || words.trim().is_empty();
+    let aloud = !small && tell_aloud(&said);
+    if !aloud {
+        // What waited for the answer to be said.
+        crate::media::voice(false);
+    }
     match how {
         Went::Needs => show(Bar::Needs(text)),
         Went::Failed if !small => show(Bar::Failed(text)),
         Went::Failed | Went::Stopped => show_for(Bar::Failed(text), SHOWN),
         _ => {
-            let stays = reading(&text);
+            let mut stays = reading(&text);
+            if aloud {
+                stays = stays.max(crate::speech::length(&text));
+            }
             show_for(Bar::Done(text), stays);
         }
     }
 }
 
+/// What was heard: a yes or a no to what it asks, or something to do.
+pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
+    state(|s| s.aloud = true);
+    if asks() {
+        if let Some(yes) = reply(&words) {
+            if paused {
+                crate::media::voice(false);
+            }
+            release();
+            answer(yes);
+            return;
+        }
+        drop_all();
+    }
+    take(words, paused, assistant, voice);
+}
+
 /// Does what was said, in another thread. `paused`: the voice may have paused what plays.
 /// `assistant`: Claude does what is not understood here.
-pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
+fn take(words: String, paused: bool, assistant: bool, voice: Voice) {
     if helps() {
         if paused {
             crate::media::voice(false);
@@ -1561,7 +1650,9 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
                 .iter()
                 .any(|o| matches!(o, Order::Track(_) | Order::Player(..)))
         };
-        if paused && !plan.as_ref().is_ok_and(track) {
+        // Done at once, it goes on after the answer.
+        let answers = plan.is_ok() && crate::speech::answers(state(|s| s.aloud));
+        if paused && !answers && !plan.as_ref().is_ok_and(track) {
             crate::media::voice(false);
         }
         let went = match plan {
@@ -1572,6 +1663,7 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
                     s.busy = false;
                 });
                 crate::assistant::cool();
+                tell_aloud(&question);
                 show(Bar::Asks(question));
                 return;
             }
@@ -1708,6 +1800,9 @@ fn composes(words: &str) -> bool {
 
 /// Yes, or no, to what it asks.
 pub fn answer(yes: bool) {
+    if crate::speech::hush() {
+        crate::media::voice(false);
+    }
     let plan = match state(|s| s.waits.take()) {
         Some(Waits::Plan(plan, since)) if yes => {
             measure::note(|e| e.ask_ms += measure::since(since));
@@ -3928,6 +4023,7 @@ mod tests {
         clear();
         assert!(state(|s| s.hold && !s.stop), "it waits for what you say");
         super::hear("No, el otro".into(), false, true, voice);
+        assert!(state(|s| s.aloud), "said, so it is answered so");
         let (hold, stop, added) = state(|s| (s.hold, s.stop, std::mem::take(&mut s.added)));
         assert_eq!((hold, stop), (false, false));
         assert_eq!(added, ["No, el otro"]);
@@ -3938,6 +4034,54 @@ mod tests {
         state(|s| *s = State::default());
         by_hand();
         assert!(!state(|s| s.hand), "nobody else had the mouse");
+
+        // What it asks stays while you speak, and «yes» answers it.
+        let (tell, answered) = channel();
+        state(|s| (s.busy, s.waits) = (true, Some(Waits::Step(tell))));
+        show(Bar::Asks("¿Cerrar Word?".into()));
+        listen();
+        assert!(asks());
+        fail("", "No oí nada.".into(), Some(voice));
+        assert!(asks(), "it was not answered");
+        super::hear("Sí".into(), false, true, voice);
+        assert_eq!(answered.recv(), Ok(true));
+        assert!(!asks());
+
+        // Asked by voice, it is answered out loud; in writing, it is not.
+        let said = |text: &str| {
+            let said = crate::speech::SAID.lock();
+            said.is_ok_and(|s| s.iter().any(|s| s.contains(text)))
+        };
+        let on = cfg!(target_os = "macos");
+        for (aloud, answer) in [(true, "Batería al ochenta"), (false, "Batería al noventa")] {
+            state(|s| *s = State::default());
+            state(|s| s.aloud = aloud);
+            end("Cuánta batería tengo", Ok((answer.into(), Ends::Done)));
+            assert_eq!(said(answer), aloud && on, "{answer}");
+        }
+        state(|s| s.aloud = true);
+        end("Cierra Word", Err(t!("orders.stopped").into()));
+        assert!(!said(t!("orders.stopped")), "you stopped it");
+        state(|s| *s = State::default());
+    }
+
+    #[test]
+    fn a_question_is_answered_by_voice() {
+        for (said, meant) in [
+            ("Sí.", Some(true)),
+            ("Sí, dale", Some(true)),
+            ("Yes, please", Some(true)),
+            ("No", Some(false)),
+            ("No, gracias", Some(false)),
+            ("Cancélalo", Some(false)),
+            ("No, cierra solo Word", None),
+            ("Sí, pero no cierres Word", None),
+            ("Gracias", None),
+            ("Abre Spotify", None),
+            ("", None),
+        ] {
+            assert_eq!(reply(said), meant, "{said}");
+        }
     }
 
     #[test]

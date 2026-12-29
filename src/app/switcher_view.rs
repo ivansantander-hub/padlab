@@ -97,8 +97,7 @@ pub fn show_dictation(
     let (label, color) = hears(view);
     let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
     if order {
-        let does = (button, BLUE, t!("switcher_view.order_do"));
-        bottom_bar(ctx, &view.text, label, color, &[does, cancel], false);
+        bottom_bar(ctx, &view.text, label, color, &ends(button), false);
     } else {
         let keys = [
             ("A", GREEN, t!("switcher_view.dictation_send")),
@@ -106,6 +105,38 @@ pub fn show_dictation(
             cancel,
         ];
         bottom_bar(ctx, &view.text, label, color, &keys, false);
+    }
+}
+
+/// What ends an order that is being said: the button, or the keys, that began it.
+fn ends(button: &'static str) -> Keys<'static> {
+    let (cancel, does) = if button == "keys" {
+        ("esc", t!("switcher_view.order_let_go"))
+    } else {
+        ("B", t!("switcher_view.order_do"))
+    };
+    vec![
+        (button, BLUE, does),
+        (cancel, RED, t!("switcher_view.legend_cancel")),
+    ]
+}
+
+/// The same as [`told`] without the pad.
+fn told_by_keys(bar: &crate::orders::Bar) -> Keys<'static> {
+    use crate::orders::Bar;
+
+    let hold = |does| ("keys", BLUE, does);
+    let close = ("esc", RED, t!("switcher_view.order_close"));
+    match bar {
+        Bar::Doing(_) => vec![hold(t!("switcher_view.order_say_stop"))],
+        Bar::Soon(_) => vec![("esc", RED, t!("switcher_view.legend_cancel"))],
+        Bar::Asks(_) => vec![
+            hold(t!("switcher_view.order_say_yes")),
+            ("esc", RED, t!("switcher_view.legend_cancel")),
+        ],
+        Bar::Done(_) => vec![hold(t!("switcher_view.order_talk"))],
+        Bar::Needs(_) => vec![hold(t!("switcher_view.order_reply")), close],
+        Bar::Failed(_) => vec![hold(t!("switcher_view.order_talk")), close],
     }
 }
 
@@ -137,7 +168,7 @@ fn told(bar: &crate::orders::Bar, open: bool) -> (&'static str, Color32, Keys<'s
     let yes = ("A", GREEN, t!("switcher_view.order_yes"));
     let reply = ("X", BLUE, t!("switcher_view.order_reply"));
     let talk = ("X", BLUE, t!("switcher_view.order_talk"));
-    match bar {
+    let (label, color, keys) = match bar {
         Bar::Doing(_) => (t!("switcher_view.order_doing"), CYAN, vec![see, halt]),
         Bar::Asks(_) => (t!("switcher_view.order_sure"), AMBER, vec![yes, cancel]),
         Bar::Soon(_) => (t!("switcher_view.order_soon"), AMBER, vec![cancel]),
@@ -157,6 +188,11 @@ fn told(bar: &crate::orders::Bar, open: bool) -> (&'static str, Color32, Keys<'s
             AMBER,
             vec![see, talk, close],
         ),
+    };
+    if crate::typing::by_keys() {
+        (label, color, told_by_keys(bar))
+    } else {
+        (label, color, keys)
     }
 }
 
@@ -190,9 +226,7 @@ pub fn show_conversation(
     let (label, color, keys) = match (says, bar) {
         (Some((view, button)), _) => {
             let (label, color) = hears(view);
-            let does = (button, BLUE, t!("switcher_view.order_do"));
-            let cancel = ("B", RED, t!("switcher_view.legend_cancel"));
-            (label, color, vec![does, cancel])
+            (label, color, ends(button))
         }
         (None, Some(bar)) => told(bar, true),
         // It is still open, some time after the last answer.

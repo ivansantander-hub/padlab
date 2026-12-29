@@ -605,6 +605,7 @@ impl TesterApp {
         if crate::controller::Controller::still() {
             return;
         }
+        crate::typing::escape(crate::typing::wants_escape());
         let wanted = self.controller.config.lock().map(|c| c.shortcut.clone());
         let wanted = wanted.ok().filter(|_| !self.choosing_shortcut);
         if wanted.as_ref() != self.shortcut.as_ref().map(|(s, _)| s) {

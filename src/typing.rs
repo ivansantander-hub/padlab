@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::floating::Spot;
 use crate::input::Control;
@@ -17,6 +18,12 @@ pub enum Event {
     /// The shortcut, in any app.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Call,
+    /// Its key was let go.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Release,
+    /// Esc, in any app, while there is something of ours to close with it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Escape,
     /// To write here.
     Start,
     /// What a button of the pad does.
@@ -46,6 +53,87 @@ static ENTER: AtomicBool = AtomicBool::new(false);
 pub fn push(event: Event) {
     let mut events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner);
     events.push(event);
+}
+
+/// What the shortcut is called now, for what is drawn far from the settings.
+static CALLED: Mutex<String> = Mutex::new(String::new());
+
+pub fn called(shortcut: &Shortcut) {
+    let label = shortcut.label();
+    let mut called = CALLED.lock().unwrap_or_else(PoisonError::into_inner);
+    if *called != label {
+        *called = label;
+    }
+}
+
+pub fn shortcut() -> String {
+    let called = CALLED.lock().unwrap_or_else(PoisonError::into_inner);
+    called.clone()
+}
+
+/// An order is being given with the keyboard.
+static BY_KEYS: AtomicBool = AtomicBool::new(false);
+static WANTS_ESCAPE: AtomicBool = AtomicBool::new(false);
+
+/// What the keyboard has at hand now: an order of its own, and Esc.
+pub fn holds(by_keys: bool, escape: bool) {
+    let keys = BY_KEYS.swap(by_keys, Ordering::Relaxed) != by_keys;
+    if WANTS_ESCAPE.swap(escape, Ordering::Relaxed) != escape || keys {
+        crate::pace::wake();
+    }
+}
+
+pub fn by_keys() -> bool {
+    BY_KEYS.load(Ordering::Relaxed)
+}
+
+pub fn wants_escape() -> bool {
+    WANTS_ESCAPE.load(Ordering::Relaxed)
+}
+
+/// What the key of the shortcut did: a tap, or held to talk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    Tap,
+    Hold,
+    /// After holding it.
+    End,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Held {
+    since: Option<Instant>,
+    long: bool,
+}
+
+impl Held {
+    /// How long it is down to be more than a tap.
+    pub const LONG: Duration = Duration::from_millis(260);
+
+    /// `down` and `up`: what it did since the last time.
+    pub fn step(&mut self, down: bool, up: bool, now: Instant) -> Option<Stroke> {
+        if down && self.since.is_none() {
+            (self.since, self.long) = (Some(now), false);
+        } else if down {
+            // It was let go without anybody telling.
+            return self.end();
+        }
+        if up {
+            return self.end();
+        }
+        let since = self.since.filter(|_| !self.long)?;
+        self.long = now.duration_since(since) >= Self::LONG;
+        self.long.then_some(Stroke::Hold)
+    }
+
+    fn end(&mut self) -> Option<Stroke> {
+        self.since.take()?;
+        Some(if std::mem::take(&mut self.long) {
+            Stroke::End
+        } else {
+            Stroke::Tap
+        })
+    }
 }
 
 pub fn take() -> Vec<Event> {
@@ -218,13 +306,17 @@ impl Shortcut {
 }
 
 #[cfg(target_os = "macos")]
-pub use crate::typing_mac::{listen, release, watch};
+pub use crate::typing_mac::{escape, listen, release, watch};
 
 /// Listens to this shortcut in every app, or to none.
 #[cfg(not(target_os = "macos"))]
 pub fn listen(_: Option<&Shortcut>) -> bool {
     false
 }
+
+/// Has Esc in every app while it is wanted.
+#[cfg(not(target_os = "macos"))]
+pub fn escape(_: bool) {}
 
 /// Whether the first letter written, in any app, is for the panel.
 #[cfg(not(target_os = "macos"))]
@@ -237,6 +329,25 @@ pub fn release() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shortcut_is_tapped_or_held() {
+        let now = Instant::now();
+        let later = |ms| now + Duration::from_millis(ms);
+        let mut key = Held::default();
+        assert_eq!(key.step(false, true, now), None, "nothing was down");
+        assert_eq!(key.step(true, false, now), None);
+        assert_eq!(key.step(false, true, later(120)), Some(Stroke::Tap));
+        assert_eq!(key.step(true, true, later(200)), Some(Stroke::Tap));
+        assert_eq!(key.step(true, false, later(300)), None);
+        assert_eq!(key.step(false, false, later(700)), Some(Stroke::Hold));
+        assert_eq!(key.step(false, false, later(900)), None, "only once");
+        assert_eq!(key.step(false, true, later(2000)), Some(Stroke::End));
+        key.step(true, false, later(3000));
+        key.step(false, false, later(4000));
+        let lost = key.step(true, false, later(5000));
+        assert_eq!(lost, Some(Stroke::End), "pressing it again ends it");
+    }
 
     #[test]
     fn a_shortcut_is_saved_and_takes_no_letter() {

@@ -1,7 +1,7 @@
 {
   "title": "Órdenes por voz",
   "about": "Dile al Mac qué hacer desde cualquier app. Claude solo escribe lo que dices; PadLab lo entiende aquí mismo.",
-  "toggle": "Dar órdenes con {X}",
+  "toggle": "Dar órdenes con {X}, o manteniendo el atajo de escribir",
   "say": "Qué puedes decir",
   "windows": "Ventanas",
   "windows_say": "«Pantalla completa», «minimiza Edge», «maximiza», «a la izquierda», «cierra esta ventana», «restaura Word»",
@@ -23,5 +23,17 @@
   "works": "Funcionan",
   "orders": "{count} órdenes",
   "half": "La mitad en menos de",
-  "no_measures": "Aún no hay órdenes medidas."
+  "no_measures": "Aún no hay órdenes medidas.",
+  "speech": "Responder en voz alta",
+  "speech_about": "Con una voz de este Mac, sin internet. Se calla con {B} o Esc, o si le vuelves a hablar.",
+  "speech_only_mac": "Solo en Mac.",
+  "speech_spoken": "Si le hablo",
+  "speech_always": "Siempre",
+  "speech_never": "Nunca",
+  "speech_best": "La mejor instalada",
+  "speech_try": "Escucharla",
+  "speech_slow": "Lenta",
+  "speech_normal": "Normal",
+  "speech_fast": "Rápida",
+  "speech_more": "Para voces más naturales: Ajustes del Sistema › Accesibilidad › Contenido leído › Voz del sistema › Gestionar voces."
 }
