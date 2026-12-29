@@ -60,7 +60,7 @@ switcher, jump-to-click and Claude Code voice.
 | **Left stick** | Scroll, also sideways |
 | **With a panel open** | The mouse decides: over the panel, the left stick and RT move and click it; elsewhere, the page behind. LT + ← → puts the panel at a side |
 | **Hold LB** | Switcher: open apps, windows, browser tabs — and apps not open yet, A to Z |
-| **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts |
+| **LB twice** | Claude panel: every Claude Code session and its conversation; approve, answer by voice, see what each command answered and the code changes, run commands and your project's tests, search what was said, change the permission mode, go back to a message, send screenshots, start and close agents, and go back to past ones, in all your accounts, kept apart in [spaces](docs/controller.md#spaces) that you make and move them between |
 | **⌃⌥Space** (keyboard) | The Claude panel ready to write, from any app and also without the pad. With the panel open, just start writing |
 | **LB twice, then LT** | The Brain: your agents, what they do and what they ask |
 | **LB twice, then LT again** | The history; and the TV, when «TV control» is on: ← → volume, Y to say what to watch |

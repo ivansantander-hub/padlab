@@ -384,7 +384,7 @@ impl Picker {
 #[cfg(target_os = "macos")]
 pub use mac::{
     activate, app_name, apps, close, entries, front_window, frontmost, go, go_to_session,
-    installed, open, open_session, running,
+    installed, open, open_session, open_terminal, running,
 };
 
 /// The letter an app is filed under (accents and case folded: «Ópera» goes with O).
@@ -464,6 +464,11 @@ pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, St
 
 #[cfg(not(target_os = "macos"))]
 pub fn open_session(_: &crate::sessions::Job) -> Result<i32, String> {
+    Err(t!("switcher.macos_only").into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_terminal(_: &str) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
 }
 
@@ -1450,7 +1455,11 @@ return out"#
 
     /// Shows a background session in a new window of Terminal. Returns the app's pid.
     pub fn open_session(job: &crate::sessions::Job) -> Result<i32, String> {
-        let command = job.command();
+        open_terminal(&job.command())
+    }
+
+    /// Runs a command in a new window of Terminal, and brings it to the front.
+    pub fn open_terminal(command: &str) -> Result<i32, String> {
         let quoted = command.replace('\\', "\\\\").replace('"', "\\\"");
         osascript(&format!(
             "tell application \"Terminal\"\n  activate\n  do script \"{quoted}\"\nend tell"

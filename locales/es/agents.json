@@ -1,5 +1,6 @@
 {
   "main_account": "Principal",
   "not_started": "No pude iniciar el agente: {error}",
-  "not_closed": "No pude cerrar «{name}»"
+  "not_closed": "No pude cerrar «{name}»",
+  "not_trusted": "Claude Code todavía no confía en esta carpeta con esa cuenta: abre ahí `claude` una vez y acéptalo"
 }

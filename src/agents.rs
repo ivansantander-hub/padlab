@@ -103,9 +103,13 @@ pub struct Start {
 }
 
 impl Start {
-    fn command(&self, prompt: &str) -> String {
+    fn command(&self, prompt: &str, fork: bool) -> String {
         let resume = self.resume.as_ref();
-        let resume = resume.map_or_else(String::new, |id| format!("--resume {} ", quote(id)));
+        let resume = resume.map_or_else(String::new, |id| {
+            // One that another account started goes on as a new one.
+            let fork = if fork { "--fork-session " } else { "" };
+            format!("--resume {} {fork}", quote(id))
+        });
         // One that starts with a dash would be read as an option.
         let prompt = quote(&format!(
             "{}{prompt}",
@@ -116,12 +120,15 @@ impl Start {
     }
 
     /// Starts it in the background and returns its short id.
-    pub fn run(&self, prompt: &str) -> Result<String, String> {
-        let out = shell(&self.command(prompt)).output();
+    pub fn run(&self, prompt: &str, fork: bool) -> Result<String, String> {
+        let out = shell(&self.command(prompt, fork)).output();
         let out = out.map_err(|e| t!("agents.not_started", error = e))?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         started(&text).ok_or_else(|| {
             let error = String::from_utf8_lossy(&out.stderr).into_owned() + &text;
+            if error.contains("not trusted") {
+                return t!("agents.not_trusted").into();
+            }
             let error = error.lines().find(|l| !l.trim().is_empty());
             t!("agents.not_started", error = error.unwrap_or("?").trim())
         })
@@ -201,13 +208,13 @@ mod tests {
             resume: None,
         };
         assert_eq!(
-            start.command("fix $(rm x) 'now'"),
+            start.command("fix $(rm x) 'now'", false),
             r"cd '/work/it'\''s here' && env -u CLAUDE_CONFIG_DIR claude --bg 'fix $(rm x) '\''now'\'''"
         );
         start.config = "/home/me/.claude-work".into();
         start.resume = Some("ab-12".into());
         assert_eq!(
-            start.command("--help"),
+            start.command("--help", false),
             r"cd '/work/it'\''s here' && CLAUDE_CONFIG_DIR='/home/me/.claude-work' claude --bg --resume 'ab-12' ' --help'"
         );
     }
