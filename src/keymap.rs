@@ -338,9 +338,10 @@ pub fn shipped_label(stored: &str) -> Option<&'static str> {
 /// The profiles PadLab ships with: `(id, catalog key of the name, of the description)`.
 const PRESETS: [(&str, &str, &str); 2] = [
     (
+        // Its id in the saved settings, from when it was also for another app.
         "claude_orca",
-        "keymap.profile_claude_orca",
-        "keymap.profile_claude_orca_description",
+        "keymap.profile_claude",
+        "keymap.profile_claude_description",
     ),
     (
         "mouse_only",
@@ -1072,8 +1073,8 @@ mod tests {
     fn shipped_texts_are_ids_translated_when_shown() {
         let profiles = default_profiles();
         let claude = &profiles[0];
-        assert_eq!(claude.name_in(Lang::Es), "Claude Code + Orca");
-        assert_eq!(claude.name_in(Lang::En), "Claude Code + Orca");
+        assert_eq!(claude.name_in(Lang::Es), "Claude Code");
+        assert_eq!(claude.name_in(Lang::En), "Claude Code");
         assert!(claude.is_preset());
         let mouse = &profiles[1];
         assert_eq!(mouse.name_in(Lang::Es), "Solo mouse");

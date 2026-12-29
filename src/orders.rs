@@ -1798,7 +1798,7 @@ fn find_tab(order: Order, apps: &[crate::switcher::AppInfo], open: usize) -> Res
     // An app that has no tabs is what the tab is about: «the Notion tab».
     let holds = |at: usize| {
         let bundle = apps[at].bundle.as_str();
-        crate::switcher::is_browser(bundle) || bundle == crate::switcher::ORCA
+        crate::switcher::is_browser(bundle)
     };
     let named = tab.app.filter(|at| holds(*at));
     let (mut about, opens) = match &tab.which {
@@ -2697,11 +2697,10 @@ mod mac {
         let mut ruled = None;
         // What was done, to go on with it in a new conversation when this one is too long.
         let mut log: Vec<String> = Vec::new();
-        // The last steps and what the window was then, and how many times they were the same.
-        let (mut again, mut same) = (None, 0);
+        let mut rut = assistant::Rut::default();
         // It asked to look at the window.
         let mut looks = false;
-        for _ in 0..assistant::ROUNDS {
+        loop {
             if stopped() {
                 return Err(t!("orders.stopped").into());
             }
@@ -2845,18 +2844,12 @@ mod mac {
             } else {
                 0
             };
-            let doing = (format!("{:?}", answer.steps), shown);
-            same = if answer.more && !private && again.as_ref() == Some(&doing) {
-                same + 1
-            } else {
-                0
-            };
-            again = Some(doing);
-            if same >= assistant::STUCK {
+            if !nothing && rut.again(format!("{:?}", answer.steps), shown) {
                 break;
             }
             let last_words = interrupted()?;
             if let Some(words) = last_words {
+                rut = assistant::Rut::default();
                 (told, anew) = (words, true);
             } else {
                 for step in answer.steps {
@@ -2924,8 +2917,7 @@ mod mac {
             }
         }
         let Some(ends) = ends else {
-            // It looked as many times as it may.
-            return Err(t!("orders.too_long", said = last).trim().to_string());
+            return Err(t!("orders.stuck", said = last).trim().to_string());
         };
         if last.is_empty() {
             last = match ends {
@@ -3413,7 +3405,7 @@ mod tests {
     const APPS: &[(&str, bool)] = &[
         ("Microsoft Edge", true),
         ("Brave Browser", true),
-        ("Orca", true),
+        ("Slack", true),
         ("Microsoft Word", true),
         ("Spotify", false),
         ("Captura de Pantalla", false),
@@ -3422,7 +3414,7 @@ mod tests {
     ];
     const EDGE: usize = 0;
     const BRAVE: usize = 1;
-    const ORCA: usize = 2;
+    const SLACK: usize = 2;
     const WORD: usize = 3;
     const SPOTIFY: usize = 4;
 
@@ -3557,7 +3549,7 @@ mod tests {
             ),
             ("Abre captura de pantalla", vec![Order::Open(vec![5])]),
             ("Abre música", vec![Order::Open(vec![6])]),
-            ("Cambia a Orca", vec![Order::Show(ORCA)]),
+            ("Cambia a Slack", vec![Order::Show(SLACK)]),
             ("Muéstrame Edge", vec![Order::Show(EDGE)]),
             ("Switch to Brave", vec![Order::Show(BRAVE)]),
             ("Cierra Word", vec![Order::Quit(who(&[WORD]))]),
@@ -3999,7 +3991,7 @@ mod tests {
             ("Cierra Word y Firefox", Some("firefox")),
             ("Cierra Google", Some("google")),
             ("Cierra todo menos Firefox", Some("firefox")),
-            ("Sube el volumen de Orca", Some("orca")),
+            ("Sube el volumen de Slack", Some("slack")),
             ("Mañana cierra Word", Some("manana")),
             ("Abre", None),
             ("Cierra todo menos", None),

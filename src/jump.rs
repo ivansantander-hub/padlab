@@ -533,7 +533,7 @@ pub(crate) mod mac {
         let app = Cf(unsafe { AXUIElementCreateApplication(pid) });
         // SAFETY: valid element; a short timeout keeps a busy app from stalling the pad.
         unsafe { AXUIElementSetMessagingTimeout(app.0, 0.4) };
-        // Chromium and Electron apps (Orca, Teams, browsers) build their tree only when asked.
+        // Chromium and Electron apps (Teams, browsers) build their tree only when asked.
         // Browsers expose web page content only with AXEnhancedUserInterface (what VoiceOver sets).
         let yes = NSNumber::new_bool(true);
         for flag in ["AXManualAccessibility", "AXEnhancedUserInterface"] {

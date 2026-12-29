@@ -6,8 +6,8 @@
 //! running the command just exits, so Claude Code never waits on it.
 //!
 //! The command also says where Claude is running — its chain of parent processes, which ends in
-//! the app holding the terminal (Terminal, iTerm, VS Code, Orca…) — so the switcher can mark that
-//! app, and, inside Orca, the exact terminal. `UserPromptSubmit` clears the mark when you answer.
+//! the app holding the terminal (Terminal, iTerm, VS Code…) — so the switcher can mark that
+//! app. `UserPromptSubmit` clears the mark when you answer.
 //!
 //! `PermissionRequest` is the one hook that waits: its command keeps the socket open until the
 //! Claude panel answers, and prints the answer for Claude Code. The terminal shows its own dialog
@@ -69,17 +69,12 @@ pub struct Origin {
     pub pids: Vec<i32>,
     /// Their executable paths; one of them sits inside the host app's bundle.
     pub paths: Vec<String>,
-    /// Orca's handle of the terminal, when Claude runs in Orca.
-    pub terminal: Option<String>,
 }
 
 impl Origin {
-    /// Whether this session runs inside the app with this bundle id, at `bundle_path` (or with
-    /// that pid).
-    pub fn in_app(&self, pid: i32, bundle: &str, bundle_path: &str) -> bool {
-        // Orca keeps its terminals in a process of its own, outside the app.
-        let orca = self.terminal.is_some() && bundle == crate::switcher::ORCA;
-        if orca || self.pids.contains(&pid) {
+    /// Whether this session runs inside the app at `bundle_path` (or with that pid).
+    pub fn in_app(&self, pid: i32, bundle_path: &str) -> bool {
+        if self.pids.contains(&pid) {
             return true;
         }
         if bundle_path.is_empty() {
@@ -221,7 +216,6 @@ impl Message {
             "session": self.origin.session,
             "pids": self.origin.pids,
             "paths": self.origin.paths,
-            "terminal": self.origin.terminal,
             "pid": self.pid,
             "cwd": self.cwd,
             "headless": self.headless,
@@ -282,7 +276,7 @@ fn ancestors(pid: i32) -> (Vec<i32>, Vec<String>) {
     chain(&table, pid)
 }
 
-/// Where a session runs, read from its process: its parents, and its Orca terminal if any.
+/// Where a session runs, read from its process: its parents.
 pub fn origin_of(pid: i32) -> Origin {
     let (mut pids, paths) = ancestors(pid);
     pids.insert(0, pid);
@@ -290,19 +284,7 @@ pub fn origin_of(pid: i32) -> Origin {
         session: String::new(),
         pids,
         paths,
-        terminal: orca_terminal(pid),
     }
-}
-
-/// The Orca terminal a process was started in, from its environment.
-fn orca_terminal(pid: i32) -> Option<String> {
-    let out = std::process::Command::new("/bin/ps")
-        .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let handle = text.split_once("ORCA_TERMINAL_HANDLE=")?.1;
-    handle.split_whitespace().next().map(str::to_string)
 }
 
 /// The process showing a background session (`claude attach <id>`), if one is open.
@@ -318,7 +300,7 @@ fn shown_by(processes: &str, arguments: &str) -> Option<i32> {
     processes.lines().find_map(|line| {
         let (pid, command) = line.trim().split_once(' ')?;
         let (program, rest) = command.trim().split_once(' ')?;
-        // Orca adds its own options after them.
+        // It may have more options after them.
         let after = rest.trim().strip_prefix(arguments)?;
         let shows = program.rsplit('/').next() == Some("claude")
             && (after.is_empty() || after.starts_with(' '));
@@ -394,7 +376,6 @@ fn read_message(text: &str) -> Option<Message> {
                     .collect()
             })
             .unwrap_or_default(),
-        terminal: v["terminal"].as_str().map(str::to_string),
     };
     let field = |name: &str| v[name].as_str().unwrap_or_default().to_string();
     Some(Message {
@@ -461,9 +442,6 @@ pub fn notify(hook: &str) {
     {
         (message.origin.pids, message.origin.paths) =
             ancestors(i32::try_from(std::process::id()).unwrap_or(0));
-        message.origin.terminal = std::env::var("ORCA_TERMINAL_HANDLE")
-            .ok()
-            .filter(|h| !h.is_empty());
         let sent = stream
             .write_all((message.write() + "\n").as_bytes())
             .is_ok();
@@ -748,7 +726,7 @@ mod tests {
     fn hooks_are_added_once_and_keep_the_rest() {
         let original = json!({
             "theme": "dark",
-            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "orca-hook" }] }] }
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "other-hook" }] }] }
         });
         let cmd = |word: &str| format!("\"/x/padlab\" notify {word}");
         let once = with_hooks(original.clone(), cmd);
@@ -797,10 +775,9 @@ mod tests {
             paths: vec![
                 "claude".into(),
                 "/bin/zsh".into(),
-                "/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper"
+                "/Applications/Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper"
                     .into(),
             ],
-            terminal: Some("term_1".into()),
         };
         let mut sent = Message::new(Event::Done);
         sent.origin = origin.clone();
@@ -814,20 +791,14 @@ mod tests {
             Some(Event::NeedsInput)
         );
         assert!(
-            origin.in_app(99, "", "/Applications/Orca.app"),
+            origin.in_app(99, "/Applications/Code.app"),
             "a helper inside the bundle"
         );
         assert!(
-            !origin.in_app(99, "", "/Applications/Or"),
+            !origin.in_app(99, "/Applications/Co"),
             "not a mere prefix of the name"
         );
-        assert!(origin.in_app(20, "", ""), "or a parent pid");
-        let orca = Origin {
-            terminal: Some("term_1".into()),
-            ..Origin::default()
-        };
-        assert!(orca.in_app(99, crate::switcher::ORCA, "/A.app"));
-        assert!(!orca.in_app(99, "com.apple.Terminal", "/B.app"));
+        assert!(origin.in_app(20, ""), "or a parent pid");
     }
 
     #[test]

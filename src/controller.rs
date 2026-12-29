@@ -1,6 +1,6 @@
 //! "controller mode": the pad drives the computer. Buttons become keys (with LT as a second layer), the
 //! right stick moves the mouse, the left stick scrolls and RT clicks. It runs on its own thread
-//! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
+//! with its own gilrs, so it keeps working while another app (a terminal, a browser) is in front.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,6 @@ use gilrs::{Axis, Button, EventType};
 use crate::floating::{self, Dock};
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
-use crate::switcher::TerminalApp;
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
@@ -205,7 +204,7 @@ pub struct Status {
     /// Claude Code just finished or needs an answer; the app vibrates the pad for it.
     pub claude: Option<crate::claude_hooks::Event>,
     /// Claude sessions that finished or need you and have not been answered yet; the switcher
-    /// marks their app (and their Orca terminal).
+    /// marks their app.
     pub waiting: Vec<crate::claude_hooks::Waiting>,
     /// The last button pressed and what it did, for the on-screen label (button, action, when).
     pub hud: Option<(&'static str, String, Instant)>,
@@ -664,9 +663,6 @@ fn modifier(m: Mod) -> Key {
 
 /// How long after writing what you said Enter follows: the app has to paste it first.
 const SENDING: Duration = Duration::from_millis(250);
-/// How long the first X waits for a second one in Orca.
-const DOUBLE_X: Duration = Duration::from_millis(350);
-
 fn chord(enigo: &mut Enigo, key: Key, mods: &[Key]) -> enigo::InputResult<()> {
     for m in mods {
         enigo.key(*m, Direction::Press)?;
@@ -976,17 +972,11 @@ fn open_panel(status: &Mutex<Status>, brain: bool) {
     }
     let choices = crate::folders::Choices::load();
     let accounts = crate::agents::accounts(&choices.names);
-    let places = if crate::switcher::has_orca() {
-        vec![TerminalApp::Orca, TerminalApp::Terminal]
-    } else {
-        Vec::new()
-    };
     report(status, |s| {
         s.notice = None;
         s.error = None;
         let now = Instant::now();
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
-        panel.places = places;
         panel.tv = crate::tv::is_on();
         panel.brain = brain;
         // What the bar said is in there.
@@ -1704,13 +1694,12 @@ fn panel_input(
 fn show_session(session: &crate::sessions::Session) -> (Result<i32, String>, Duration) {
     let soon = Duration::from_millis(450);
     let mut origin = crate::claude_hooks::origin_of(session.pid);
-    origin.terminal = origin.terminal.or_else(|| session.origin.terminal.clone());
     if let Some(job) = &session.job {
         let Some(pid) = crate::claude_hooks::showing(&job.arguments()) else {
-            let terminal = origin.terminal.as_deref();
-            let prefer = crate::folders::Choices::load().terminal;
-            let opened = crate::switcher::open_session(job, &session.name, terminal, prefer);
-            return (opened, Duration::from_millis(3000));
+            return (
+                crate::switcher::open_session(job),
+                Duration::from_millis(3000),
+            );
         };
         origin = crate::claude_hooks::origin_of(pid);
     }
@@ -1744,17 +1733,6 @@ fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
     crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
-        let prefer = crate::folders::Choices::load().terminal;
-        let orca = |a: &crate::switcher::AppInfo| a.bundle == crate::switcher::ORCA;
-        if session.job.is_some()
-            && prefer == Some(TerminalApp::Orca)
-            && !crate::switcher::apps().iter().any(orca)
-        {
-            let opening = t!("controller.opening_orca").to_string();
-            report(&status, |s| {
-                s.notice = Some(("AA", opening, Instant::now()))
-            });
-        }
         let (result, ready) = show_session(&session);
         report(&status, |s| match result {
             Ok(pid) => {
@@ -1797,12 +1775,9 @@ fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u6
         // `Notification` follows if nobody answers in a few seconds: that one vibrates.
         return request;
     }
-    // One mark per session (or per terminal, for hooks that do not say their session).
-    s.waiting.retain(|w| {
-        let same_session = !origin.session.is_empty() && w.origin.session == origin.session;
-        let same_terminal = origin.terminal.is_some() && w.origin.terminal == origin.terminal;
-        !(same_session || same_terminal)
-    });
+    // One mark per session.
+    s.waiting
+        .retain(|w| origin.session.is_empty() || w.origin.session != origin.session);
     s.waiting.retain(|w| w.at.elapsed() < WAITING_FOR);
     if event != Event::Resumed {
         if let Some(session) = s.board.get(&origin.session) {
@@ -1854,7 +1829,7 @@ fn open_picker(status: &Arc<Mutex<Status>>) {
             let event = s
                 .waiting
                 .iter()
-                .filter(|w| w.origin.in_app(app.pid, &app.bundle, &app.path))
+                .filter(|w| w.origin.in_app(app.pid, &app.path))
                 .map(|w| w.event)
                 .max_by_key(|e| *e == crate::claude_hooks::Event::NeedsInput);
             if let Some(event) = event {
@@ -1887,7 +1862,7 @@ fn fetch_selected(status: &Arc<Mutex<Status>>) {
     }
 }
 
-/// Loads an app's entries on a worker thread (AppleScript and the Orca CLI are slow).
+/// Loads an app's entries on a worker thread (AppleScript is slow).
 fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     if app.is_closed() {
         return; // nothing inside an app that is not open
@@ -1902,9 +1877,8 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     }
     let status = Arc::clone(status);
     thread::spawn(move || {
-        let mut list = crate::switcher::entries(&app);
+        let list = crate::switcher::entries(&app);
         report(&status, |s| {
-            mark_claude(&mut list, &s.waiting);
             if let Some(p) = s.picker.as_mut() {
                 p.set_entries(app.pid, list);
             }
@@ -1955,31 +1929,7 @@ fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
     });
 }
 
-/// Marks the Orca terminals where Claude finished or needs you and puts them first (the rest
-/// keep their order).
-fn mark_claude(list: &mut [crate::switcher::Entry], waiting: &[crate::claude_hooks::Waiting]) {
-    for entry in list.iter_mut() {
-        if let crate::switcher::Target::OrcaTerminal { handle, .. } = &entry.target {
-            entry.claude = waiting
-                .iter()
-                .find(|w| w.origin.terminal.as_deref() == Some(handle.as_str()))
-                .map(|w| w.event);
-        }
-    }
-    list.sort_by_key(|e| e.claude.is_none());
-}
-
 fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
-    if let crate::switcher::Choice::Entry(crate::switcher::Target::OrcaTerminal {
-        handle, ..
-    }) = &choice
-    {
-        // Going to the terminal counts as having seen it.
-        report(status, |s| {
-            s.waiting
-                .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
-        });
-    }
     crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
@@ -2058,10 +2008,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
-    // The app in front (bundle id), read once a second.
-    let mut front_bundle = String::new();
-    // In Orca, two quick X remove the session.
-    let mut x_tap: Option<Instant> = None;
     // A pressed while dictating: Enter goes after the text is written.
     let (mut sends, mut send_at) = (false, None::<Instant>);
     // Over a game the pad is the game's: only holding View + Menu does something here.
@@ -2233,7 +2179,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if let Some((_, bundle)) = crate::switcher::frontmost() {
                 crate::usage::seen_in_front(&bundle);
                 crate::activity::front(&bundle);
-                front_bundle = bundle;
             }
         }
         if now >= next_front_check {
@@ -2286,7 +2231,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if crate::orders::rests() || crate::conversation::is_open() {
                 crate::orders::close();
             }
-            x_tap = None;
             send_at = None;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
@@ -3212,35 +3156,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             lb_tap = None;
             run(Control::Lb, Direction::Press, None);
         }
-        // In Orca, an X alone gives its order once a second one did not come.
-        if x_tap.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
-            x_tap = None;
-            let order = profile.action(Control::X, false);
-            if !layer && order.is_some_and(|b| b.act == Act::Order) {
-                run(Control::X, Direction::Press, None);
-            }
-        }
         for control in &pressed {
-            let action = profile.action(*control, layer);
-            let free = action.is_none_or(|b| b.act == Act::Order);
-            if *control == Control::X && free && front_bundle == crate::switcher::ORCA {
-                let twice = x_tap
-                    .take()
-                    .is_some_and(|at| now.duration_since(at) < DOUBLE_X);
-                if twice {
-                    // Claude Code's session list removes the selected session with Ctrl+X.
-                    let remove = Act::Key {
-                        key: "x".into(),
-                        mods: vec![crate::keymap::Mod::Ctrl],
-                    };
-                    let label = t!("controller.remove_session").into();
-                    let custom = (remove, label, "remove_session".into());
-                    run(*control, Direction::Press, Some(custom));
-                } else {
-                    x_tap = Some(now);
-                }
-                continue;
-            }
             let voice = profile
                 .action(*control, layer)
                 .is_some_and(|b| b.act == Act::VoiceToggle);

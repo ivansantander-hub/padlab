@@ -21,7 +21,6 @@ use crate::search::Found;
 use crate::sessions::{Board, HOLD, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
 use crate::status::{Checks, EFFORTS, Mode, Pull, Status};
-use crate::switcher::TerminalApp;
 use crate::talk::{Back, First, Phase, Place, Talk, Way};
 use crate::tv::remote::Remote;
 
@@ -184,8 +183,6 @@ impl Selection {
 /// A list over the conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Where its terminal opens.
-    Terminal,
     Commands,
     Models,
     Shots,
@@ -259,8 +256,6 @@ pub struct Sheet {
     pub at: usize,
     /// The column of letters, while it has the focus.
     pub letters: Option<Letters>,
-    /// Once chosen, go to the terminal.
-    go: bool,
 }
 
 /// What can be a picture, in the order they are listed.
@@ -620,8 +615,6 @@ pub struct Screen {
     approve: Option<u64>,
     /// Or, with nothing to approve, that it will choose something in the conversation.
     choose: bool,
-    /// Where a terminal can open, when there is something to choose.
-    pub places: Vec<TerminalApp>,
     pub sheet: Option<Sheet>,
     /// Claude's commands for the open conversation; `None` until they are read.
     pub commands: Option<Catalog>,
@@ -1309,13 +1302,6 @@ impl Screen {
             let second = self.tap.take();
             self.choose = false;
             if second.is_some_and(|at| now.duration_since(at) < DOUBLE_A) {
-                if self.asks_where(board, &id) {
-                    self.open_sheet(Kind::Terminal);
-                    if let Some(sheet) = &mut self.sheet {
-                        sheet.go = true;
-                    }
-                    return None;
-                }
                 return Some(Leave::Go(id));
             }
             if !waits
@@ -1609,16 +1595,7 @@ impl Screen {
             kind,
             at: 0,
             letters: None,
-            go: false,
         });
-    }
-
-    /// Whether to ask in which app this session opens: you never chose, and no terminal shows it.
-    fn asks_where(&self, board: &Board, id: &str) -> bool {
-        let job = board.get(id).and_then(|s| s.job.as_ref());
-        self.places.len() > 1
-            && self.choices.terminal.is_none()
-            && job.is_some_and(|j| crate::claude_hooks::showing(&j.arguments()).is_none())
     }
 
     fn type_in(&mut self, text: String) {
@@ -1632,11 +1609,7 @@ impl Screen {
     pub fn sheet_len(&self) -> usize {
         let commands = self.commands.as_ref();
         match self.sheet.map(|s| s.kind) {
-            Some(Kind::Terminal) => self.places.len(),
-            Some(Kind::Commands) => commands.map_or(0, |c| {
-                // Then, where the terminal opens.
-                c.list.len() + usize::from(self.places.len() > 1)
-            }),
+            Some(Kind::Commands) => commands.map_or(0, |c| c.list.len()),
             Some(Kind::Models) => commands.map_or(0, |c| c.models.len()),
             Some(Kind::Shots) => SHOTS.len(),
             Some(Kind::Messages) => self.written.len(),
@@ -1681,7 +1654,7 @@ impl Screen {
             .at
             .saturating_add_signed(keys.moved as isize)
             .min(last);
-        let Sheet { kind, at, go, .. } = *sheet;
+        let Sheet { kind, at, .. } = *sheet;
         if keys.moved != 0 {
             self.firm = None;
         }
@@ -1722,12 +1695,6 @@ impl Screen {
             }
             Kind::Console => self.console_input(keys, at, now),
             Kind::Scheduled if on(Control::A) => self.launch(at),
-            Kind::Terminal if on(Control::A) => {
-                self.choices.terminal = self.places.get(at).copied();
-                self.tasks.push(Task::Save(self.choices.clone()));
-                self.sheet = None;
-                return go.then(|| Leave::Go(self.chat.clone().unwrap_or_default().id));
-            }
             Kind::Commands => return self.command_input(board, keys, at, &letters),
             Kind::Models if on(Control::A) => {
                 let commands = self.commands.as_ref();
@@ -1769,7 +1736,7 @@ impl Screen {
         let command = list.get(at).map(|c| c.name.clone());
         if on(Control::A) {
             match command.as_deref() {
-                None => self.open_sheet(Kind::Terminal),
+                None => {}
                 Some("model") => self.open_sheet(Kind::Models),
                 Some(name) => {
                     self.sheet = None;
@@ -2738,7 +2705,6 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             chat.viewer = Some(Viewer::new(file.clone(), now));
         }
     }
-    screen.places = vec![TerminalApp::Orca, TerminalApp::Terminal];
     screen.commands = Some(sample_commands());
     match kind {
         "commands" | "letters" => screen.open_sheet(Kind::Commands),
@@ -2766,7 +2732,6 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 Kind::Messages
             });
         }
-        "terminal" => screen.open_sheet(Kind::Terminal),
         "options" | "modes" | "console" | "scheduled" | "run" => {
             let id = screen.list.order[3].clone();
             let url = "https://github.com/shop/web/pull/12";
@@ -3353,33 +3318,6 @@ mod tests {
 
     fn at(pad: &Pad) -> usize {
         pad.screen.sheet.map_or(99, |s| s.at)
-    }
-
-    #[test]
-    fn asks_once_where_the_terminal_opens() {
-        let mut pad = conversation();
-        pad.screen.places = vec![TerminalApp::Orca, TerminalApp::Terminal];
-        pad.tap(Control::A);
-        assert_eq!(pad.tap(Control::A), None);
-        assert_eq!(pad.screen.sheet.map(|s| s.kind), Some(Kind::Terminal));
-        assert_eq!(pad.tap(Control::A), Some(Leave::Go("a".into())));
-        assert_eq!(pad.screen.choices.terminal, Some(TerminalApp::Orca));
-        assert!(matches!(&pad.screen.take_tasks()[..], [Task::Save(_)]));
-        pad.wait(LATER);
-        pad.tap(Control::A);
-        assert_eq!(
-            pad.tap(Control::A),
-            Some(Leave::Go("a".into())),
-            "never again"
-        );
-        // It is changed at the end of the commands.
-        pad.wait(LATER);
-        pad.tap(Control::Menu);
-        pad.down(99);
-        pad.tap(Control::A);
-        pad.down(1);
-        assert_eq!(pad.tap(Control::A), None, "only changed");
-        assert_eq!(pad.screen.choices.terminal, Some(TerminalApp::Terminal));
     }
 
     #[test]

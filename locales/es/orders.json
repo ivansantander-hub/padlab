@@ -96,7 +96,7 @@
   "does_write": "Escribo",
   "does_look": "Miro la ventana",
   "got_to": "Lo último que hice: {step}. Di «sigue» y continúo desde ahí.",
-  "too_long": "{said} Es largo y paré a mitad de camino.",
+  "stuck": "{said} Repetí lo mismo varias veces y la ventana no cambió, así que paré.",
   "unclear_end": "No quedó completo. Dime cómo sigo.",
   "changed": "La ventana cambió mientras esperaba.",
   "go_ahead": "Sigue",

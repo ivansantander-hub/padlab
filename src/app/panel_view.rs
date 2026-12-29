@@ -22,7 +22,6 @@ use crate::panel::{About, Chat, Day, Kind, Pick, Purpose, Screen, View, Written}
 use crate::sessions::{Ask, Board, HOLD, Panel, Session, State, Wish};
 use crate::shot::Shot;
 use crate::status::{Checks, EFFORTS, Mode, effort_name};
-use crate::switcher::TerminalApp;
 use crate::talk::{Phase, Way};
 use crate::ui::glyphs;
 use crate::ui::symbols::symbol;
@@ -1146,7 +1145,6 @@ const SHEET_TITLE: f32 = 38.0;
 
 fn sheet_title(kind: Kind) -> &'static str {
     match kind {
-        Kind::Terminal => t!("panel_view.sheet_terminal"),
         Kind::Commands => t!("panel_view.sheet_commands"),
         Kind::Models => t!("panel_view.sheet_models"),
         Kind::Shots => t!("panel_view.sheet_shots"),
@@ -1157,13 +1155,6 @@ fn sheet_title(kind: Kind) -> &'static str {
         Kind::Efforts => t!("panel_view.option_effort"),
         Kind::Console => t!("panel_view.option_console"),
         Kind::Scheduled => t!("panel_view.option_scheduled"),
-    }
-}
-
-fn place_name(place: TerminalApp) -> &'static str {
-    match place {
-        TerminalApp::Orca => "Orca",
-        TerminalApp::Terminal => "Terminal",
     }
 }
 
@@ -1250,13 +1241,6 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
     };
     let mut rows = Vec::new();
     match sheet.kind {
-        Kind::Terminal => rows.extend(screen.places.iter().map(|place| {
-            let note = match place {
-                TerminalApp::Orca => t!("panel_view.place_orca"),
-                TerminalApp::Terminal => t!("panel_view.place_terminal"),
-            };
-            row(place_name(*place), note)
-        })),
         Kind::Shots => rows.extend([
             row(
                 t!("panel_view.shot_window"),
@@ -1405,16 +1389,6 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
                     },
                     code: true,
                     ..row(&format!("/{}", command.name), note)
-                });
-            }
-            if screen.places.len() > 1 {
-                let now = screen.choices.terminal.map_or_else(
-                    || t!("panel_view.place_unset").to_string(),
-                    |place| t!("panel_view.place_now", app = place_name(place)),
-                );
-                rows.push(Row {
-                    section: Some("PadLab"),
-                    ..row(t!("panel_view.place_setting"), &now)
                 });
             }
         }
@@ -2270,7 +2244,6 @@ fn sheet_buttons(screen: &Screen) -> Vec<(&'static str, Color32, &'static str)> 
     };
     let choose = |label| vec![("A", GREEN, label)];
     match sheet.kind {
-        Kind::Terminal => choose(t!("panel_view.always_here")),
         Kind::Models | Kind::Options | Kind::Modes | Kind::Efforts => {
             choose(t!("panel_view.choose"))
         }

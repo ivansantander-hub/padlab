@@ -19,7 +19,7 @@ These rules apply to every change in this repository, by people or agents.
   - Never store a translated text in data that outlives a frame (settings, profiles, cached
     lists): store an English id and translate when drawing, so switching language (sidebar
     ES · EN, key L) changes everything at once.
-  - Button names on the pad (A, B, X, Y, LB, LT…), product names (PadLab, Claude, Orca) and
+  - Button names on the pad (A, B, X, Y, LB, LT…), product names (PadLab, Claude) and
     units stay as they are in every language.
 
 ## It looks like a native Mac app
@@ -40,7 +40,8 @@ Read [docs/design.md](docs/design.md) before changing the interface. In short:
 - Install with `./scripts/macos-bundle.sh`. To restart the running app, stop only its pid
   (`pgrep -f "PadLab.app/Contents/MacOS/padlab( --background)?$"`), never `pkill -x padlab`: that
   also kills the wake daemon.
-- Orca is an optional add-on: every Orca feature degrades silently when Orca is missing.
+- Nothing depends on another app that manages Claude sessions: everything is done from the panel, and a
+  terminal is only opened as a last resort.
 - Check UI changes on screen (`padlab --picker`, `--picker-open`, `--picker-letters`, `--hud`,
   `--jump`, `--panel=…`, `--tab=…`) in both languages before calling them done. Add `--still` while
   someone is using the Mac: without it a second PadLab also acts on the pad and takes the focus.

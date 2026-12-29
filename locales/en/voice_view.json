@@ -6,7 +6,7 @@
   "windows": "Windows",
   "windows_say": "“Full screen”, “minimize Edge”, “maximize”, “to the left”, “close this window”, “restore Word”",
   "apps": "Apps",
-  "apps_say": "“Open Spotify”, “switch to Orca”, “close Word”, “hide everything”, “close everything but Edge”",
+  "apps_say": "“Open Spotify”, “switch to Slack”, “close Word”, “hide everything”, “close everything but Edge”",
   "screens": "Screens",
   "screens_say": "“Edge on the TV and Brave on the Mac”, “Edge and Brave on the TV”, “swap the windows”, “everything to the Mac”",
   "system": "System",

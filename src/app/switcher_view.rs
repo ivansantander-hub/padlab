@@ -701,22 +701,15 @@ fn draw_header(painter: &egui::Painter, root: &egui::Context, rect: Rect, picker
     }
 }
 
-/// What an app holds, for its row: "9 tabs", "3 windows", "4 terminals · 6 worktrees".
+/// What an app holds, for its row: "9 tabs", "3 windows".
 fn summary(list: &[Entry]) -> String {
     let count = |kind: EntryKind| list.iter().filter(|e| e.kind == kind).count();
     let mut parts = Vec::new();
-    for kind in [
-        EntryKind::Tab,
-        EntryKind::Terminal,
-        EntryKind::Worktree,
-        EntryKind::Window,
-    ] {
+    for kind in [EntryKind::Tab, EntryKind::Window] {
         let n = count(kind);
         if n > 0 {
             parts.push(match kind {
                 EntryKind::Tab => crate::i18n::plural("switcher_view.tabs", n),
-                EntryKind::Terminal => crate::i18n::plural("switcher_view.terminals", n),
-                EntryKind::Worktree => crate::i18n::plural("switcher_view.worktrees", n),
                 EntryKind::Window => crate::i18n::plural("switcher_view.windows", n),
             });
         }
@@ -916,8 +909,7 @@ enum Item {
     Entry(usize),
 }
 
-/// The entries with section titles: tabs by window (when there are several windows), Orca's
-/// terminals and worktrees apart.
+/// The entries with section titles: tabs by window (when there are several windows).
 fn items(list: &[Entry]) -> Vec<Item> {
     let windows = list
         .iter()
@@ -932,8 +924,6 @@ fn items(list: &[Entry]) -> Vec<Item> {
             Target::Tab { window, .. } if windows > 1 => {
                 Some(t!("switcher_view.window_number", number = window))
             }
-            Target::OrcaTerminal { .. } => Some(t!("switcher_view.terminals_section").into()),
-            Target::OrcaWorktree { .. } => Some(t!("switcher_view.worktrees_section").into()),
             _ => None,
         }
     };
@@ -1055,16 +1045,9 @@ fn entry_row(painter: &egui::Painter, row: Rect, entry: &Entry, selected: bool) 
         let at = Pos2::new(row.max.x - 14.0, title.center().y);
         pill_right(painter, at, t!("switcher_view.current"), accent());
     }
-    if let Some(event) = entry.claude {
-        let _ = claude_pill(
-            painter,
-            Pos2::new(title.max.x + 10.0, title.center().y),
-            event,
-        );
-    }
 }
 
-/// "Claude is waiting" or "Claude finished" next to an app or a terminal.
+/// "Claude is waiting" or "Claude finished" next to an app.
 fn claude_pill(painter: &egui::Painter, left_center: Pos2, event: ClaudeEvent) -> Rect {
     match event {
         ClaudeEvent::NeedsInput => pill(
@@ -1110,14 +1093,12 @@ fn zone_divider(painter: &egui::Painter, row: Rect, title: &str) {
     painter.galley(Pos2::new(x, y - galley.size().y / 2.0), galley, FAINT);
 }
 
-/// Little line icons for what an entry is: a tab, a window, a terminal or a worktree.
+/// Little line icons for what an entry is: a tab or a window.
 fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color32) {
     let c = rect.center();
     let name = match target {
         Target::Tab { .. } => "globe",
         Target::Window { .. } => "macwindow",
-        Target::OrcaTerminal { .. } => "terminal",
-        Target::OrcaWorktree { .. } => "arrow.triangle.branch",
     };
     if symbol(painter, name, c, 15.0, color) {
         return;
@@ -1140,24 +1121,6 @@ fn kind_glyph(painter: &egui::Painter, rect: Rect, target: &Target, color: Color
                 ],
                 stroke,
             );
-        }
-        Target::OrcaTerminal { .. } => {
-            painter.text(c, Align2::CENTER_CENTER, ">_", theme::mono(12.0), color);
-        }
-        Target::OrcaWorktree { .. } => {
-            let (a, b, d) = (
-                c + Vec2::new(-4.0, -6.0),
-                c + Vec2::new(-4.0, 6.0),
-                c + Vec2::new(5.0, -2.0),
-            );
-            painter.line_segment([a, b], stroke);
-            painter.add(Shape::line(
-                vec![d, d + Vec2::new(0.0, 3.0), c + Vec2::new(-4.0, 3.0)],
-                stroke,
-            ));
-            for p in [a, b, d] {
-                painter.circle_filled(p, 2.4, color);
-            }
         }
     }
 }
@@ -1368,7 +1331,6 @@ mod tests {
             detail: String::new(),
             minimized: false,
             current: false,
-            claude: None,
             target: Target::Tab {
                 pid: 1,
                 bundle: String::new(),

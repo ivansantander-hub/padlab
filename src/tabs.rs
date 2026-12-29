@@ -319,7 +319,6 @@ mod tests {
             detail: site.into(),
             minimized: false,
             current: at == 1,
-            claude: None,
             target: Target::Tab {
                 pid: 1,
                 bundle: String::new(),

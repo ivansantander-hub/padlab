@@ -62,7 +62,7 @@ def run_case(name, binary, results):
     if pid == 0:
         os.chdir(project)
         for key in list(os.environ):
-            if key.startswith(("CLAUDE", "ORCA")) and key != "CLAUDE_CONFIG_DIR":
+            if key.startswith("CLAUDE") and key != "CLAUDE_CONFIG_DIR":
                 del os.environ[key]
         os.environ["TERM"] = "xterm-256color"
         os.execvp("claude", ["claude", "--model", "haiku", "--setting-sources", "", "--settings",

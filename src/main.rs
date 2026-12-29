@@ -203,9 +203,7 @@ fn main() -> ExitCode {
             );
             for session in &board.sessions {
                 let origin = claude_hooks::origin_of(session.pid);
-                let app = apps
-                    .iter()
-                    .find(|a| origin.in_app(a.pid, &a.bundle, &a.path));
+                let app = apps.iter().find(|a| origin.in_app(a.pid, &a.path));
                 println!(
                     "{:<8} {:<8} {:<10} {} · {}",
                     session.pid,
