@@ -1,0 +1,17 @@
+{
+  "to_session": "Escribe a «{name}»",
+  "to_past": "Continúa la conversación en {name}",
+  "to_new": "Empieza un agente en {name}",
+  "to_mac": "Pídele algo al Mac",
+  "to_search": "Busca en las conversaciones",
+  "to_watch": "Busca un video para la TV",
+  "to_brain": "Encarga una tarea a un agente",
+  "to_agent": "Escribe al agente",
+  "to_rename": "Escribe el nombre nuevo",
+  "to_aside": "Escribe tu pregunta aparte",
+  "to_task": "Escribe qué hacer y cada cuánto",
+  "to_start": "Haz clic o escribe",
+  "hint": "Escribe aquí",
+  "keys": "Enter envía · Tab cambia a quién · Esc sale",
+  "sets_aside": "Deja su pregunta de lado y le dice esto"
+}

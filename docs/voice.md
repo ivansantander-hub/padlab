@@ -28,6 +28,13 @@ The bar stays for as long as what it says needs:
 **Up opens the conversation** over the bar: what you said, what it did step by step and what it answered. The
 left stick, or up and down, go through it; X talks right there, and B closes it.
 
+While it works, the last things it did are there, in up to three lines: the fields written one after another are
+one line, and so are the clicks. When it finishes, the answer and how many steps it took; every step is in the
+«Brain» tab.
+
+**It can also be written**: ⌃⌥Space opens the panel ready to write to the Mac (see
+[Writing](controller.md#claude-panel)).
+
 ![Conversation](screenshots/conversation.png)
 
 The same conversation is the first row of the «Brain» tab of the panel (LB twice, then LT), also when there

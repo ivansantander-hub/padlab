@@ -60,7 +60,7 @@ Steps, done in order:
 {"do":"insert","text":"..."} writes where the cursor is, or in place of what is selected; it can have several lines
 {"do":"key","keys":"cmd+shift+t","times":1} any key or shortcut: return, escape, tab, space, backspace, up, down, left, right, page_up, page_down, home, end, letters, digits, f1-f12, with cmd, shift, ctrl, alt
 {"do":"look"} you get a picture of the window next: only when the list does not have what you need (drawings, maps, videos, apps that list nothing)
-{"do":"point","x":N,"y":N,"how":"click|double|right|move","what":"..."} at a place of the picture you were just given; "what" says what is there
+{"do":"point","x":N,"y":N,"how":"click|double|right|move","what":"..."} at a place of the picture you were just given; "what" is the name of what is there as the window writes it, without a verb: «Country», «Colombia»
 {"do":"drag","x":N,"y":N,"to_x":N,"to_y":N} also in the picture
 {"do":"wait"} a second, for something to load
 {"do":"agent","title":"three to five words","task":"...","skills":["browser","research"]} sends an agent to work on its own while the person goes on with something else. It does not hear this conversation: put in "task" everything it needs, with the person's own words, names, addresses and what must come out. "skills" are ids of the list you are given

@@ -74,8 +74,14 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>,
     let position = dock.place(monitor, size);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-panel"),
-        overlay(t!("panel_view.window_title"), position, size),
+        // It lets the clicks through to what is behind, but while it is written in.
+        overlay(t!("panel_view.window_title"), position, size)
+            .with_mouse_passthrough(!(panel.keyboard || crate::typing::hovers())),
         |ctx, _| {
+            super::writing_view::keys(ctx, panel, board);
+            if !panel.keyboard && ctx.input(|i| i.pointer.primary_clicked()) {
+                crate::typing::push(crate::typing::Event::Start);
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
                 .show(ctx, |ui| {
@@ -213,6 +219,18 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
         Pos2::new(card.min.x + 12.0, header.max.y + 8.0),
         Pos2::new(card.max.x - 12.0, footer.min.y - 8.0),
     );
+    let wide = card.width() - PAD * 2.0;
+    let high = super::writing_view::height(ui, screen, board, wide);
+    let mut floor = footer.min.y;
+    if high > 0.0 {
+        let place = Rect::from_min_size(
+            Pos2::new(card.min.x + PAD, footer.min.y - high - 10.0),
+            Vec2::new(wide, high),
+        );
+        super::writing_view::draw(ui, &painter, place, screen, board);
+        floor = place.min.y - 2.0;
+        list.max.y = floor - 6.0;
+    }
     let menu = screen.menu.as_ref();
     let browser = menu.is_some_and(|m| m.view().asks_browser());
     let note = match error {
@@ -230,7 +248,7 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
     if let Some((text, color)) = note {
         list.max.y -= 26.0;
         painter.text(
-            Pos2::new(card.min.x + PAD, footer.min.y - 16.0),
+            Pos2::new(card.min.x + PAD, floor - 16.0),
             Align2::LEFT_CENTER,
             text,
             theme::semibold(13.0),
@@ -847,7 +865,7 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
     let closing = screen.sure.is_some();
     let folder = screen.folders.get(at);
     let open: Vec<Block> = match folder {
-        Some(_) if screen.voice.is_some() => {
+        Some(_) if screen.talks() => {
             let mut blocks = vec![text(t!("panel_view.what_to_do").into(), TEXT)];
             blocks.extend(voice_blocks(painter, screen, width));
             blocks
@@ -863,7 +881,7 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
         }
         None => vec![text(t!("panel_view.add_hint").into(), MUTED)],
     };
-    let chips = folder.is_some() && screen.voice.is_none() && !closing && screen.many_accounts();
+    let chips = folder.is_some() && !screen.talks() && !closing && screen.many_accounts();
     let extra = stack_height(&open) + if chips { 44.0 } else { 0.0 };
     let heights: Vec<(f32, f32)> = (0..=screen.folders.len())
         .map(|i| (0.0, if i == at { SLIM + extra + 6.0 } else { SLIM }))
@@ -1033,7 +1051,7 @@ fn draw_chat(
         return;
     }
     // What needs an answer, or the voice, stays under the conversation.
-    let mut below = if screen.voice.is_some() {
+    let mut below = if screen.talks() {
         voice_blocks(painter, screen, width)
     } else if let Some(s) = session.filter(|s| s.state() == State::Waiting) {
         body(painter, s, &screen.list, width)
@@ -1050,6 +1068,11 @@ fn draw_chat(
         below.insert(0, Block::Picture(texture(ui.ctx(), &shot), hint));
     }
     let prompt = below.is_empty();
+    // The box says it already.
+    if prompt && screen.keyboard {
+        draw_lines(ui, painter, list, chat, state == Some(State::Working));
+        return;
+    }
     if prompt {
         let hint = if chat.past.is_some() {
             t!("panel_view.continue_hint")
@@ -1658,7 +1681,7 @@ fn rows(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, board: &B
     let width = list.width() - INDENT - 14.0;
     let sessions: Vec<&Session> = panel.order.iter().filter_map(|id| board.get(id)).collect();
     let closing = screen.sure.is_some();
-    let mut open = if screen.voice.is_some() {
+    let mut open = if screen.talks() {
         voice_blocks(painter, screen, width)
     } else {
         let session = sessions.get(panel.selected);
@@ -2071,6 +2094,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             _ => ("B", RED, t!("panel_view.cancel")),
         });
         return items;
+    }
+    let written = screen.aim(board).filter(|_| screen.keyboard);
+    if written.is_some_and(|a| !crate::typing::text(&a.key()).is_empty()) {
+        return vec![
+            ("A", GREEN, t!("panel_view.send")),
+            ("Y", AMBER, t!("panel_view.write_say")),
+            ("X", BLUE, t!("panel_view.erase_word")),
+            ("B", RED, t!("panel_view.write_leave")),
+        ];
     }
     let back = ("B", RED, t!("panel_view.back"));
     if screen.menu.as_ref().is_some_and(|m| m.question) {

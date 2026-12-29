@@ -2,6 +2,10 @@
 //! conversations, a new agent and its folder, and the conversation of any of them. It decides
 //! what each button does; `app::panel_view` draws it and the controller runs its tasks.
 
+mod writing;
+
+pub use writing::Aim;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -71,11 +75,15 @@ pub struct Keys<'a> {
     pub drag: bool,
     /// Where the mouse is on the screen.
     pub mouse: Option<(f32, f32)>,
+    /// They were pressed on the keyboard.
+    pub keyboard: bool,
 }
 
 /// What takes time, so it runs apart from the pad.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Task {
+    /// Something for the Mac, written instead of said with X, and whether Claude may help.
+    Order(String, bool),
     /// Read the past conversations, and with them the folders.
     History,
     /// Show what this session asks, when it did not come as a request.
@@ -566,6 +574,8 @@ enum To {
     Session,
     Agent(Start),
     Words(Purpose),
+    /// What is being written with the keyboard.
+    Draft(Aim),
 }
 
 #[derive(Clone, Debug)]
@@ -574,6 +584,8 @@ pub struct Voice {
     to: To,
     /// It was waiting for Claude: to cancel is to discard it.
     pub taken: bool,
+    /// It goes back in the conversation before it is sent.
+    back: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -594,6 +606,14 @@ pub struct Screen {
     pub filter: Option<usize>,
     pub chat: Option<Chat>,
     pub voice: Option<Voice>,
+    /// The panel has the computer's keyboard.
+    pub keyboard: bool,
+    /// Who what is written is for, among the ones offered here.
+    aimed: usize,
+    /// Who the voice was for, when it goes on in writing.
+    held: Option<Aim>,
+    /// The Mac does what is said with X.
+    pub orders: bool,
     /// `None` until they are read.
     pub past: Option<Vec<Past>>,
     pub past_selected: usize,
@@ -832,6 +852,7 @@ impl Screen {
 
     /// Leaves what belongs to one conversation.
     fn leave_sheet(&mut self) {
+        (self.aimed, self.held) = (0, None);
         self.sheet = None;
         self.commands = None;
         self.written = Vec::new();
@@ -871,6 +892,7 @@ impl Screen {
     }
 
     fn go(&mut self, view: View) {
+        (self.aimed, self.held) = (0, None);
         self.view = view;
         self.sure = None;
         self.list.hold = None;
@@ -913,6 +935,8 @@ impl Screen {
                 return false;
             }
             Spot::Row(_) => {}
+            // It was already seen to.
+            Spot::Typing => return false,
         }
         let Spot::Row(row) = spot else { return false };
         if let Some(sheet) = &mut self.sheet {
@@ -999,6 +1023,12 @@ impl Screen {
                 menu_input(&menu, keys);
             }
             return None;
+        }
+        if self.starts_writing(keys.click, board) {
+            return None;
+        }
+        if let Some(done) = self.writing_input(board, keys) {
+            return done;
         }
         if self.voice.is_some() {
             // What you talk about can be read meanwhile.
@@ -2305,6 +2335,7 @@ impl Screen {
         let taken = first == First::Queue;
         self.voice = Some(Voice {
             taken,
+            back: back.is_some(),
             talk: Talk::start(Place {
                 before,
                 first,
@@ -2336,6 +2367,7 @@ impl Screen {
             talk: Talk::start(place),
             to,
             taken: false,
+            back: false,
         });
     }
 
@@ -2345,12 +2377,14 @@ impl Screen {
             talk,
             to: start.map_or(To::Session, To::Agent),
             taken: false,
+            back: false,
         });
     }
 
     /// The buttons while talking: Y stops or goes on, A sends, X erases, RT (or LT + A) pastes, B
     /// cancels.
     fn talking(&mut self, keys: Keys) -> Option<Leave> {
+        self.add_said();
         let on = |control: Control| keys.pressed.contains(&control);
         let (a, b, y) = (on(Control::A), on(Control::B), on(Control::Y));
         let Voice { talk, to, .. } = self.voice.as_ref()?;
@@ -2365,6 +2399,7 @@ impl Screen {
                 }
                 To::Words(purpose) => self.use_words(purpose, &view.text),
                 To::Session => self.shot = None,
+                To::Draft(_) => {}
             }
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
@@ -2624,10 +2659,10 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 selected: 1,
             };
         }
-        "chat" | "talk" | "commands" | "letters" | "models" | "messages" | "ways" | "terminal"
-        | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code"
-        | "picture" | "viewer" | "file" | "agents" | "steps" | "step" | "changes" | "run"
-        | "options" | "modes" | "console" | "scheduled" | "aside" => {
+        "chat" | "talk" | "write" | "commands" | "letters" | "models" | "messages" | "ways"
+        | "terminal" | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link"
+        | "code" | "picture" | "viewer" | "file" | "agents" | "steps" | "step" | "changes"
+        | "run" | "options" | "modes" | "console" | "scheduled" | "aside" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -2706,6 +2741,13 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
         }
     }
     screen.commands = Some(sample_commands());
+    (screen.orders, screen.brain) = (true, true);
+    if kind == "write" {
+        screen.take_keyboard(board, false);
+        if let Some(aim) = screen.aim(board) {
+            crate::typing::set(&aim.key(), t!("panel.sample_written").into());
+        }
+    }
     match kind {
         "commands" | "letters" => screen.open_sheet(Kind::Commands),
         "models" => screen.open_sheet(Kind::Models),
@@ -2890,14 +2932,14 @@ mod tests {
     const TICK: Duration = Duration::from_millis(4);
     const LATER: Duration = Duration::from_secs(1);
 
-    struct Pad {
-        screen: Screen,
-        board: Board,
+    pub(super) struct Pad {
+        pub(super) screen: Screen,
+        pub(super) board: Board,
         now: Instant,
     }
 
     impl Pad {
-        fn new(board: Board) -> Pad {
+        pub(super) fn new(board: Board) -> Pad {
             let accounts = [".claude", ".claude-home"].map(|name| Account {
                 config: name.into(),
                 name: name.into(),
@@ -2917,7 +2959,7 @@ mod tests {
         }
 
         /// A quick press, and letting go.
-        fn tap(&mut self, control: Control) -> Option<Leave> {
+        pub(super) fn tap(&mut self, control: Control) -> Option<Leave> {
             let leave = self.keys(Keys {
                 pressed: &[control],
                 a_down: control == Control::A,
@@ -2932,7 +2974,7 @@ mod tests {
             self.keys(Keys::default())
         }
 
-        fn down(&mut self, steps: i32) {
+        pub(super) fn down(&mut self, steps: i32) {
             self.keys(Keys {
                 moved: steps,
                 ..Keys::default()
@@ -2940,7 +2982,7 @@ mod tests {
         }
     }
 
-    fn asks(board: &mut Board, session: &str, command: &str) -> Reply {
+    pub(super) fn asks(board: &mut Board, session: &str, command: &str) -> Reply {
         let reply = Reply::default();
         let mut m = message(session, Event::Permission);
         m.tool = "Bash".into();
@@ -2963,7 +3005,7 @@ mod tests {
     }
 
     /// `a` (work) is done and `b` (home) is working, both in the background.
-    fn two() -> Board {
+    pub(super) fn two() -> Board {
         let mut board = Board::default();
         board.on_message(&message("a", Event::Done), 1);
         board.on_message(&message("b", Event::Resumed), 1);

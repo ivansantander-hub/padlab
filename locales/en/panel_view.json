@@ -273,5 +273,7 @@
   "say_watch": "Say what to watch",
   "tab_brain": "Brain",
   "say_agent": "Say what you need",
-  "say_to_agent": "Say something to the agent"
+  "say_to_agent": "Say something to the agent",
+  "write_say": "Add by voice",
+  "write_leave": "Leave it here"
 }

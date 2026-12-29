@@ -103,5 +103,7 @@
   "sample_mail": "Escríbele a Ana que movamos la reunión",
   "sample_tab": "Correo",
   "sample_button": "Redactar",
-  "sample_needs": "El borrador para Ana está listo, sin enviar. ¿A qué hora pasamos la reunión?"
+  "sample_needs": "El borrador para Ana está listo, sin enviar. ¿A qué hora pasamos la reunión?",
+  "sample_form": "Llena la ficha del cliente nuevo y guárdala",
+  "sample_fields": "Nombre, Cargo, Correo, País, Ciudad, Teléfono, Sitio web, Sector, Tamaño, Origen, Moneda, Idioma"
 }

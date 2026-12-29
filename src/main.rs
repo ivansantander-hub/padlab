@@ -58,6 +58,9 @@ mod tabs;
 mod talk;
 mod touch;
 mod tv;
+mod typing;
+#[cfg(target_os = "macos")]
+mod typing_mac;
 mod ui;
 mod usage;
 mod wake;

@@ -1445,6 +1445,12 @@ fn drop_all() {
     crate::pace::wake();
 }
 
+/// Written in the panel, instead of said with X.
+pub fn written(words: String, assistant: bool) {
+    clear();
+    hear(words, false, assistant, Voice::now());
+}
+
 /// Said to it from the panel.
 pub fn say(words: String) {
     drop_all();
@@ -3385,6 +3391,11 @@ pub fn sample(bar: Option<&str>) {
         Some("needs") => show(Bar::Needs(t!("orders.sample_needs").into())),
         Some("talk") => {
             show(Bar::Needs(t!("orders.sample_needs").into()));
+            conversation::open();
+        }
+        Some("fills") => {
+            conversation::sample_long();
+            show(Bar::Doing(t!("orders.does_look").into()));
             conversation::open();
         }
         Some("done") => show(Bar::Done(t!("orders.sample_many").into())),

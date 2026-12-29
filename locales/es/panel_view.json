@@ -273,5 +273,7 @@
   "say_watch": "Di qué quieres ver",
   "tab_brain": "Cerebro",
   "say_agent": "Di qué necesitas",
-  "say_to_agent": "Dile algo al agente"
+  "say_to_agent": "Dile algo al agente",
+  "write_say": "Añadir hablando",
+  "write_leave": "Dejarlo aquí"
 }

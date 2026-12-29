@@ -315,6 +315,36 @@ Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pi
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
 takes you back to the app you were in.
 
+**Writing.** Everything Y says can also be written, with the keyboard of the Mac:
+
+![Writing](screenshots/writing.png)
+
+- **With the panel open and lit, just start writing**, or click the box at the bottom. It says who it is
+  for: the conversation in front (open, past or a new agent), an agent of the Brain, the search, the
+  name of a video. **Tab** changes it: something for the Mac, as with X; a task for a new agent; or a
+  search in the conversations.
+- **⌃⌥Space opens the panel ready to write from any app**, also with the pad off or not connected, and
+  closes it. If an order of X waits for you, what you write is for it. Another shortcut is chosen in
+  «Controller» → «Write».
+
+| Key | With something written | With nothing written |
+|---|---|---|
+| Enter | Sends it | As A; but it never allows what a conversation asks: that is A, or a click on its button |
+| Shift + Enter | New line | New line |
+| Esc | Leaves it there for later | As B |
+| Tab | Changes who it is for | The same |
+| ↑ ↓, Page Up, Page Down | Move in the text | Move in the panel |
+| ⌘V | Pastes text; files and pictures go in as their path | The same |
+
+The pad goes on working: **Y adds what you say to what is written**, X erases the last word, A sends it and
+B leaves it. If you were talking and touch the keyboard, what was heard so far is in the box, to be
+corrected. What is not sent waits there while PadLab is open, one text per conversation, and one that
+could not be sent comes back. When you finish, the keyboard goes back to the app that had it.
+
+PadLab looks at the keys only while the panel is open, has the pad and has something to write in, and only
+until the first letter: then its window has the keyboard, as any other. Password fields are never seen.
+`padlab --panel=write` shows it.
+
 The question also stays in Claude's own terminal, and whichever answers first wins. A is ignored
 for a moment when a new request appears, so a press meant for the previous one never approves it.
 The risk check is a list of known commands, not a guarantee: read what you approve. When a session
@@ -329,7 +359,7 @@ iTerm, and its window in other apps; a background session opens in a new
 window of Terminal with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
-one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
+one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|write|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
 `aside|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.

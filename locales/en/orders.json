@@ -103,5 +103,7 @@
   "sample_mail": "Write to Ana to move the meeting",
   "sample_tab": "Mail",
   "sample_button": "Compose",
-  "sample_needs": "The draft for Ana is ready, not sent. What time do we move the meeting to?"
+  "sample_needs": "The draft for Ana is ready, not sent. What time do we move the meeting to?",
+  "sample_form": "Fill in the new customer’s record and save it",
+  "sample_fields": "Name, Title, Email, Country, City, Phone, Website, Industry, Size, Source, Currency, Language"
 }

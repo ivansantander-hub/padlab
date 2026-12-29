@@ -17,6 +17,7 @@ use gilrs::{Axis, Button, EventType};
 use crate::floating::{self, Dock};
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
+use crate::typing::{Event, Shortcut};
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
@@ -49,6 +50,8 @@ pub struct Config {
     pub assistant: bool,
     /// Where the panels go on the screen.
     pub dock: Dock,
+    /// Opens the panel ready to write, in any app.
+    pub shortcut: Shortcut,
 }
 
 impl Default for Config {
@@ -68,6 +71,7 @@ impl Default for Config {
             voice_orders: true,
             assistant: false,
             dock: Dock::Center,
+            shortcut: Shortcut::default(),
         }
     }
 }
@@ -135,6 +139,9 @@ impl Config {
             if let Some(dock) = v["dock"].as_str().and_then(Dock::from_id) {
                 config.dock = dock;
             }
+            if let Some(keys) = v["shortcut"].as_str().and_then(Shortcut::from_id) {
+                config.shortcut = keys;
+            }
             if let Some(on) = v["tv"].as_bool() {
                 config.tv = on;
             }
@@ -161,6 +168,7 @@ impl Config {
             "voice_orders": self.voice_orders,
             "assistant": self.assistant,
             "dock": self.dock.id(),
+            "shortcut": self.shortcut.id(),
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -958,7 +966,7 @@ fn follow_aside(s: &mut Status, now: Instant) {
     }
 }
 
-fn open_panel(status: &Mutex<Status>, brain: bool) {
+fn open_panel(status: &Mutex<Status>, brain: bool, orders: bool) {
     sync_sessions(status);
     let back = status.lock().is_ok_and(|mut s| {
         let Some((panel, ..)) = s.aside.take() else {
@@ -979,6 +987,7 @@ fn open_panel(status: &Mutex<Status>, brain: bool) {
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
         panel.tv = crate::tv::is_on();
         panel.brain = brain;
+        panel.orders = orders;
         // What the bar said is in there.
         crate::orders::close();
         // An agent waits for you, and no conversation does.
@@ -1072,6 +1081,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                     }
                     Err(error) => {
                         panel.starting = false;
+                        crate::typing::came_back(&crate::panel::Aim::Start(start.clone()).key());
                         s.error = Some(error);
                     }
                 }
@@ -1119,6 +1129,16 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 }
             });
         }
+        Task::Order(words, assistant) => {
+            // It is about the app that was in front.
+            let own = i32::try_from(std::process::id()).ok();
+            let front = || crate::switcher::frontmost().map(|(pid, _)| pid);
+            let since = Instant::now();
+            while front() == own && since.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            crate::orders::written(words, assistant);
+        }
         Task::Type(id, text) => {
             use crate::talk::Typed;
             let job = session(&status, &id).and_then(|s| s.job);
@@ -1130,6 +1150,9 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 };
                 crate::talk::type_in(&place, &text, j.shown_size())
             });
+            if !matches!(typed, Some(Ok(Typed::Sent | Typed::Menu(_)))) {
+                crate::typing::came_back(&id);
+            }
             let mut menu = None;
             let note = match typed {
                 Some(Ok(Typed::Sent)) => None,
@@ -1651,19 +1674,70 @@ fn elided(title: &str) -> String {
     format!("{}…", start.trim_end())
 }
 
+/// The computer's keyboard, which the panel takes to write in it and gives back afterwards.
+#[derive(Default)]
+struct Borrowed {
+    on: bool,
+    /// The app that was in front last, unless it is PadLab.
+    front: Option<i32>,
+    seen: Option<Instant>,
+    /// Another app took it: there is nothing to give back.
+    lost: bool,
+}
+
+impl Borrowed {
+    /// Call every tick.
+    fn follow(&mut self, status: &Mutex<Status>, now: Instant) {
+        const LOOK: Duration = Duration::from_millis(300);
+        let on = status
+            .lock()
+            .is_ok_and(|s| s.panel.as_ref().is_some_and(|p| p.keyboard));
+        let changed = on != self.on;
+        if !on && (changed || self.seen.is_none_or(|at| now.duration_since(at) >= LOOK)) {
+            self.seen = Some(now);
+            let own = i32::try_from(std::process::id()).ok();
+            let front = crate::switcher::frontmost().map(|(pid, _)| pid);
+            if !changed {
+                // Written from PadLab's own window, there is nowhere to go back to.
+                self.front = front.filter(|_| front != own);
+            } else if front == own
+                && !self.lost
+                && let Some(back) = self.front
+            {
+                thread::spawn(move || crate::switcher::activate(back));
+            }
+        }
+        if changed {
+            (self.on, self.lost) = (on, false);
+        }
+    }
+
+    /// Whether there is something to write in.
+    fn takes(&self, status: &Mutex<Status>) -> bool {
+        status.lock().is_ok_and(|s| {
+            let panel = s.panel.as_ref();
+            panel.is_some_and(|p| p.aim(&s.board).is_some())
+        })
+    }
+}
+
 /// What the pad did while the Claude panel is open. Returns how to leave it, if so.
 fn panel_input(
     status: &Arc<Mutex<Status>>,
     keys: crate::panel::Keys,
+    typed: &[Event],
 ) -> Option<crate::sessions::Leave> {
     let mut guard = status.lock().ok()?;
     let s = &mut *guard;
     let panel = s.panel.as_mut()?;
     let waiting = s.board.waiting();
     let talking = panel.voice.is_some();
-    let leave = panel.input(&mut s.board, keys, Instant::now());
+    let mut leave = panel.input(&mut s.board, keys, Instant::now());
     if !talking && panel.voice.is_some() {
         crate::activity::action("claude_voice");
+    }
+    for event in typed {
+        leave = leave.or(panel.typed(*event, &mut s.board));
     }
     let tasks = panel.take_tasks();
     match leave {
@@ -2005,6 +2079,10 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         carry: (0.0, 0.0),
     };
     let buttons = crate::pointer::Buttons::new();
+    // The panel was opened with the keyboard: it works with the pad off.
+    let mut by_shortcut = false;
+    let mut keyboard = Borrowed::default();
+    let mut next_watch = Instant::now();
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
@@ -2151,6 +2229,48 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             )
         };
 
+        let mut typed = crate::typing::take();
+        keyboard.follow(status, now);
+        let has_keyboard = keyboard.on;
+        keyboard.lost |= typed.contains(&Event::Lost);
+        // Without the pad nothing else would close it.
+        if by_shortcut
+            && typed
+                .iter()
+                .any(|e| matches!(e, Event::Lost | Event::Leave))
+        {
+            typed.push(Event::Press(Control::Lb));
+        }
+        if typed.contains(&Event::Call) && dictating.is_none() && capturing.is_none() {
+            typed.clear();
+            if panel_open && has_keyboard {
+                typed.push(Event::Press(Control::Lb));
+            } else if panel_open {
+                typed.push(Event::Start);
+            } else {
+                if std::mem::take(&mut picker_open) {
+                    report(status, |s| s.picker = None);
+                }
+                // What X waits for is answered in writing too.
+                let order = crate::orders::rests() || crate::orders::busy();
+                let order = order || crate::orders::asks() || crate::conversation::is_open();
+                (panel_open, by_shortcut) = (true, true);
+                picker_lt = lt > 0.5;
+                (rt_held, reach) = (rt > 0.5, floating::Reach::open());
+                open_panel(status, cfg.assistant, cfg.voice_orders);
+                report(status, |s| {
+                    if let Some(panel) = s.panel.as_mut() {
+                        panel.take_keyboard(&s.board, order);
+                    }
+                });
+            }
+        }
+        by_shortcut &= panel_open;
+        if !panel_open {
+            crate::typing::watch(false);
+            crate::typing::hover(false);
+        }
+
         // View + Menu together toggles the mode (their own actions fire on release instead). In a
         // game that would happen by accident: held, they open the Claude panel over it.
         let pair = TOGGLE_PAIR.iter().all(|c| held.contains(c));
@@ -2159,7 +2279,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             panel_open = true;
             picker_lt = lt > 0.5;
             (rt_held, reach) = (rt > 0.5, floating::Reach::open());
-            open_panel(status, cfg.assistant);
+            open_panel(status, cfg.assistant, cfg.voice_orders);
             continue;
         }
         if pair && !game && TOGGLE_PAIR.iter().any(|c| pressed.contains(c)) {
@@ -2196,7 +2316,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
         }
-        if !cfg.enabled || (game && !panel_open) {
+        if (!cfg.enabled && !by_shortcut) || (game && !panel_open) {
             if voice_next.take().is_some() {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
@@ -2567,7 +2687,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 picker_lt = lt > 0.5;
                 reach = floating::Reach::open();
                 speaking = None;
-                open_panel(status, cfg.assistant);
+                open_panel(status, cfg.assistant, cfg.voice_orders);
                 pressed.retain(|c| *c != Control::Lb);
             } else {
                 lb_down = Some(now);
@@ -2642,6 +2762,31 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             // A click on the panel: on one of its buttons, or on what it shows.
             let mut spot = None;
+            let box_under = mouse.and_then(floating::under) == Some(floating::Spot::Typing);
+            crate::typing::hover(panel_open && box_under);
+            if panel_open && now >= next_watch {
+                next_watch = now + Duration::from_millis(60);
+                // Over the panel, what is written is for it, as the pad is.
+                let writes = over && !has_keyboard && keyboard.takes(status);
+                crate::typing::watch(writes);
+            }
+            let mut by_key = false;
+            for event in &typed {
+                match event {
+                    Event::Press(control) => {
+                        pressed.push(*control);
+                        by_key = true;
+                    }
+                    Event::Click(floating::Spot::Button(button)) => {
+                        clicks.push_back(*button);
+                        if button.twice {
+                            clicks.push_back(*button);
+                        }
+                    }
+                    Event::Click(on) => spot = Some(*on),
+                    _ => {}
+                }
+            }
             if pulled && over && !layer && !zone {
                 spot = mouse.and_then(floating::under);
                 if let Some(floating::Spot::Button(button)) = spot.take_if(|s| s.is_button()) {
@@ -2724,7 +2869,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 let shoots = clicked.is_some_and(|b| b.layer && b.control == Control::Rt);
                 let keys = crate::panel::Keys {
                     pressed: &pressed,
-                    a_down: held.contains(&Control::A) || a_clicked,
+                    a_down: held.contains(&Control::A)
+                        || a_clicked
+                        || (has_keyboard && crate::typing::enter_is_down()),
                     moved,
                     lt: picker_lt && !was_lt,
                     rt: (pulled && clicked.is_none() && (over || layer)) || shoots,
@@ -2735,8 +2882,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     cursor: right,
                     drag: rt > 0.5,
                     mouse: mouse.map(floating::points),
+                    keyboard: by_key,
                 };
-                let leave = panel_input(status, keys);
+                let leave = panel_input(status, keys, &typed);
                 if let Some(leave) = leave {
                     panel_open = false;
                     stick_dir = None;
@@ -3317,7 +3465,7 @@ mod tests {
         follow_aside(&mut s, now + Duration::from_secs(61));
         assert!(s.notice.is_some());
         let status = Mutex::new(s);
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         let back = with_panel(&status, |p| p.menu.is_some());
         assert_eq!(back, Some(true));
         // And nobody comes back.
@@ -3344,7 +3492,7 @@ mod tests {
         };
         let asks = |s: &Status| s.board.sessions.iter().any(|x| x.request().is_some());
         let press = |controls: &[Control]| {
-            open_panel(&status, false);
+            open_panel(&status, false, true);
             // The registry lists every session on this computer: go to the one that asks here.
             report(&status, |s| {
                 let mine = s.board.sessions.iter().find(|x| x.request().is_some());
@@ -3362,10 +3510,10 @@ mod tests {
                     ..crate::panel::Keys::default()
                 };
                 let hold = *control == Control::A;
-                panel_input(&status, keys(std::slice::from_ref(control), hold));
+                panel_input(&status, keys(std::slice::from_ref(control), hold), &[]);
                 if hold {
                     thread::sleep(crate::sessions::HOLD);
-                    panel_input(&status, keys(&[], true));
+                    panel_input(&status, keys(&[], true), &[]);
                 }
             }
         };
@@ -3545,7 +3693,7 @@ mod tests {
             .unwrap_or_default()
             .id;
         let ask = || {
-            open_panel(&status, false);
+            open_panel(&status, false, true);
             with_panel(&status, |p| {
                 let mut chat = crate::panel::Chat::default();
                 chat.id.clone_from(&id);
@@ -3766,7 +3914,7 @@ mod tests {
             resume: None,
         };
         let status = Arc::new(Mutex::new(Status::default()));
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         with_panel(&status, |p| p.starting = true);
         let ask = "Reply only with the word ONE".to_string();
         run_task(&status, Task::Start(start, ask));
@@ -3865,7 +4013,7 @@ mod tests {
             lines.iter().any(|l| *l == Line::Claude(word.into()))
         };
         let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         let ask = |word: &str| format!("Reply only with the word {word}");
         run_task(&status, Task::Start(start.clone(), ask("ONE")));
         wait("starts and shows its conversation", &|s| said(s, "ONE"));

@@ -113,6 +113,8 @@ pub enum Spot {
     Tab(View),
     /// «All» first, then each account.
     Account(usize),
+    /// Where it is written with the keyboard.
+    Typing,
 }
 
 impl Spot {
