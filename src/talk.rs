@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::words::Words;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Phase {
     /// The session is opening.
@@ -99,6 +101,17 @@ pub struct Talk {
 impl Talk {
     /// Opens the prompt and starts to listen.
     pub fn start(place: Place) -> Talk {
+        // The tests leave your settings alone.
+        let words = if place.write_only && !cfg!(test) {
+            Words::read(&crate::controller::Config::load().dictation_words)
+        } else {
+            Words::default()
+        };
+        Self::start_with(place, words)
+    }
+
+    /// With the words that are written in another way than they are heard.
+    fn start_with(place: Place, words: Words) -> Talk {
         let view = Arc::new(Mutex::new(View::default()));
         let (orders, inbox) = channel();
         let shared = Arc::clone(&view);
@@ -107,7 +120,7 @@ impl Talk {
                 if let Ok(mut v) = shared.lock() {
                     *v = View {
                         phase,
-                        text: text.to_string(),
+                        text: words.fix(text),
                     };
                 }
             };
@@ -1634,6 +1647,23 @@ mod tests {
         talk.send();
         assert_eq!(wait(&talk, Phase::Sent).text, "from another app");
         crate::clipboard::copy(&before);
+    }
+
+    #[test]
+    fn writes_your_words_as_you_want_them() {
+        let fake = FAKE.replace("while", "stty min 0 time 5; while");
+        let mut place = place(&format!("{fake}; p 'abre lead up' ''; sleep 9"));
+        place.write_only = true;
+        let words = Words::read("LearUp = lead up; correr = run");
+        let talk = Talk::start_with(place, words);
+        wait(&talk, Phase::Listening);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            talk.view().text.starts_with("correr"),
+            "also while it listens"
+        );
+        talk.send();
+        assert_eq!(wait(&talk, Phase::Sent).text, "abre LearUp");
     }
 
     #[test]

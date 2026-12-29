@@ -98,7 +98,13 @@ when it starts to listen and twice when it stops.
 
 It needs Claude Code signed in with a claude.ai account, and the network: the audio is transcribed
 on Anthropic's servers. It listens in the first language of the computer; to use another one, set
-`dictation_language` (as `"en"`) in `controller.json`. After nine and a half minutes it writes what
+`dictation_language` (as `"en"`) in `controller.json`.
+
+Claude's voice cannot be taught new words, so PadLab corrects them: write `LearUp = lead up, leadup;
+Kinema = quinema` in «Words that dictation writes wrong», in «Brain › Settings». It changes whole words
+only, in Y, in X and in the panel. For one that also exists, give it company: `abre LearUp = abre liar`.
+
+After nine and a half minutes it writes what
 it has. If it is cut off, it writes what it heard.
 
 Like macOS Dictation it pauses what is playing — only media apps (browsers, Music, Spotify,

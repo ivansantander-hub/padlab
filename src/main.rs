@@ -65,6 +65,7 @@ mod typing_mac;
 mod ui;
 mod usage;
 mod wake;
+mod words;
 
 use std::process::ExitCode;
 

@@ -1039,13 +1039,18 @@ impl TesterApp {
             ui.label(RichText::new(name).font(theme::semibold(13.5)).color(TEXT));
             widgets::faint_text(ui, about);
         };
-        name(ui, t!("brain_view.most"), t!("brain_view.most_about"));
-        ui.add_space(4.0);
-        let chosen = saved.most.saturating_sub(1);
-        let counts = ["1", "2", "3", "4", "5"];
-        if let Some(most) = widgets::segmented(ui, &counts, chosen, 260.0) {
-            brain::set_most(most + 1);
-        }
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 236.0).max(120.0);
+            ui.vertical(|ui| {
+                ui.set_width(wide);
+                name(ui, t!("brain_view.most"), t!("brain_view.most_about"));
+            });
+            let chosen = saved.most.saturating_sub(1);
+            let counts = ["1", "2", "3", "4", "5"];
+            if let Some(most) = widgets::segmented(ui, &counts, chosen, 200.0) {
+                brain::set_most(most + 1);
+            }
+        });
         ui.add_space(8.0);
         name(ui, t!("brain_view.private"), t!("brain_view.private_about"));
         ui.add_space(4.0);
@@ -1058,6 +1063,20 @@ impl TesterApp {
             brain::set_private(words.map(str::to_string).collect());
         } else if line.has_focus() {
             self.desk.private = Some(text);
+        }
+        ui.add_space(8.0);
+        name(ui, t!("brain_view.words"), t!("brain_view.words_about"));
+        ui.add_space(4.0);
+        if let Ok(mut config) = self.controller.config.lock() {
+            let line = field(
+                ui,
+                &mut config.dictation_words,
+                t!("brain_view.words_hint"),
+                wide,
+            );
+            if line.lost_focus() && self.demo.is_none() {
+                config.save();
+            }
         }
         ui.add_space(8.0);
         name(ui, t!("brain_view.always"), t!("brain_view.always_about"));

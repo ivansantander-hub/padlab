@@ -68,12 +68,19 @@ impl TesterApp {
                     });
             });
         });
-        let how_h = 290.0;
+        // The figures keep their place; the settings scroll in what is left.
+        let sum_h = 140.0;
+        let how_h = rest - sum_h - GUTTER;
         let how = column(1.0, 0.0, how_h);
         place(ui, how, |ui| {
-            widgets::card(ui, how.size(), "", |ui| self.brain_settings(ui));
+            widgets::card(ui, how.size(), "", |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("how")
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.brain_settings(ui));
+            });
         });
-        let sum = column(1.0, how_h + GUTTER, rest - how_h - GUTTER);
+        let sum = column(1.0, how_h + GUTTER, sum_h);
         place(ui, sum, |ui| {
             widgets::card(ui, sum.size(), t!("voice_view.measures"), measures);
         });
