@@ -463,7 +463,7 @@ pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, St
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn open_session(_: &crate::sessions::Job, _: &str) -> Result<i32, String> {
+pub fn open_session(_: &crate::sessions::Job) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
 }
 
