@@ -145,6 +145,7 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "conversation",
     "orders",
     "typing",
+    "spaces",
     "voice_view",
     "brain",
     "brain_view",

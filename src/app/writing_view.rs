@@ -83,6 +83,8 @@ fn name(aim: &Aim, board: &Board) -> String {
             Purpose::Watch => t!("typing.to_watch"),
             Purpose::Agent(None) => t!("typing.to_brain"),
             Purpose::Agent(Some(_)) => t!("typing.to_agent"),
+            Purpose::NewSpace(_) => t!("spaces.write_name"),
+            Purpose::NameSpace(_) => t!("typing.to_rename"),
             Purpose::After("/rename", _) => t!("typing.to_rename"),
             Purpose::After("/btw", _) => t!("typing.to_aside"),
             Purpose::After(..) => t!("typing.to_task"),

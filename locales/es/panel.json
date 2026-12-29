@@ -32,5 +32,7 @@
   "sample_task_when": "Every day at 7:03 AM",
   "sample_aside": "¿Qué diferencia hay entre una sesión y un token?",
   "voice_needs_claude": "La voz necesita Claude Code instalado.",
-  "sample_written": "Agrega una prueba con el carrito vacío.\nY si todo pasa, abre el pull request."
+  "sample_written": "Agrega una prueba con el carrito vacío.\nY si todo pasa, abre el pull request.",
+  "sample_games": "Juegos",
+  "sample_videos": "Videos"
 }

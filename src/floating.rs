@@ -113,6 +113,8 @@ pub enum Spot {
     Tab(View),
     /// «All» first, then each account.
     Account(usize),
+    /// The list of spaces, to change them.
+    Spaces,
     /// Where it is written with the keyboard.
     Typing,
 }

@@ -1,5 +1,6 @@
 {
   "main_account": "Main",
   "not_started": "Could not start the agent: {error}",
-  "not_closed": "Could not close “{name}”"
+  "not_closed": "Could not close “{name}”",
+  "not_trusted": "Claude Code does not trust this folder with that account yet: open `claude` there once and accept it"
 }

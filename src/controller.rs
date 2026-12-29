@@ -934,6 +934,97 @@ fn see_it_start(status: &Arc<Mutex<Status>>, start: &crate::agents::Start, id: S
     }
 }
 
+/// This account has not used this folder: Claude asks whether to trust it, and you answer in the
+/// panel. Returns whether you did.
+fn ask_trust(status: &Arc<Mutex<Status>>, start: &crate::agents::Start) -> bool {
+    let place = crate::talk::Place {
+        command: crate::agents::prompt_in(&start.config, &start.folder),
+        size: crate::menu::SIZE,
+        write_only: true,
+        before: String::new(),
+        first: crate::talk::First::Listen,
+        back: None,
+    };
+    let Some(menu) = crate::talk::question(&place, None).ok().flatten() else {
+        return false;
+    };
+    let shown = with_panel(status, |p| p.ask_trust(menu.clone()));
+    let end = Instant::now() + ASIDE;
+    while shown == Some(true) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(100));
+        if menu.view().closed {
+            return with_panel(status, |p| p.starting) == Some(true);
+        }
+        if with_panel(status, |p| p.menu.is_some() && p.starting) != Some(true) {
+            break;
+        }
+    }
+    false
+}
+
+/// Saves what is chosen now: what is asked last may be saved first.
+fn save_choices(status: &Mutex<Status>, asked: crate::folders::Choices) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    let now = with_panel(status, |p| p.choices.clone());
+    now.unwrap_or(asked).save();
+}
+
+/// Takes a conversation to another account: it is closed, copied there and archived here.
+fn move_chat(
+    status: &Arc<Mutex<Status>>,
+    moving: &crate::panel::Moving,
+    space: &crate::spaces::Space,
+) {
+    let open = status.lock().ok();
+    let open = open.and_then(|s| s.board.get(&moving.id).cloned());
+    let take = || {
+        if let Some(session) = &open {
+            crate::agents::close(session)?;
+        }
+        let file = moving.file.clone();
+        let file = file.or_else(|| crate::history::find(&moving.config, &moving.id));
+        let file = file.ok_or_else(|| t!("spaces.not_found").to_string())?;
+        crate::spaces::copy(&file, &moving.folder, &space.config)
+    };
+    let taken = take();
+    if taken.is_ok() {
+        let configs = with_panel(status, |p| p.configs()).unwrap_or_default();
+        let past = crate::history::list(&configs);
+        let known: Vec<_> = past.iter().map(|p| p.folder.clone()).collect();
+        let known: Vec<_> = known.into_iter().filter(|f| f.is_dir()).collect();
+        let shown = with_panel(status, |p| {
+            p.set_past(past, |f| known.iter().any(|k| k == f));
+            p.moved(moving, space);
+        });
+        if shown.is_none() {
+            // The panel was closed meanwhile.
+            let mut choices = crate::folders::Choices::load();
+            choices.move_to(&moving.id, &moving.config, space);
+            choices.save();
+        }
+    }
+    report(status, |s| {
+        if let Some(panel) = s.panel.as_mut() {
+            panel.sending = false;
+        }
+        s.error = taken.err();
+    });
+    sync_sessions(status);
+}
+
+/// Opens Claude Code with a new account's folder, where it asks to sign in.
+fn sign_in(config: &Path) -> Result<(), String> {
+    let error = |e: std::io::Error| t!("spaces.not_made", error = e);
+    std::fs::create_dir_all(config.join("projects")).map_err(error)?;
+    // So its conversations show up too, as the ones of the other accounts.
+    if crate::claude_hooks::status().0 > 0 {
+        crate::claude_hooks::install()?;
+    }
+    let command = crate::agents::command(config, "");
+    crate::switcher::open_terminal(command.trim()).map(|_| ())
+}
+
 /// How long a menu stays open with the panel aside: enough to sign in somewhere.
 const ASIDE: Duration = Duration::from_secs(15 * 60);
 
@@ -985,6 +1076,9 @@ fn open_panel(status: &Mutex<Status>, brain: bool, orders: bool) {
         s.error = None;
         let now = Instant::now();
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
+        let owners = panel.accounts.iter().map(|a| a.config.clone());
+        let owners = owners.filter_map(|c| Some((c.clone(), crate::spaces::owner(&c)?)));
+        panel.owners = owners.collect();
         panel.tv = crate::tv::is_on();
         panel.brain = brain;
         panel.orders = orders;
@@ -1010,12 +1104,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
     report(&status, |s| s.error = None);
     thread::spawn(move || match task {
         Task::History => {
-            let configs = with_panel(&status, |p| {
-                p.accounts
-                    .iter()
-                    .map(|a| a.config.clone())
-                    .collect::<Vec<_>>()
-            });
+            let configs = with_panel(&status, |p| p.configs());
             let past = crate::history::list(&configs.unwrap_or_default());
             // Looked up without holding the panel: a disk may take its time.
             let mut known: Vec<_> = past.iter().map(|p| p.folder.clone()).collect();
@@ -1066,9 +1155,30 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 p.set_names(&path, names.unwrap_or_default(), &focus);
             });
         }
-        Task::Save(choices) => choices.save(),
+        Task::Save(choices) => save_choices(&status, choices),
+        Task::Move(moving, space) => move_chat(&status, &moving, &space),
+        Task::SignIn(config) => {
+            if let Err(error) = sign_in(&config) {
+                report(&status, |s| s.error = Some(error));
+            }
+        }
         Task::Start(start, prompt) => {
-            let started = start.run(&prompt);
+            let choices = with_panel(&status, |p| p.choices.clone());
+            let choices = choices.unwrap_or_else(crate::folders::Choices::load);
+            let foreign = start
+                .resume
+                .as_ref()
+                .filter(|id| choices.is_foreign(id, &start.config));
+            let mut started = start.run(&prompt, foreign.is_some());
+            if started == Err(t!("agents.not_trusted").into()) && ask_trust(&status, &start) {
+                started = start.run(&prompt, foreign.is_some());
+            }
+            // The new one takes its place in the list.
+            if let (Some(id), Ok(_)) = (foreign, &started)
+                && let Some(file) = crate::history::find(&start.config, id)
+            {
+                let _ = crate::history::put_aside(&file, true);
+            }
             let id = started.as_ref().ok().cloned();
             report(&status, |s| {
                 let Some(panel) = s.panel.as_mut() else {
@@ -1110,9 +1220,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
             sync_sessions(&status);
         }
         Task::Commands(config, folder) => {
-            let configs = with_panel(&status, |p| {
-                p.accounts.iter().map(|a| a.config.clone()).collect()
-            });
+            let configs = with_panel(&status, |p| p.configs());
             let configs: Vec<_> = configs.unwrap_or_default();
             let commands = crate::commands::load(&config, &folder, &configs);
             report(&status, |s| match commands {
@@ -1385,9 +1493,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 .into_iter()
                 .filter_map(find)
                 .collect();
-            let configs = with_panel(&status, |p| {
-                p.accounts.iter().map(|a| a.config.clone()).collect()
-            });
+            let configs = with_panel(&status, |p| p.configs());
             let configs: Vec<PathBuf> = configs.unwrap_or_default();
             let list = crate::schedule::list(&open, &configs, crate::sessions::unix_ms());
             with_panel(&status, |p| p.scheduled = Some(list));
@@ -1395,9 +1501,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
         Task::Tv(command) => crate::tv::run(command),
         Task::Brain(command) => command.run(),
         Task::Search(words) => {
-            let configs = with_panel(&status, |p| {
-                p.accounts.iter().map(|a| a.config.clone()).collect()
-            });
+            let configs = with_panel(&status, |p| p.configs());
             let configs: Vec<PathBuf> = configs.unwrap_or_default();
             let found = crate::search::find(&configs, &words);
             with_panel(&status, |p| p.set_found(&words, found));
@@ -3946,6 +4050,124 @@ mod tests {
         wait("its conversation shows up", &|p| {
             p.chat.is_some() && !p.starting
         });
+    }
+
+    /// Goes to another account, goes on there, and comes back, where Claude asks about the folder.
+    #[test]
+    #[ignore = "needs two accounts, PADLAB_TEST_FROM and _TO, and a folder only the second trusts"]
+    fn a_real_conversation_changes_account() {
+        use crate::history::Line;
+        use crate::panel::{Moving, Task};
+        use crate::sessions::State;
+        use crate::spaces::Space;
+
+        let var = |name: &str| std::path::PathBuf::from(std::env::var(name).unwrap_or_default());
+        let folder = var("PADLAB_TEST_FOLDER");
+        let space = |config: &str| Space {
+            id: config.into(),
+            name: config.into(),
+            icon: "star".into(),
+            config: var(config),
+        };
+        let (from, to) = (space("PADLAB_TEST_FROM"), space("PADLAB_TEST_TO"));
+        let ask = "-p --output-format json 'Remember the word BANANA. Say only: ONE' < /dev/null";
+        let ask = crate::agents::command(&from.config, ask);
+        let mut shell = crate::agents::shell(&ask);
+        let out = shell.current_dir(&folder).output().expect("claude runs");
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let first = out.split("\"session_id\":\"").nth(1).expect("a session");
+        let first: String = first.chars().take_while(|c| *c != '"').collect();
+        println!("made {first}");
+        // The list leaves out the ones no person started.
+        let file = crate::history::find(&from.config, &first).expect("its file");
+        let text = std::fs::read_to_string(&file).expect("its text");
+        std::fs::write(&file, text.replace("sdk-cli", "cli")).expect("written");
+
+        let status = Arc::new(Mutex::new(Status::default()));
+        open_panel(&status, false, true);
+        // What the user has is not touched: nothing here saves it.
+        with_panel(&status, |p| {
+            p.choices.spaces = vec![from.clone(), to.clone()];
+            p.spaces = Arc::new(p.choices.spaces(&[]));
+        });
+        let wait = |what: &str, ready: &dyn Fn(&Status) -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            loop {
+                sync_sessions(&status);
+                read_chat(&status);
+                if status.lock().is_ok_and(|s| ready(&s)) {
+                    break println!("{what}");
+                }
+                let error = status.lock().ok().and_then(|s| s.error.clone());
+                assert!(error.is_none(), "{what}: {error:?}");
+                assert!(Instant::now() < end, "timed out: {what}");
+                thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let chat = |s: &Status| s.panel.clone().unwrap_or_default().chat.unwrap_or_default();
+        let go = |id: &str, from: &Space, to: &Space| {
+            let file = crate::history::find(&from.config, id).expect("its file");
+            let past = crate::history::Past {
+                id: id.into(),
+                config: from.config.clone(),
+                file: file.clone(),
+                folder: folder.clone(),
+                title: String::new(),
+                you: String::new(),
+                claude: String::new(),
+                at: 0,
+                away: None,
+            };
+            with_panel(&status, |p| {
+                let mut chat = crate::panel::Chat::default();
+                chat.id = id.into();
+                chat.past = Some(past.clone());
+                p.chat = Some(chat);
+            });
+            run_task(&status, Task::Move(Moving::from(&past), to.clone()));
+            wait("moved", &|s| {
+                let past = chat(s).past;
+                past.is_some_and(|p| p.config == to.config && p.id == id && p.away.is_none())
+            });
+            assert!(file.is_file(), "it stays where it was, too");
+        };
+        let go_on = |config: &Path, id: &str| {
+            let start = crate::agents::Start {
+                config: config.into(),
+                folder: folder.clone(),
+                resume: Some(id.into()),
+            };
+            with_panel(&status, |p| (p.starting, p.chat) = (true, None));
+            let ask = "Which word did I ask you to remember? Say only that word";
+            run_task(&status, Task::Start(start, ask.into()));
+        };
+        go(&first, &from, &to);
+        go_on(&to.config, &first);
+        wait("goes on there", &|s| {
+            let chat = chat(s);
+            let state = s.board.get(&chat.id).map(crate::sessions::Session::state);
+            let lines = chat.page.map(|p| p.lines.clone()).unwrap_or_default();
+            let said = |l: &Line| matches!(l, Line::Claude(t) if t.contains("BANANA"));
+            state.is_some_and(|s| s != State::Working) && lines.iter().any(said)
+        });
+        let second = with_panel(&status, |p| p.chat.clone().unwrap_or_default().id);
+        let second = second.unwrap_or_default();
+        println!("made {second}");
+        assert_ne!(first, second, "it goes on as a new one");
+        go(&second, &to, &from);
+        go_on(&from.config, &second);
+        wait("asks whether to trust the folder", &|s| {
+            let menu = s.panel.clone().unwrap_or_default().menu;
+            let rows = menu.map(|m| m.view().rows).unwrap_or_default();
+            let mut texts = rows.iter().flatten().map(|p| p.text.to_lowercase());
+            texts.any(|t| t.contains("trust"))
+        });
+        // Left unanswered: that is for the user.
+        with_panel(&status, |p| {
+            p.forget_started();
+            p.menu = None;
+        });
+        thread::sleep(Duration::from_millis(500));
     }
 
     #[test]

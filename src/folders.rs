@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{Account, file_name};
 use crate::history::Past;
+use crate::spaces::{Space, Spaces};
 
 /// What you chose, saved in `claude.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,10 +17,20 @@ pub struct Choices {
     pub added: Vec<PathBuf>,
     /// Folders taken off the list.
     pub removed: Vec<PathBuf>,
-    /// The account of a folder (its configuration's folder name), when you changed it.
+    /// The space of what starts in a folder, when you changed it. It was its account, by its
+    /// configuration's folder name, which is still the id of the first space of each one.
     pub accounts: BTreeMap<PathBuf, String>,
     /// What to call each account, by its configuration's folder name.
     pub names: BTreeMap<String, String>,
+    /// The spaces, once you changed something about them.
+    pub spaces: Vec<Space>,
+    /// The space of a conversation you moved, or started in one, by the start of its id.
+    pub chats: BTreeMap<String, String>,
+    /// Accounts left without a space: what they have is not listed.
+    pub hidden: Vec<String>,
+    /// The account that conversations you took to another one were started with: in any other,
+    /// Claude Code goes on with them as new ones.
+    pub started: BTreeMap<String, PathBuf>,
 }
 
 fn file() -> Option<PathBuf> {
@@ -56,17 +66,16 @@ impl Choices {
         self.removed.push(folder.to_path_buf());
     }
 
-    pub fn set_account(&mut self, folder: &Path, account: &Account) {
-        let name = file_name(&account.config);
-        self.accounts.insert(folder.to_path_buf(), name);
+    pub fn set_space(&mut self, folder: &Path, space: &Space) {
+        self.accounts.insert(folder.to_path_buf(), space.id.clone());
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
     pub path: PathBuf,
-    /// Its account: the last one used there, or the one you chose.
-    pub account: usize,
+    /// Its space: the last one used there, or the one you chose.
+    pub space: usize,
     /// Nobody has used Claude in it yet, that we know.
     pub fresh: bool,
 }
@@ -76,7 +85,7 @@ pub struct Folder {
 pub fn list(
     past: &[Past],
     choices: &Choices,
-    accounts: &[Account],
+    spaces: &Spaces,
     exists: impl Fn(&Path) -> bool,
 ) -> Vec<Folder> {
     let used = past.iter().map(|p| p.folder.as_path());
@@ -87,18 +96,11 @@ pub fn list(
             continue;
         }
         let last = past.iter().find(|p| p.folder == path);
-        let chosen = choices
-            .accounts
-            .get(path)
-            .and_then(|name| accounts.iter().position(|a| file_name(&a.config) == *name));
-        let account = chosen.or_else(|| {
-            accounts
-                .iter()
-                .position(|a| Some(&a.config) == last.map(|p| &p.config))
-        });
+        let chosen = choices.accounts.get(path).and_then(|id| spaces.at(id));
+        let space = chosen.or_else(|| last.and_then(|p| spaces.of(&p.id, &p.config)));
         list.push(Folder {
             path: path.to_path_buf(),
-            account: account.unwrap_or(0),
+            space: space.unwrap_or(0),
             fresh: last.is_none() && chosen.is_none(),
         });
     }
@@ -132,6 +134,8 @@ pub fn home() -> PathBuf {
 mod tests {
     use super::*;
 
+    use crate::agents::{Account, file_name};
+
     fn past(folder: &str, config: &str) -> Past {
         Past {
             id: folder.into(),
@@ -162,16 +166,19 @@ mod tests {
         ];
         let mut choices = Choices::default();
         let show = |choices: &Choices| -> Vec<(String, usize, bool)> {
-            list(&past, choices, &accounts, |p| !p.ends_with("deleted"))
-                .into_iter()
-                .map(|f| (file_name(&f.path), f.account, f.fresh))
-                .collect()
+            list(&past, choices, &choices.spaces(&accounts), |p| {
+                !p.ends_with("deleted")
+            })
+            .into_iter()
+            .map(|f| (file_name(&f.path), f.space, f.fresh))
+            .collect()
         };
         assert_eq!(
             show(&choices),
             [("shop".into(), 1, false), ("api".into(), 0, false)]
         );
-        choices.set_account(Path::new("/w/api"), &accounts[1]);
+        let home = choices.spaces(&accounts).list[1].clone();
+        choices.set_space(Path::new("/w/api"), &home);
         choices.remove(Path::new("/w/shop"));
         choices.add(Path::new("/w/new"));
         assert_eq!(

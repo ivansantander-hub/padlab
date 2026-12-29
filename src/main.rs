@@ -48,6 +48,7 @@ mod schedule;
 mod search;
 mod sessions;
 mod shot;
+mod spaces;
 mod standin;
 mod status;
 mod steps;
@@ -221,14 +222,16 @@ fn main() -> ExitCode {
         // The past conversations the panel lists, of every account.
         Some("history") => {
             let choices = folders::Choices::load();
-            let accounts = agents::accounts(&choices.names);
-            let configs: Vec<_> = accounts.iter().map(|a| a.config.clone()).collect();
+            let spaces = choices.spaces(&agents::accounts(&choices.names));
+            let mut configs: Vec<_> = spaces.list.iter().map(|s| s.config.clone()).collect();
+            configs.sort();
+            configs.dedup();
             for past in history::list(&configs) {
-                let account = accounts.iter().find(|a| a.config == past.config);
+                let space = spaces.of(&past.id, &past.config);
                 println!(
                     "{}  {:<10} {:<10} {} · {}",
                     past.id,
-                    account.map_or("-", |a| a.name.as_str()),
+                    space.map_or("-", |at| spaces.list[at].name.as_str()),
                     match past.away {
                         Some(history::Away::Archived) => t!("panel_view.archived"),
                         Some(history::Away::Removed) => t!("panel_view.removed"),

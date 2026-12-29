@@ -273,6 +273,8 @@ fn draw(ui: &mut egui::Ui, dock: Dock, screen: &Screen, board: &Board, error: Op
         );
     } else if let Some(menu) = menu {
         draw_menu(&painter, list, &menu.view());
+    } else if screen.sheet.is_some() {
+        draw_sheet(ui, &painter, list, screen);
     } else {
         match screen.view {
             View::Open if screen.list.order.is_empty() => {
@@ -416,7 +418,8 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
             (None, None) => Default::default(),
         };
         let state = session.map(|s| state_name(s.state()));
-        let edge = account_tag(painter, right, screen, &chat.config, state);
+        let space = screen.spaces.of(&chat.id, &chat.config);
+        let edge = space_tag(painter, right, screen, space, state);
         let name = title(&elide(&name, 36));
         let room = ((edge - name.max.x - 24.0) / 7.2).max(0.0) as usize;
         if room > 6 {
@@ -494,8 +497,8 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
         super::brain_view::header(painter, right);
     } else if screen.view == View::Tv {
         super::tv_view::header(painter, right);
-    } else if screen.many_accounts() {
-        filters(painter, right, screen, board);
+    } else if screen.many_spaces() {
+        filters(painter, x + 12.0, right, screen, board);
     } else if screen.view == View::Open {
         let waiting = match board.waiting() {
             0 => t!("panel_view.nothing_waiting").to_string(),
@@ -511,28 +514,66 @@ fn draw_header(painter: &Painter, header: Rect, screen: &Screen, board: &Board) 
     }
 }
 
-/// The accounts, «all» first, each with how many of its sessions wait for you.
-fn filters(painter: &Painter, right: Pos2, screen: &Screen, board: &Board) {
-    let waiting = |config: &std::path::Path| {
-        let of = |s: &&Session| s.config == config && s.state() == State::Waiting;
-        board.sessions.iter().filter(of).count()
-    };
-    let mut chips = vec![(t!("panel_view.all_accounts").to_string(), 0, None)];
-    for (i, account) in screen.accounts.iter().enumerate() {
-        chips.push((elide(&account.name, 14), waiting(&account.config), Some(i)));
+/// The spaces, «all» first, each with how many of its sessions wait for you. When they do not fit
+/// after `left`, only the chosen one, between arrows. The last one opens their list.
+fn filters(painter: &Painter, left: f32, right: Pos2, screen: &Screen, board: &Board) {
+    let list = &screen.spaces;
+    let mut waiting = vec![0; list.list.len()];
+    for s in &board.sessions {
+        if s.state() == State::Waiting
+            && let Some(at) = list.of(&s.id, &s.config)
+        {
+            waiting[at] += 1;
+        }
     }
-    let mut x = right.x;
-    for (name, count, which) in chips.into_iter().rev() {
+    let chip = |which: Option<usize>| {
         let on = screen.filter == which;
+        let name = which.map_or_else(
+            || t!("panel_view.all_accounts").to_string(),
+            |i| elide(&list.list[i].name, 14),
+        );
         let color = if on { TEXT } else { MUTED };
         let galley = painter.layout_no_wrap(name, theme::semibold(13.0), color);
+        let count = which.map_or(0, |i| waiting[i]);
         let badge = if count > 0 { 22.0 } else { 0.0 };
         let width = galley.size().x + 20.0 + badge;
+        (which, galley, color, count, width)
+    };
+    let mut chips = vec![chip(None)];
+    chips.extend((0..list.list.len()).map(|i| chip(Some(i))));
+    let edge = right.x - 30.0;
+    let all: f32 = chips.iter().map(|c| c.4 + 2.0).sum();
+    let fits = edge - all >= left;
+    let manage = Rect::from_center_size(Pos2::new(right.x - 12.0, right.y), Vec2::splat(26.0));
+    floating::spot(painter, manage, Spot::Spaces);
+    if !symbol(painter, "square.grid.2x2", manage.center(), 13.0, MUTED) {
+        for (x, y) in [(-3.5, -3.5), (3.5, -3.5), (-3.5, 3.5), (3.5, 3.5)] {
+            let dot = Rect::from_center_size(manage.center() + Vec2::new(x, y), Vec2::splat(5.0));
+            painter.rect_filled(dot, CornerRadius::same(1), MUTED);
+        }
+    }
+    let mut x = edge;
+    if !fits {
+        let last = list.list.len();
+        let now = screen.filter.map_or(0, |i| i + 1);
+        chips.retain(|c| c.0 == screen.filter);
+        let next = Rect::from_min_size(Pos2::new(x - 18.0, right.y - 14.0), Vec2::new(18.0, 28.0));
+        let before = next.translate(Vec2::new(-22.0 - chips[0].4, 0.0));
+        for (place, name, to) in [(next, "›", now + 1), (before, "‹", now.wrapping_sub(1))] {
+            if to <= last {
+                floating::spot(painter, place, Spot::Account(to));
+                let font = theme::semibold(15.0);
+                painter.text(place.center(), Align2::CENTER_CENTER, name, font, MUTED);
+            }
+        }
+        x = next.min.x - 2.0;
+    }
+    for (which, galley, color, count, width) in chips.into_iter().rev() {
         let chip =
             Rect::from_min_size(Pos2::new(x - width, right.y - 14.0), Vec2::new(width, 28.0));
         let at = which.map_or(0, |i| i + 1);
         floating::spot(painter, chip, Spot::Account(at));
-        if on {
+        if screen.filter == which {
             painter.rect(
                 chip,
                 CornerRadius::same(9),
@@ -556,17 +597,18 @@ fn filters(painter: &Painter, right: Pos2, screen: &Screen, board: &Board) {
     }
 }
 
-/// The account's mark and name (when there are several) and a fact, ending at `right`. Returns
+/// The space's mark and name (when there are several) and a fact, ending at `right`. Returns
 /// where it starts.
-fn account_tag(
+fn space_tag(
     painter: &Painter,
     right: Pos2,
     screen: &Screen,
-    config: &std::path::Path,
+    space: Option<usize>,
     fact: Option<&str>,
 ) -> f32 {
-    let account = screen.account_of(config).filter(|_| screen.many_accounts());
-    let name = account.map(|i| screen.accounts[i].name.as_str());
+    let space = space.filter(|_| screen.many_spaces());
+    let space = space.and_then(|at| screen.spaces.list.get(at));
+    let name = space.map(|s| s.name.as_str());
     let text: Vec<&str> = name.into_iter().chain(fact).collect();
     let text = painter.text(
         right,
@@ -575,28 +617,27 @@ fn account_tag(
         theme::semibold(12.5),
         MUTED,
     );
-    let Some(account) = account else {
+    let Some(space) = space else {
         return text.min.x;
     };
     let center = Pos2::new(text.min.x - 13.0, right.y);
-    account_mark(painter, center, account);
+    space_mark(painter, center, &space.icon);
     center.x - 7.0
 }
 
-/// A briefcase for the main account and a house for the others.
-fn account_mark(painter: &Painter, center: Pos2, account: usize) {
-    let name = if account == 0 { "briefcase" } else { "house" };
+/// A space's mark. Without the system's symbols, a briefcase, a house or a card.
+fn space_mark(painter: &Painter, center: Pos2, name: &str) {
     if symbol(painter, name, center, 12.0, MUTED) {
         return;
     }
     let line = Stroke::new(1.4_f32, MUTED);
     let at = |x: f32, y: f32| center + Vec2::new(x, y);
-    if account == 0 {
+    if name == "briefcase" {
         let body = Rect::from_min_max(at(-6.0, -2.5), at(6.0, 5.0));
         painter.rect_stroke(body, CornerRadius::same(2), line, StrokeKind::Middle);
         let handle = [at(-2.5, -2.5), at(-2.5, -5.0), at(2.5, -5.0), at(2.5, -2.5)];
         painter.add(Shape::line(handle.to_vec(), line));
-    } else {
+    } else if name == "house" {
         let house = [
             at(-6.0, -0.5),
             at(0.0, -5.5),
@@ -607,6 +648,9 @@ fn account_mark(painter: &Painter, center: Pos2, account: usize) {
             at(-4.2, -0.5),
         ];
         painter.add(Shape::closed_line(house.to_vec(), line));
+    } else {
+        let card = Rect::from_center_size(center, Vec2::new(12.0, 9.0));
+        painter.rect_stroke(card, CornerRadius::same(2), line, StrokeKind::Middle);
     }
 }
 
@@ -769,9 +813,8 @@ fn draw_history(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen, b
                 painter.multiply_opacity(0.6);
             }
             let painter = &painter;
-            title_row(
-                painter, row, 14.0, screen, &title, &folder, &p.config, &since,
-            );
+            let space = screen.space_of(p);
+            title_row(painter, row, 14.0, screen, &title, &folder, space, &since);
             let mut at = Pos2::new(row.min.x + 14.0, row.min.y + 36.0);
             if i == selected {
                 for block in &open {
@@ -795,7 +838,7 @@ fn title_row(
     screen: &Screen,
     title: &str,
     beside: &str,
-    config: &std::path::Path,
+    space: Option<usize>,
     fact: &str,
 ) {
     let y = row.min.y + 21.0;
@@ -807,7 +850,7 @@ fn title_row(
         TEXT,
     );
     let right = Pos2::new(row.max.x - 14.0, y);
-    let edge = account_tag(painter, right, screen, config, Some(fact));
+    let edge = space_tag(painter, right, screen, space, Some(fact));
     let room = ((edge - name.max.x - 24.0) / 7.2).max(0.0) as usize;
     if room > 6 {
         painter.text(
@@ -878,7 +921,7 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
         }
         None => vec![text(t!("panel_view.add_hint").into(), MUTED)],
     };
-    let chips = folder.is_some() && !screen.talks() && !closing && screen.many_accounts();
+    let chips = folder.is_some() && !screen.talks() && !closing && screen.many_spaces();
     let extra = stack_height(&open) + if chips { 44.0 } else { 0.0 };
     let heights: Vec<(f32, f32)> = (0..=screen.folders.len())
         .map(|i| (0.0, if i == at { SLIM + extra + 6.0 } else { SLIM }))
@@ -903,10 +946,8 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
                     theme::semibold(15.5),
                     TEXT,
                 );
-                if let Some(account) = screen.accounts.get(folder.account) {
-                    let right = Pos2::new(row.max.x - 14.0, mark.y);
-                    account_tag(painter, right, screen, &account.config, None);
-                }
+                let right = Pos2::new(row.max.x - 14.0, mark.y);
+                space_tag(painter, right, screen, Some(folder.space), None);
             } else {
                 let line = Stroke::new(1.8_f32, MUTED);
                 painter.line_segment([mark - Vec2::X * 6.0, mark + Vec2::X * 6.0], line);
@@ -925,10 +966,10 @@ fn draw_folders(ui: &egui::Ui, painter: &Painter, list: Rect, screen: &Screen) {
             let mut y = row.min.y + SLIM;
             if chips {
                 let mut x = row.min.x + INDENT;
-                for (which, account) in screen.accounts.iter().enumerate() {
-                    let on = folder.is_some_and(|f| f.account == which);
+                for (which, space) in screen.spaces.list.iter().enumerate() {
+                    let on = folder.is_some_and(|f| f.space == which);
                     let color = if on { Color32::WHITE } else { TEXT };
-                    let name = elide(&account.name, 24);
+                    let name = elide(&space.name, 24);
                     let galley = painter.layout_no_wrap(name, theme::semibold(13.5), color);
                     let size = Vec2::new(galley.size().x + 28.0, 34.0);
                     let chip = Rect::from_min_size(Pos2::new(x, y), size);
@@ -1158,12 +1199,16 @@ struct Row {
     note: String,
     /// Written as Claude's commands are.
     code: bool,
+    /// Its mark, at the left.
+    icon: Option<String>,
+    /// What it does needs its two lines, in focus.
+    warns: bool,
 }
 
 const SECTION: f32 = 28.0;
 const SHEET_TITLE: f32 = 38.0;
 
-fn sheet_title(kind: Kind) -> &'static str {
+fn sheet_title(screen: &Screen, kind: Kind) -> &str {
     match kind {
         Kind::Commands => t!("panel_view.sheet_commands"),
         Kind::Models => t!("panel_view.sheet_models"),
@@ -1175,6 +1220,10 @@ fn sheet_title(kind: Kind) -> &'static str {
         Kind::Efforts => t!("panel_view.option_effort"),
         Kind::Console => t!("panel_view.option_console"),
         Kind::Scheduled => t!("panel_view.option_scheduled"),
+        Kind::Space => screen.space().map_or("", |s| s.name.as_str()),
+        Kind::Spaces => t!("spaces.title"),
+        Kind::Accounts => t!("spaces.which_account"),
+        Kind::Move => t!("spaces.move_to"),
     }
 }
 
@@ -1241,6 +1290,11 @@ fn option_row(screen: &Screen, pick: Pick) -> (String, String) {
             t!("panel_view.option_pin"),
             t!("panel_view.pin_note").into(),
         ),
+        Pick::Move => {
+            let at = session.and_then(|s| screen.spaces.of(&s.id, &s.config));
+            let name = at.map(|at| screen.spaces.list[at].name.clone());
+            (t!("spaces.option_move"), name.unwrap_or_default())
+        }
         Pick::Scheduled => {
             let note = t!("panel_view.scheduled_note").to_string();
             (t!("panel_view.option_scheduled"), note)
@@ -1255,6 +1309,8 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
         title: title.into(),
         note: note.into(),
         code: false,
+        icon: None,
+        warns: false,
     };
     let Some(sheet) = screen.sheet else {
         return Vec::new();
@@ -1316,6 +1372,9 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
                     ..row(&title, &note)
                 });
             }
+        }
+        Kind::Spaces | Kind::Space | Kind::Accounts | Kind::Move => {
+            return space_rows(screen, sheet.kind);
         }
         Kind::Modes => rows.extend(Mode::ALL.iter().map(|m| row(m.name(), m.note()))),
         Kind::Efforts => rows.extend(EFFORTS.iter().map(|level| {
@@ -1416,11 +1475,96 @@ fn sheet_rows(screen: &Screen) -> Vec<Row> {
     rows
 }
 
+/// The rows of the lists about spaces.
+fn space_rows(screen: &Screen, kind: Kind) -> Vec<Row> {
+    let row = |icon: &str, title: &str, note: String| Row {
+        section: None,
+        title: title.into(),
+        note,
+        code: false,
+        icon: Some(icon.into()),
+        warns: false,
+    };
+    let spaces = &screen.spaces.list;
+    match kind {
+        Kind::Spaces => {
+            let known = spaces
+                .iter()
+                .map(|s| row(&s.icon, &s.name, screen.account_name(&s.config)));
+            let new = row("plus", t!("spaces.new"), t!("spaces.new_note").into());
+            known.chain([new]).collect()
+        }
+        Kind::Accounts => {
+            let known = screen.accounts.iter().map(|a| {
+                let used = spaces.iter().filter(|s| s.config == a.config);
+                let used: Vec<_> = used.map(|s| s.name.as_str()).collect();
+                let name = screen.account_name(&a.config);
+                row("person.crop.circle", &name, used.join(" · "))
+            });
+            let another = t!("spaces.another_note").to_string();
+            let another = row("plus", t!("spaces.another"), another);
+            known.chain([another]).collect()
+        }
+        Kind::Space => {
+            let Some(space) = screen.space() else {
+                return Vec::new();
+            };
+            let mut same = spaces
+                .iter()
+                .filter(|s| s.config == space.config && s.id != space.id);
+            let goes = same.next().map_or_else(
+                || t!("spaces.remove_last_note").to_string(),
+                |s| t!("spaces.remove_note", name = s.name),
+            );
+            vec![
+                row("pencil", t!("spaces.rename"), space.name.clone()),
+                row(
+                    &space.icon,
+                    t!("spaces.icon"),
+                    t!("spaces.icon_note").into(),
+                ),
+                Row {
+                    warns: true,
+                    ..row("trash", t!("spaces.remove"), goes)
+                },
+            ]
+        }
+        _ => {
+            let moving = screen.moving.as_ref();
+            let here = moving.and_then(|m| screen.spaces.of(&m.id, &m.config));
+            let from = moving.and_then(|m| screen.owner(&m.config));
+            let rows = spaces.iter().enumerate().map(|(i, s)| {
+                if Some(i) == here {
+                    return row(&s.icon, &s.name, t!("spaces.here").into());
+                }
+                if !screen.leaves_account(s) {
+                    return row(&s.icon, &s.name, t!("spaces.same_account").into());
+                }
+                let to = screen.account_name(&s.config);
+                let theirs = |o: Option<&crate::spaces::Owner>| o.is_some_and(|o| o.company);
+                let note = if theirs(screen.owner(&s.config)) {
+                    t!("spaces.to_company", account = to)
+                } else if theirs(from) {
+                    t!("spaces.from_company", account = to)
+                } else {
+                    t!("spaces.to_account", account = to)
+                };
+                Row {
+                    warns: true,
+                    ..row(&s.icon, &s.name, note)
+                }
+            });
+            rows.collect()
+        }
+    }
+}
+
 /// Commands are many, so only the one in focus says what it does.
 fn sheet_heights(rows: &[Row], at: usize) -> Vec<(f32, f32)> {
     let of = |(i, row): (usize, &Row)| {
         let above = if row.section.is_some() { SECTION } else { 0.0 };
         let height = match (row.code, i == at) {
+            (false, true) if row.warns => 74.0,
             (false, _) => 56.0,
             (true, _) if row.note.is_empty() => 36.0,
             (true, true) if row.note.chars().count() > 85 => 78.0,
@@ -1560,17 +1704,19 @@ fn terminal_color(color: vt100::Color) -> Option<Color32> {
 
 fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
     let Some(sheet) = screen.sheet else { return };
-    painter.line_segment(
-        [
-            Pos2::new(under.min.x + 8.0, under.min.y),
-            Pos2::new(under.max.x - 8.0, under.min.y),
-        ],
-        Stroke::new(1.0_f32, BORDER),
-    );
+    if screen.chat.is_some() {
+        painter.line_segment(
+            [
+                Pos2::new(under.min.x + 8.0, under.min.y),
+                Pos2::new(under.max.x - 8.0, under.min.y),
+            ],
+            Stroke::new(1.0_f32, BORDER),
+        );
+    }
     painter.text(
         Pos2::new(under.min.x + 14.0, under.min.y + 21.0),
         Align2::LEFT_CENTER,
-        sheet_title(sheet.kind),
+        sheet_title(screen, sheet.kind),
         theme::semibold(14.5),
         TEXT,
     );
@@ -1602,7 +1748,7 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
         false,
         |i, rect| {
             let row = &rows[i];
-            let x = rect.min.x + 14.0;
+            let mut x = rect.min.x + 14.0;
             // Held A fills the row until it runs.
             if let Some(since) = screen.firm.filter(|_| i == sheet.at) {
                 let part = Instant::now().duration_since(since).as_secs_f32() / HOLD.as_secs_f32();
@@ -1622,6 +1768,10 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
                     theme::semibold(12.5),
                     FAINT,
                 );
+            }
+            if let Some(icon) = &row.icon {
+                space_mark(painter, Pos2::new(x + 9.0, rect.min.y + 28.0), icon);
+                x += 32.0;
             }
             let font = if row.code {
                 theme::mono(14.5)
@@ -1645,9 +1795,10 @@ fn draw_sheet(ui: &egui::Ui, painter: &Painter, under: Rect, screen: &Screen) {
                     row.note.clone(),
                     theme::semibold(13.0),
                     MUTED,
-                    rect.width() - 28.0,
+                    rect.max.x - 14.0 - x,
                 );
-                job.wrap.max_rows = if row.code { 2 } else { 1 };
+                let whole = row.code || (row.warns && i == sheet.at);
+                job.wrap.max_rows = if whole { 2 } else { 1 };
                 let galley = painter.layout_job(job);
                 painter.galley(Pos2::new(x, rect.min.y + 32.0), galley, MUTED);
             }
@@ -1755,7 +1906,7 @@ fn head(painter: &Painter, row: Rect, screen: &Screen, session: &Session) {
         screen,
         &elide(&session.title(), 38),
         &beside,
-        &session.config,
+        screen.spaces.of(&session.id, &session.config),
         &facts.join(" · "),
     );
 }
@@ -1949,6 +2100,7 @@ fn voice_blocks(painter: &Painter, screen: &Screen, width: f32) -> Vec<Block> {
         Purpose::Watch => t!("panel_view.say_watch"),
         Purpose::Agent(None) => t!("panel_view.say_agent"),
         Purpose::Agent(Some(_)) => t!("panel_view.say_to_agent"),
+        Purpose::NewSpace(_) | Purpose::NameSpace(_) => t!("panel_view.say_name"),
         Purpose::After("/btw", _) => t!("panel_view.say_aside"),
         Purpose::After("/rename", _) => t!("panel_view.say_name"),
         Purpose::After(..) => t!("panel_view.say_task"),
@@ -2176,7 +2328,11 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             ];
         }
         if chat.past.is_some() {
-            return vec![("Y", AMBER, t!("panel_view.continue")), back];
+            return vec![
+                ("Y", AMBER, t!("panel_view.continue")),
+                ("LT+MENU", MUTED, t!("spaces.option_move")),
+                back,
+            ];
         }
         let session = board.get(&chat.id);
         items = session.map_or_else(Vec::new, |s| answers(s, &screen.list));
@@ -2229,15 +2385,19 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 items.push(("Y", AMBER, t!("panel_view.answer")));
                 items.push(("X", BLUE, t!("panel_view.close_agent")));
                 items.push(new);
-                items.push(("VIEW", MUTED, t!("panel_view.search")));
+                items.push(("LT+VIEW", MUTED, t!("spaces.title")));
             }
             items.push(("B", RED, t!("panel_view.close")));
         }
         View::History => {
+            let hides = screen.found.is_none() && screen.away(board) > 0;
             if !screen.shown_past(board).is_empty() {
                 items.push(("A", GREEN, t!("panel_view.read")));
                 items.push(("Y", AMBER, t!("panel_view.continue")));
-                items.push(("RB", MUTED, t!("panel_view.next_day")));
+                // There is not room for all of them.
+                if !hides {
+                    items.push(("RB", MUTED, t!("panel_view.next_day")));
+                }
             }
             let past = screen.shown_past(board);
             if let Some(past) = past.get(screen.past_selected) {
@@ -2246,9 +2406,10 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                     Some(_) => t!("panel_view.bring_back"),
                 };
                 items.push(("X", BLUE, label));
+                items.push(("LT+MENU", MUTED, t!("spaces.move_here")));
             }
-            items.push(("VIEW", MUTED, t!("panel_view.search")));
-            if screen.found.is_none() && screen.away(board) > 0 {
+            // The box says how to search.
+            if hides {
                 items.push(("LT+X", MUTED, t!("panel_view.hidden_ones")));
             }
             items.extend([new, back]);
@@ -2303,6 +2464,19 @@ fn sheet_buttons(screen: &Screen) -> Vec<(&'static str, Color32, &'static str)> 
                 None => t!("panel_view.see_steps"),
                 Some(choice) if choice.is_some_and(|c| c.firm) => t!("panel_view.hold_run"),
                 Some(_) => t!("panel_view.run"),
+            })
+        }
+        Kind::Spaces | Kind::Accounts => choose(t!("panel_view.choose")),
+        Kind::Space => match crate::panel::DEEDS.get(sheet.at) {
+            Some(crate::panel::Deed::Remove) => choose(t!("spaces.hold_remove")),
+            _ => choose(t!("panel_view.change")),
+        },
+        Kind::Move => {
+            let space = screen.spaces.list.get(sheet.at);
+            choose(if space.is_some_and(|s| screen.leaves_account(s)) {
+                t!("spaces.hold_move")
+            } else {
+                t!("spaces.move_here")
             })
         }
         Kind::Shots => choose(t!("panel_view.capture")),

@@ -2,10 +2,13 @@
 //! conversations, a new agent and its folder, and the conversation of any of them. It decides
 //! what each button does; `app::panel_view` draws it and the controller runs its tasks.
 
+mod spaces;
 mod writing;
 
+pub use spaces::{DEEDS, Deed, Moving};
 pub use writing::Aim;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +27,7 @@ use crate::schedule::Scheduled;
 use crate::search::Found;
 use crate::sessions::{Board, HOLD, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
+use crate::spaces::{Owner, Space, Spaces};
 use crate::status::{Checks, EFFORTS, Mode, Pull, Status};
 use crate::talk::{Back, First, Phase, Place, Talk, Way};
 use crate::tv::remote::Remote;
@@ -84,6 +88,10 @@ pub struct Keys<'a> {
 pub enum Task {
     /// Something for the Mac, written instead of said with X, and whether Claude may help.
     Order(String, bool),
+    /// Take a conversation to another account's space.
+    Move(Moving, Space),
+    /// Sign in with a new account, in its folder, for a new space.
+    SignIn(PathBuf),
     /// Read the past conversations, and with them the folders.
     History,
     /// Show what this session asks, when it did not come as a request.
@@ -204,6 +212,14 @@ pub enum Kind {
     Efforts,
     Console,
     Scheduled,
+    /// The spaces, to change them.
+    Spaces,
+    /// What to do with one.
+    Space,
+    /// The account of a new one.
+    Accounts,
+    /// Where a conversation goes.
+    Move,
 }
 
 /// What can be done with a conversation.
@@ -221,6 +237,7 @@ pub enum Pick {
     Fork,
     Rename,
     Pin,
+    Move,
     Scheduled,
 }
 
@@ -240,6 +257,10 @@ pub enum Purpose {
     Agent(Option<u64>),
     /// It goes after this command, in this session.
     After(&'static str, String),
+    /// The name of a new space, with this account or with another one to sign in with.
+    NewSpace(Option<PathBuf>),
+    /// Another name for this one.
+    NameSpace(String),
 }
 
 /// What is read over the conversation, when it is not a file.
@@ -599,8 +620,19 @@ pub struct Screen {
     pub view: View,
     /// The open sessions.
     pub list: Panel,
+    /// Where the conversations are listed.
+    pub spaces: Arc<Spaces>,
+    /// The Claude accounts of this computer.
     pub accounts: Vec<Account>,
-    /// Only what belongs to this account.
+    /// The space being changed.
+    space: String,
+    /// Where the agent that is starting goes.
+    pub starts_in: Option<Space>,
+    /// The conversation to move.
+    pub moving: Option<Moving>,
+    /// Who each account belongs to, for the ones that signed in.
+    pub owners: BTreeMap<PathBuf, Owner>,
+    /// Only what is in this space.
     pub filter: Option<usize>,
     pub chat: Option<Chat>,
     pub voice: Option<Voice>,
@@ -697,6 +729,7 @@ impl Screen {
     pub fn open(board: &Board, accounts: Vec<Account>, choices: Choices, now: Instant) -> Screen {
         Screen {
             list: Panel::open(board, None, now),
+            spaces: Arc::new(choices.spaces(&accounts)),
             accounts,
             choices,
             ..Screen::default()
@@ -707,27 +740,11 @@ impl Screen {
         std::mem::take(&mut self.tasks)
     }
 
-    /// Several accounts: say whose each thing is.
-    pub fn many_accounts(&self) -> bool {
-        self.accounts.len() > 1
-    }
-
-    pub fn account_of(&self, config: &Path) -> Option<usize> {
-        self.accounts.iter().position(|a| a.config == config)
-    }
-
-    fn config(&self) -> Option<&PathBuf> {
-        Some(&self.accounts.get(self.filter?)?.config)
-    }
-
     /// The past conversations to show: of the chosen account, without the ones that are open.
     pub fn shown_past(&self, board: &Board) -> Vec<&Past> {
         if let Some(found) = &self.found {
-            let config = self.config();
             let list = found.list.iter().flatten();
-            return list
-                .filter(|p| config.is_none_or(|c| *c == p.config))
-                .collect();
+            return list.filter(|p| self.shows(self.space_of(p))).collect();
         }
         let mut list = self.all_past(board);
         list.retain(|p| self.with_away || p.away.is_none());
@@ -741,9 +758,8 @@ impl Screen {
     }
 
     fn all_past(&self, board: &Board) -> Vec<&Past> {
-        let config = self.config();
         let list = self.past.iter().flatten();
-        list.filter(|p| config.is_none_or(|c| *c == p.config) && board.get(&p.id).is_none())
+        list.filter(|p| self.shows(self.space_of(p)) && board.get(&p.id).is_none())
             .filter(|p| !crate::folders::temporary(&p.folder))
             .collect()
     }
@@ -758,7 +774,8 @@ impl Screen {
                 let id = session.id.clone();
                 self.started = None;
                 self.starting = false;
-                if self.config().is_some_and(|c| *c != session.config) {
+                self.settle(&id, &session.config);
+                if !self.shows(self.spaces.of(&id, &session.config)) {
                     self.set_filter(None, board, now);
                 }
                 self.view = View::Open;
@@ -774,8 +791,10 @@ impl Screen {
                 .iter()
                 .find(|s| s.job.as_ref().map(|j| &j.id) == chat.job.as_ref())
         {
-            let id = next.id.clone();
-            self.list = Panel::open(board, self.config().cloned(), now);
+            let (id, from) = (next.id.clone(), chat.id.clone());
+            self.choices.put_beside(&id, &from);
+            self.save_spaces();
+            self.list = Panel::open(board, self.only(), now);
             self.show(&id, board, now);
         }
         // It ended elsewhere.
@@ -788,7 +807,7 @@ impl Screen {
         if self.reorder && self.chat.is_none() {
             self.reorder = false;
             let at = self.list.order.get(self.list.selected).cloned();
-            self.list = Panel::open(board, self.config().cloned(), now);
+            self.list = Panel::open(board, self.only(), now);
             let at = at.and_then(|id| self.list.order.iter().position(|o| *o == id));
             self.list.selected = at.unwrap_or(0);
             self.list.refresh(board, now);
@@ -812,7 +831,7 @@ impl Screen {
 
     fn list_folders(&mut self, exists: impl Fn(&Path) -> bool) {
         let past = self.past.as_deref().unwrap_or_default();
-        self.folders = crate::folders::list(past, &self.choices, &self.accounts, exists);
+        self.folders = crate::folders::list(past, &self.choices, &self.spaces, exists);
     }
 
     fn focus_folder(&mut self, path: Option<&Path>) {
@@ -875,17 +894,17 @@ impl Screen {
         if filter != self.filter {
             self.filter = filter;
             self.past_selected = 0;
-            self.list = Panel::open(board, self.config().cloned(), now);
+            self.list = Panel::open(board, self.only(), now);
         }
     }
 
-    /// The accounts in a row, «all» first.
+    /// The spaces in a row, «all» first.
     fn step_filter(&mut self, delta: i32, board: &Board, now: Instant) {
-        if self.many_accounts() {
+        if self.many_spaces() {
             let at = self.filter.map_or(0, |i| i + 1);
             let to = at
                 .saturating_add_signed(delta as isize)
-                .min(self.accounts.len());
+                .min(self.spaces.list.len());
             self.set_filter(to.checked_sub(1), board, now);
         }
     }
@@ -931,6 +950,12 @@ impl Screen {
             }
             Spot::Account(at) => {
                 self.set_filter(at.checked_sub(1), board, now);
+                return false;
+            }
+            Spot::Spaces => {
+                if self.chat.is_none() {
+                    self.open_sheet(Kind::Spaces);
+                }
                 return false;
             }
             Spot::Row(_) => {}
@@ -1093,6 +1118,17 @@ impl Screen {
             if hidden {
                 return None;
             }
+            if on(Control::View) && keys.layer {
+                self.open_spaces();
+                return None;
+            }
+            if on(Control::Menu) && keys.layer && self.view == View::History {
+                let past = self.shown_past(board).get(self.past_selected).copied();
+                if let Some(past) = past.cloned() {
+                    self.move_past(&past);
+                }
+                return None;
+            }
             if on(Control::Menu) && keys.layer && self.view == View::Open {
                 let id = self.list.session(board).map(|s| s.id.clone())?;
                 self.show(&id, board, now);
@@ -1208,6 +1244,18 @@ impl Screen {
         }
     }
 
+    /// Shows whether to trust the folder where an agent is about to start.
+    pub fn ask_trust(&mut self, menu: Menu) -> bool {
+        if self.starting && self.menu.is_none() {
+            self.voice = None;
+            self.sheet = None;
+            self.asked = None;
+            self.menu = Some(menu);
+            return true;
+        }
+        false
+    }
+
     /// No longer waits for the new agent.
     pub fn forget_started(&mut self) {
         self.starting = false;
@@ -1219,7 +1267,7 @@ impl Screen {
         let since = *self.asked.get_or_insert(now);
         if keys.pressed.contains(&Control::B) {
             // It stays unanswered: Esc would be a no.
-            if self.started.is_some() {
+            if self.started.is_some() || self.starting {
                 self.forget_started();
                 self.menu = None;
                 self.asked = None;
@@ -1280,6 +1328,11 @@ impl Screen {
             self.note = Some(t!("panel.nothing_to_choose").into());
         }
         if let Some(past) = &chat.past {
+            if keys.layer && on(Control::Menu) {
+                let moving = Moving::from(past);
+                self.choose_space(moving);
+                return None;
+            }
             if on(Control::Y) {
                 let start = Start {
                     config: past.config.clone(),
@@ -1644,6 +1697,9 @@ impl Screen {
             Some(Kind::Messages) => self.written.len(),
             Some(Kind::Ways) => self.ways().len(),
             Some(Kind::Options) => self.options.len(),
+            Some(kind @ (Kind::Spaces | Kind::Space | Kind::Accounts | Kind::Move)) => {
+                self.space_rows(kind)
+            }
             Some(Kind::Modes) => Mode::ALL.len(),
             Some(Kind::Efforts) => EFFORTS.len(),
             Some(Kind::Console) => self.console.len() + usize::from(self.last_run().is_some()),
@@ -1690,6 +1746,10 @@ impl Screen {
         if on(Control::B) {
             self.sheet = None;
             self.firm = None;
+            if matches!(kind, Kind::Space | Kind::Accounts) {
+                self.open_spaces();
+                return None;
+            }
             if std::mem::take(&mut self.from_options) {
                 self.open_sheet(Kind::Options);
                 if let Some(sheet) = &mut self.sheet {
@@ -1723,6 +1783,9 @@ impl Screen {
                 self.type_in(format!("/effort {level}"));
             }
             Kind::Console => self.console_input(keys, at, now),
+            Kind::Spaces | Kind::Space | Kind::Accounts | Kind::Move => {
+                self.space_input(kind, keys, at, board, now);
+            }
             Kind::Scheduled if on(Control::A) => self.launch(at),
             Kind::Commands => return self.command_input(board, keys, at, &letters),
             Kind::Models if on(Control::A) => {
@@ -1810,6 +1873,7 @@ impl Screen {
         if session.job.is_some() {
             list.push(Pick::Pin);
         }
+        list.push(Pick::Move);
         if free {
             list.push(Pick::Scheduled);
         }
@@ -1880,6 +1944,8 @@ impl Screen {
             Pick::Aside => self.ask(Purpose::After("/btw", id), session.job),
             Pick::Rename => self.ask(Purpose::After("/rename", id), session.job),
             Pick::Fork => {
+                let at = self.spaces.of(&id, &session.config);
+                self.starts_in = at.and_then(|at| self.spaces.list.get(at)).cloned();
                 self.close_sheet();
                 self.sending = true;
                 self.tasks.push(Task::Fork(id));
@@ -1899,6 +1965,7 @@ impl Screen {
                 );
                 self.tasks.push(Task::Pin(job.config, job.id, on));
             }
+            Pick::Move => self.choose_space(Moving::of(&session)),
             Pick::Scheduled => {
                 self.scheduled = None;
                 self.tasks.push(Task::Scheduled);
@@ -1947,6 +2014,8 @@ impl Screen {
                     None => Command::Start(words),
                 }));
             }
+            Purpose::NewSpace(config) => self.new_space(config, &words),
+            Purpose::NameSpace(id) => self.name_space(&id, &words),
             Purpose::After(command, id) => {
                 // A name is not a sentence.
                 let words = match command {
@@ -2142,14 +2211,7 @@ impl Screen {
             return;
         }
         if on(Control::A) || on(Control::Y) {
-            self.chat = Some(Chat {
-                id: past.id.clone(),
-                config: past.config.clone(),
-                file: Some(past.file.clone()),
-                past: Some(past.clone()),
-                ..Chat::default()
-            });
-            self.tasks.push(Task::Read);
+            self.open_past(&past);
         }
         if on(Control::Y) {
             self.dictate(Start {
@@ -2158,6 +2220,17 @@ impl Screen {
                 resume: Some(past.id),
             });
         }
+    }
+
+    fn open_past(&mut self, past: &Past) {
+        self.chat = Some(Chat {
+            id: past.id.clone(),
+            config: past.config.clone(),
+            file: Some(past.file.clone()),
+            past: Some(past.clone()),
+            ..Chat::default()
+        });
+        self.tasks.push(Task::Read);
     }
 
     fn folder_input(&mut self, keys: Keys, side: i32, now: Instant) {
@@ -2170,6 +2243,7 @@ impl Screen {
             self.go(View::Open);
             return;
         }
+        let many = self.many_spaces();
         let Some(folder) = self.folders.get_mut(self.folder) else {
             if on(Control::A) {
                 // Next to the folder used last, where the others usually are.
@@ -2180,21 +2254,21 @@ impl Screen {
             }
             return;
         };
-        if side != 0 && self.accounts.len() > 1 {
-            folder.account = folder
-                .account
+        if side != 0 && many {
+            folder.space = folder
+                .space
                 .saturating_add_signed(side as isize)
-                .min(self.accounts.len() - 1);
+                .min(self.spaces.list.len() - 1);
             let path = folder.path.clone();
             self.choices
-                .set_account(&path, &self.accounts[folder.account]);
+                .set_space(&path, &self.spaces.list[folder.space]);
             self.tasks.push(Task::Save(self.choices.clone()));
         }
-        let (path, account) = (folder.path.clone(), folder.account);
+        let (path, space) = (folder.path.clone(), folder.space);
         if on(Control::A) {
-            if let Some(account) = self.accounts.get(account) {
+            if let Some(space) = self.spaces.list.get(space) {
                 self.dictate(Start {
-                    config: account.config.clone(),
+                    config: space.config.clone(),
                     folder: path,
                     resume: None,
                 });
@@ -2561,7 +2635,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     .map(
         |(folder, account, hours, title, claude): (&str, usize, u64, &str, &str)| Past {
             id: format!("past-{folder}"),
-            config: screen.accounts[account].config.clone(),
+            config: screen.spaces.list[account].config.clone(),
             file: PathBuf::new(),
             folder: Path::new("/work").join(folder),
             title: title.into(),
@@ -2808,6 +2882,9 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 _ => {}
             }
         }
+        "spaces" | "space" | "move" | "spaces-open" | "spaces-history" => {
+            screen.sample_spaces(kind)
+        }
         "shots" => screen.open_sheet(Kind::Shots),
         "setup" => {
             screen.view = View::New;
@@ -2939,7 +3016,7 @@ mod tests {
     pub(super) struct Pad {
         pub(super) screen: Screen,
         pub(super) board: Board,
-        now: Instant,
+        pub(super) now: Instant,
     }
 
     impl Pad {
@@ -2957,7 +3034,7 @@ mod tests {
             }
         }
 
-        fn keys(&mut self, keys: Keys) -> Option<Leave> {
+        pub(super) fn keys(&mut self, keys: Keys) -> Option<Leave> {
             self.now += TICK;
             self.screen.input(&mut self.board, keys, self.now)
         }
@@ -3168,7 +3245,13 @@ mod tests {
         let id = pad.board.sessions[0].id.clone();
         asks(&mut pad.board, &id, "npm test");
         pad.screen.open_options(&pad.board, &id);
-        let offered = [Pick::Changes, Pick::Console, Pick::Pull(0), Pick::Pin];
+        let offered = [
+            Pick::Changes,
+            Pick::Console,
+            Pick::Pull(0),
+            Pick::Pin,
+            Pick::Move,
+        ];
         assert_eq!(pad.screen.options, offered);
     }
 
@@ -3920,10 +4003,10 @@ mod tests {
         let list = vec![past("shop", ".claude-home", 1)];
         pad.screen.set_past(list, |_| true);
         let folder = &pad.screen.folders[0];
-        assert_eq!(folder.account, 1, "the account used there last");
+        assert_eq!(folder.space, 1, "the account used there last");
         pad.tap(Control::Left);
         let start = Start {
-            config: pad.screen.accounts[pad.screen.folders[0].account]
+            config: pad.screen.spaces.list[pad.screen.folders[0].space]
                 .config
                 .clone(),
             folder: pad.screen.folders[0].path.clone(),

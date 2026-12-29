@@ -165,7 +165,7 @@ does not change while the panel is open.
 | Hold A | Approve what it asks, or choose the option in focus, without opening it |
 | X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
-| ← → | Options of a question; otherwise, show one account only. In a conversation: its links, code and pictures |
+| ← → | Options of a question; otherwise, show one [space](#spaces) only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
 | LT | From tab to tab, to the left: open sessions, [the Brain](brain.md) when the assistant is on, history, and [the TV](tv.md) when it is on |
 | RT | Clicks on what the mouse is over (see [The mouse and the panels](#the-mouse-and-the-panels)) |
@@ -174,8 +174,9 @@ does not change while the panel is open.
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
-| LT + Menu | Everything else about the conversation: its mode, model, effort and context, the code changes, running a command, a side question, a copy, its name, pinning it and its scheduled tasks |
+| LT + Menu | Everything else about the conversation: its mode, model, effort and context, the code changes, running a command, a side question, a copy, its name, pinning it, its space and its scheduled tasks. In the history: move the chosen one to another space |
 | View | Find a conversation by what was said in it |
+| LT + View | The [spaces](#spaces): make, name and remove them |
 | B / LB | Close |
 
 **Conversation.** Shows what you and Claude said, with what it did in between, and follows it live.
@@ -228,6 +229,7 @@ shows with the next one.
 - *Copy the conversation* (`/fork`) to try another way: the copy opens. Both work in the same folder.
 - *Rename* it, by voice, and *pin* it: it goes to the top of the list, after what waits for you, and
   Claude Code keeps it running. The pins are Claude Code's own (Ctrl+T in `claude agents`).
+- *Move to another space*: see [Spaces](#spaces).
 - *Scheduled tasks*: those of every open conversation, which last as long as it does, and those of
   Claude's desktop app. A does one now; another is scheduled by saying what and how often (`/loop`).
   The ones that run in the cloud are not kept on this computer: they open in claude.ai.
@@ -282,7 +284,7 @@ Commands and screenshots need a background session (the ones started here are). 
 terminal is used there.
 
 **History.** The latest 150 conversations of every account, by day: A reads one, Y goes on with it
-by voice, in the account and folder where it was, and RB jumps to the next day. Closing an agent
+by voice, in the space and folder where it was, and RB jumps to the next day. Closing an agent
 keeps its conversation there. X hides a conversation with the mark Ctrl+E leaves in `/resume`, so it
 is archived there too, and on a hidden one it brings it back. LT + X shows the
 hidden ones: the archived, and the background ones that are no longer in the list of `claude agents`
@@ -295,18 +297,49 @@ Nothing leaves the computer except your voice, which Claude writes down.
 
 **New agent.** Choose a folder, say what you want and A starts it in the background
 (`claude --bg`). The folders where you used Claude Code are listed by themselves, each with the
-account used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
+space used there last (← → changes it, and it is remembered). «Add a folder» browses your disk:
 → goes in, ← goes up, A adds. X twice takes a folder off the list; nothing is deleted. The first
 time in a folder Claude asks whether you trust it, and the panel asks you. If the new agent stops on
 a question before it starts, the panel shows that question too: ↑ ↓ moves, A chooses, B leaves it for
 later. It may be the same one about trust: another app that uses Claude Code can keep its own list of
 trusted folders. One that does not start in half a minute is said, instead of waiting forever.
 
-**Accounts.** Each Claude Code configuration (`~/.claude`, and any `~/.claude-*` used with
-`CLAUDE_CONFIG_DIR`) is an account, named after its folder. With only one, accounts are not shown.
-To name them, edit `claude.json` in PadLab's settings folder (`~/Library/Application
-Support/PadLab`), where the folder choices are saved too:
-`{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
+<a id="spaces"></a>
+**Spaces.** They keep the conversations apart: work, home, a project. Each has a name, an icon and
+the Claude account its conversations use, and several may share an account. ← → in the lists shows
+one only, and when they do not all fit at the top, the chosen one is shown between arrows. There is
+one from the start for each Claude Code configuration (`~/.claude`, and any `~/.claude-*` used with
+`CLAUDE_CONFIG_DIR`); with a single space they are not shown.
+
+![Spaces](screenshots/spaces.png)
+
+LT + View, or the four squares at the top, lists them:
+
+- *New space*: choose one of your accounts and write its name, or say it with Y. With *another Claude
+  account*, PadLab makes its configuration folder and opens Claude Code in Terminal, where you sign
+  in.
+- A on one renames it, changes its icon (← →) or removes it, holding A. **Its conversations are never
+  deleted**: they go to another space of the same account, or, if it was the only one, they are not
+  listed until you make another with that account. The account of a space does not change: make
+  another space and move what you want.
+
+To move a conversation, open or past: LT + Menu, *Move to another space*.
+
+- With the same account it moves at once: only where it is listed changes, also in a terminal.
+- To another account, hold A. PadLab closes it, copies the whole conversation to that account and
+  archives the one that was here, so nothing is lost and it can come back. It says before which
+  account gets it, and warns when a company's account is on either side: its administrators may read
+  what is in it, and what is the company's would leave it. It has to be at rest, and not open in a
+  terminal.
+- There, Claude Code goes on with it as a new conversation (`--fork-session`), because another
+  account started it, and the copy it came from is archived. If that account had not used the folder,
+  Claude asks whether you trust it. The files of the project do not move, and going back to how they
+  were before a message made in the other account is not possible.
+- If the same conversation went on by its side in both accounts, it is not moved: neither takes the
+  place of the other.
+
+The spaces are saved in `claude.json`, in PadLab's settings folder (`~/Library/Application
+Support/PadLab`).
 
 **Talking.** With a background session you never leave the panel: Y listens, and what you say appears in the
 box at the bottom as Claude writes it down. Y again ends it, and **the text stays in the box with the
@@ -365,13 +398,14 @@ window of Terminal with `claude attach`.
 one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|write|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
-`aside|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
+`aside|spaces|space|move|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
 With `--still` that PadLab leaves the pad, the keyboard and Claude alone and never comes to the front,
 so the interface can be looked at (or captured) while the Mac is in use. How the panels are drawn is in
 [design.md](design.md).
 `scripts/test-claude-panel.py` checks approving, rejecting, choosing an option and answering in the
 terminal against real Claude Code sessions, and `cargo test -- --ignored runs_a_real_agent` starts,
 reads, runs a command, sends a picture, stops, closes and resumes an agent with your account.
+`a_real_conversation_changes_account` takes one to another account and back.
 
 ## Games
 

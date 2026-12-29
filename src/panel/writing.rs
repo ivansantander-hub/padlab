@@ -88,7 +88,7 @@ impl Screen {
             (None, View::History) => Some(Aim::Words(Purpose::Search)),
             (None, View::New) => self.folders.get(self.folder).and_then(|folder| {
                 Some(Aim::Start(Start {
-                    config: self.accounts.get(folder.account)?.config.clone(),
+                    config: self.spaces.list.get(folder.space)?.config.clone(),
                     folder: folder.path.clone(),
                     resume: None,
                 }))
@@ -133,7 +133,7 @@ impl Screen {
 
     /// Whether the buttons are for what is in the box.
     pub fn writes(&self) -> bool {
-        self.keyboard || self.said.is_some()
+        self.keyboard || self.held.is_some()
     }
 
     /// Whether B takes away what was just said, which nobody corrected by hand.
@@ -162,6 +162,14 @@ impl Screen {
         self.keyboard = true;
     }
 
+    /// Asks for something to be written, with what it has now.
+    pub(super) fn ask_written(&mut self, purpose: Purpose, now: &str) {
+        let aim = Aim::Words(purpose);
+        typing::set(&aim.key(), now.into());
+        (self.held, self.said, self.aimed) = (Some(aim), None, 0);
+        self.keyboard = true;
+    }
+
     fn drop_keyboard(&mut self) {
         (self.keyboard, self.held, self.aimed) = (false, None, 0);
         self.said = None;
@@ -184,7 +192,7 @@ impl Screen {
                 }
             }
             // The pad still has what was said.
-            Event::Lost if self.said.is_some() => self.keyboard = false,
+            Event::Lost if self.held.is_some() => self.keyboard = false,
             Event::Leave | Event::Lost => self.drop_keyboard(),
             Event::Call | Event::Press(_) | Event::Click(_) => {}
         }
@@ -224,6 +232,7 @@ impl Screen {
             }
             Aim::Start(start) => {
                 self.starting = true;
+                self.starts_in = self.space_for(&start);
                 self.tasks.push(Task::Start(start, words));
             }
             Aim::Words(purpose) => self.use_words(purpose, &words),
@@ -260,8 +269,14 @@ impl Screen {
             }
             return Some(None);
         }
-        if typing::text(&key).is_empty() || keys.layer || keys.click.is_some() {
+        if keys.layer || keys.click.is_some() {
             return None;
+        }
+        if typing::text(&key).is_empty() {
+            // Something is asked for: a name, say. Y says it.
+            if self.held.is_none() || !on(Control::Y) {
+                return None;
+            }
         }
         if on(Control::A) {
             return Some(self.send_written(board));
@@ -282,7 +297,7 @@ impl Screen {
     /// Listens, and leaves what it hears in the box. In a prompt of its own: there a long message
     /// is read whole, and nothing is written in the session until it is sent.
     pub(super) fn dictate_into(&mut self, aim: Aim) {
-        let account = self.accounts.first().map(|a| a.config.clone());
+        let account = self.spaces.list.first().map(|a| a.config.clone());
         let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
         if let (Some(config), Some(folder)) = (account, folder) {
             // An empty folder, as for dictating in any app.

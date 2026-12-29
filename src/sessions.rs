@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::claude_hooks::{Message, Origin, Reply};
+use crate::spaces::Only;
 use crate::status::Pull;
 use crate::talk::Place;
 
@@ -720,15 +721,15 @@ pub struct Panel {
     shown: Option<(u64, Instant)>,
     /// A is being held to approve, since when.
     pub hold: Option<Instant>,
-    /// Only the sessions of this account.
-    pub account: Option<PathBuf>,
+    /// Only the sessions of this space.
+    pub only: Option<Only>,
     /// Stay in this session after answering it: its conversation is open.
     pub stay: bool,
 }
 
 impl Panel {
-    pub fn open(board: &Board, account: Option<PathBuf>, now: Instant) -> Panel {
-        let of = |s: &&Session| account.as_ref().is_none_or(|a| s.config == *a);
+    pub fn open(board: &Board, only: Option<Only>, now: Instant) -> Panel {
+        let of = |s: &&Session| only.as_ref().is_none_or(|o| o.has(s));
         let mut list: Vec<&Session> = board.sessions.iter().filter(of).collect();
         // What waits for you first (longest first), what you pinned, what finished, then the rest.
         list.sort_by_key(|s| {
@@ -751,7 +752,7 @@ impl Panel {
         });
         let mut panel = Panel {
             order: list.iter().map(|s| s.id.clone()).collect(),
-            account: account.clone(),
+            only: only.clone(),
             ..Panel::default()
         };
         panel.refresh(board, now);
@@ -767,7 +768,7 @@ impl Panel {
         let current = self.order.get(self.selected).cloned();
         self.order.retain(|id| board.get(id).is_some());
         for s in &board.sessions {
-            let of = self.account.as_ref().is_none_or(|a| s.config == *a);
+            let of = self.only.as_ref().is_none_or(|o| o.has(s));
             if of && !self.order.contains(&s.id) {
                 self.order.push(s.id.clone());
             }
