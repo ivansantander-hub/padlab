@@ -49,7 +49,7 @@ pad has been tried for real.
 
 ## Profiles and buttons
 
-Two profiles ship with the app: **Claude Code + Orca** and **Mouse only**. In both, the right
+Two profiles ship with the app: **Claude Code** and **Mouse only**. In both, the right
 stick moves the mouse, the left stick scrolls (up and down, or sideways in wide tables), RT clicks and drags, and View + Menu toggles the
 mode from the pad.
 
@@ -66,13 +66,13 @@ or another window. What can be clicked is read from the window in front (macOS o
 mode. Turn it off with «Pull the cursor to the buttons nearby». `padlab jump` says how many it finds
 and how long that takes.
 
-**Claude Code + Orca**
+**Claude Code**
 
 | Button | Action |
 |---|---|
 | A / B | Enter / Esc |
 | Y | Talk, in any app and in Claude Code (see below). Y is also the button that talks in the Claude panel. |
-| X | Say what the Mac has to do, and X again does it: [Voice orders](voice.md). In Orca, two quick X send Ctrl+X, which removes the selected session in Claude Code's session list. |
+| X | Say what the Mac has to do, and X again does it: [Voice orders](voice.md). |
 | D-pad | Arrows |
 | LB / RB | Shift+Tab / Tab |
 | Menu / View | `/` / Esc Esc |
@@ -127,15 +127,14 @@ apps ranked by frecency — each time an app comes to the front it gains a point
 every week (`~/Library/Application Support/PadLab/usage.json`) — re-ranked at most once an hour
 so their places stay put; and «Otras», most recently used first. An app where a Claude Code
 session finished or waits for you shows «Claude terminó» / «Claude te espera» (found through the
-hook's parent processes, so it works in any terminal app); in Orca the exact terminal is marked,
-listed first and selected on entering. The mark goes away when you write to Claude again
-(`UserPromptSubmit` hook) or pick that terminal. Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
-Brave, Edge, Chrome, Arc and Safari (grouped by window), terminals and worktrees for Orca,
+hook's parent processes, so it works in any terminal app). The mark goes away when you write to Claude again
+(`UserPromptSubmit` hook). Left stick or d-pad ↑↓ moves; A enters an app — browser tabs for
+Brave, Edge, Chrome, Arc and Safari (grouped by window),
 windows for the rest — and, inside, A goes there; B goes back, and at the top closes; Y goes
 straight to the selected app; LB closes. **X closes the selection** — the app (asked to quit, so
-it can offer to save), a window (its close button), a browser tab or an Orca terminal — on a
+it can offer to save), a window (its close button), or a browser tab — on a
 second X within 3 seconds (the selection turns red; B or any move cancels); the panel stays open
-to close more. Worktrees are not closed from here, and PadLab never closes itself.
+to close more. PadLab never closes itself.
 Below the open apps come **the installed apps that are not open** («Para abrir»): first the
 ones you used lately (by the same frecency), then all of them from A to Z (from `/Applications`,
 `/System/Applications` and `~/Applications`, helpers without windows left out). A opens one;
@@ -279,10 +278,6 @@ RT held draws the area (the left stick moves it); A takes it. The picture stays 
 about it, A sends it alone, X removes it. macOS asks once for the Screen Recording permission. They
 are kept in a temporary folder only you can read and deleted a day later.
 
-**Where the terminal opens.** The first time A twice has to open a background session, PadLab asks:
-Orca (opened if it is closed) or Terminal. It is remembered, and changed at the end of the list of
-commands. Without Orca it is always Terminal.
-
 Commands and screenshots need a background session (the ones started here are). One that runs in a
 terminal is used there.
 
@@ -313,12 +308,45 @@ To name them, edit `claude.json` in PadLab's settings folder (`~/Library/Applica
 Support/PadLab`), where the folder choices are saved too:
 `{ "names": { ".claude": "Work", ".claude-personal": "Personal" } }`.
 
-**Talking.** With a background session you never leave the panel: Y listens, what you say appears
-as Claude writes it down, and then A sends it, Y goes on talking, X erases the last word, LT + A pastes
-what you copied and B cancels (a draft the session already had stays). PadLab opens the session in a terminal nobody sees and uses
-Claude's own voice there, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
+**Talking.** With a background session you never leave the panel: Y listens, and what you say appears in the
+box at the bottom as Claude writes it down. Y again ends it, and **the text stays in the box with the
+keyboard ready, to correct a word without saying it all again**. Then A or Enter sends it, Y adds more, X erases
+the last word, LT + A pastes what you copied and B takes away what you just said (what you had written, or
+corrected by hand, stays). A while you talk ends it and sends it at once, without looking. It is the same for a
+new agent, a task for the Brain, a search or a video. PadLab listens in a terminal nobody sees with Claude's own
+voice, so `voice` must be on in Claude Code; `padlab talk <pid>` checks it. A
 session that runs in an ordinary terminal comes to the front instead: Y stops, and A sends and
 takes you back to the app you were in.
+
+**Writing.** Everything Y says can also be written, with the keyboard of the Mac:
+
+![Writing](screenshots/writing.png)
+
+- **With the panel open and lit, just start writing**, or click the box at the bottom. It says who it is
+  for: the conversation in front (open, past or a new agent), an agent of the Brain, the search, the
+  name of a video. **Tab** changes it: something for the Mac, as with X; a task for a new agent; or a
+  search in the conversations.
+- **⌃⌥Space opens the panel ready to write from any app**, also with the pad off or not connected, and
+  closes it. If an order of X waits for you, what you write is for it. Another shortcut is chosen in
+  «Controller» → «Write».
+
+| Key | With something written | With nothing written |
+|---|---|---|
+| Enter | Sends it | As A; but it never allows what a conversation asks: that is A, or a click on its button |
+| Shift + Enter | New line | New line |
+| Esc | Leaves it there for later | As B |
+| Tab | Changes who it is for | The same |
+| ↑ ↓, Page Up, Page Down | Move in the text | Move in the panel |
+| ⌘V | Pastes text; files and pictures go in as their path | The same |
+
+The pad goes on working: **Y adds what you say to what is written**, X erases the last word, A sends it and
+B leaves it. If you touch the keyboard while you talk, it stops listening and the last words go after what
+you write. What is not sent waits there while PadLab is open, one text per conversation, and one that
+could not be sent comes back. When you finish, the keyboard goes back to the app that had it.
+
+PadLab looks at the keys only while the panel is open, has the pad and has something to write in, and only
+until the first letter: then its window has the keyboard, as any other. Password fields are never seen.
+`padlab --panel=write` shows it.
 
 The question also stays in Claude's own terminal, and whichever answers first wins. A is ignored
 for a moment when a new request appears, so a press meant for the previous one never approves it.
@@ -329,12 +357,12 @@ It works with Claude Code's hooks (connect them as described below), which carry
 its answer through a Unix socket only your user can open; nothing leaves the Mac. With PadLab
 closed or the panel unused, Claude Code behaves as always. `claude -p` and the Agent SDK are left
 alone. Which sessions are open and busy comes from Claude Code's own `sessions` folder, and the
-conversations from its `projects` folder; neither is documented and both could change. Going to a session shows its exact tab in Orca, Terminal and
-iTerm, and its window in other apps; a background session shows the Orca tab that already has it, or opens in
-a new one with `claude attach`.
+conversations from its `projects` folder; neither is documented and both could change. Going to a session shows its exact tab in Terminal and
+iTerm, and its window in other apps; a background session opens in a new
+window of Terminal with `claude attach`.
 
 `padlab sessions` lists them, `padlab history` the past ones, `padlab show-session <pid>` goes to
-one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|history|hidden|past|new|`
+one, and `padlab --panel` (`--panel=risky|question|done|many|empty|chat|talk|write|history|hidden|past|new|`
 `dictate|trust|browse|terminal|commands|letters|models|shots|shot|menu|asked|setup|messages|ways|zone|`
 `rich|link|code|picture|viewer|file|agents|steps|step|changes|run|options|modes|console|scheduled|`
 `aside|search|found|tv|tv-found|tv-files|tv-code`, or the path of a saved conversation) shows the panel with samples.
@@ -386,7 +414,7 @@ of the mouse decides**, and the right stick always moves it.
 
 R3 in both profiles (right click moved to L3): the d-pad jumps the cursor to the
 nearest clickable element in that direction — buttons, links, fields, tabs and the clickable rows
-of web and Electron apps (Orca, Teams, browsers), read from the front window's Accessibility tree
+of web and Electron apps (Teams, browsers), read from the front window's Accessibility tree
 — with a frame around it; A clicks, B or R3 leaves. The right stick still moves the cursor
 freely. `padlab --jump` turns it on without the pad.
 

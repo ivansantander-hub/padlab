@@ -1,0 +1,17 @@
+{
+  "to_session": "Write to “{name}”",
+  "to_past": "Go on with the conversation in {name}",
+  "to_new": "Start an agent in {name}",
+  "to_mac": "Ask the Mac for something",
+  "to_search": "Search the conversations",
+  "to_watch": "Find a video for the TV",
+  "to_brain": "Give an agent a task",
+  "to_agent": "Write to the agent",
+  "to_rename": "Write the new name",
+  "to_aside": "Write your side question",
+  "to_task": "Write what to do and how often",
+  "to_start": "Click or type",
+  "hint": "Write here",
+  "keys": "Enter sends · Tab changes who · Esc leaves",
+  "sets_aside": "Leaves its question aside and says this"
+}

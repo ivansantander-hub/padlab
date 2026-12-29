@@ -82,5 +82,10 @@
   "edit": "Editar",
   "hint_screenshot": "Eliges una parte de la pantalla (o la ventana, o toda) y queda copiada para pegarla donde quieras.",
   "dictate_with_claude": "Dictar con la voz de Claude (si no, con macOS)",
-  "hint_order": "Presiona, di qué debe hacer el Mac y presiona otra vez. Las frases están en la pestaña Voz."
+  "hint_order": "Presiona, di qué debe hacer el Mac y presiona otra vez. Las frases están en la pestaña Voz.",
+  "shortcut": "Escribir",
+  "shortcut_press": "Pulsa las teclas…",
+  "shortcut_about": "Abre el panel listo para escribir desde cualquier app, también con el mando apagado. Haz clic para cambiarlo.",
+  "shortcut_not_free": "Usa Control, u Opción con Comando, y una tecla",
+  "shortcut_taken": "Otra app ya usa esas teclas: elige otras."
 }

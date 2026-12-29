@@ -20,11 +20,29 @@ use crate::keymap::Mod;
 use crate::touch::{Kind, Thing};
 
 const MODEL: &str = "sonnet";
-/// How long an answer may take, and how many times it may look at the screen for one phrase.
+/// How long an answer may take.
 const PATIENCE: Duration = Duration::from_secs(25);
-pub const ROUNDS: usize = 80;
-/// After this many times doing the same with nothing changing, it is going nowhere.
-pub const STUCK: usize = 3;
+/// After doing the same again this many times with the window as it was, it is going nowhere.
+const STUCK: usize = 3;
+
+/// What was done and what the window was then, to notice that it goes round in circles: how many
+/// times each was repeated since the last new one. A task may take as many steps as it needs, and
+/// the same ones for each thing of a list: only this ends it by itself.
+#[derive(Default)]
+pub struct Rut(std::collections::HashMap<(String, u64), usize>);
+
+impl Rut {
+    /// It is about to do this with the window like this. Whether it is going nowhere.
+    pub fn again(&mut self, steps: String, window: u64) -> bool {
+        if let Some(times) = self.0.get_mut(&(steps.clone(), window)) {
+            *times += 1;
+            return *times >= STUCK;
+        }
+        self.0.values_mut().for_each(|times| *times = 0);
+        self.0.insert((steps, window), 0);
+        false
+    }
+}
 /// What of a window is told, at most.
 const LINES: usize = 220;
 
@@ -42,7 +60,7 @@ Steps, done in order:
 {"do":"insert","text":"..."} writes where the cursor is, or in place of what is selected; it can have several lines
 {"do":"key","keys":"cmd+shift+t","times":1} any key or shortcut: return, escape, tab, space, backspace, up, down, left, right, page_up, page_down, home, end, letters, digits, f1-f12, with cmd, shift, ctrl, alt
 {"do":"look"} you get a picture of the window next: only when the list does not have what you need (drawings, maps, videos, apps that list nothing)
-{"do":"point","x":N,"y":N,"how":"click|double|right|move","what":"..."} at a place of the picture you were just given; "what" says what is there
+{"do":"point","x":N,"y":N,"how":"click|double|right|move","what":"..."} at a place of the picture you were just given; "what" is the name of what is there as the window writes it, without a verb: «Country», «Colombia»
 {"do":"drag","x":N,"y":N,"to_x":N,"to_y":N} also in the picture
 {"do":"wait"} a second, for something to load
 {"do":"agent","title":"three to five words","task":"...","skills":["browser","research"]} sends an agent to work on its own while the person goes on with something else. It does not hear this conversation: put in "task" everything it needs, with the person's own words, names, addresses and what must come out. "skills" are ids of the list you are given
@@ -567,6 +585,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn goes_on_while_it_advances_and_stops_in_circles() {
+        let goes = |steps: &[(&str, u64)]| {
+            let mut rut = Rut::default();
+            steps.iter().position(|(s, w)| rut.again((*s).into(), *w))
+        };
+        assert_eq!(goes(&[("next", 1); 9]), Some(3));
+        let circle = [("open", 1), ("close", 2)].repeat(9);
+        assert_eq!(goes(&circle), Some(6), "between two windows");
+        let pages: Vec<_> = (0..500).map(|page| ("next", page)).collect();
+        assert_eq!(goes(&pages), None);
+        // The same buttons for each thing of a long list.
+        let names: Vec<_> = (0..200).map(|n| format!("type {n}")).collect();
+        let list: Vec<_> = names
+            .iter()
+            .flat_map(|name| [("new", 1), (name.as_str(), 2), ("save", 2)])
+            .collect();
+        assert_eq!(goes(&list), None);
+    }
+
+    #[test]
     fn reads_an_answer_and_refuses_what_is_not_in_the_list() {
         let answer = parse(
             r#"```json
@@ -646,7 +684,7 @@ mod tests {
         ];
         let scene = Scene {
             front: "Edge",
-            open: vec!["Edge", "Orca"],
+            open: vec!["Edge", "Slack"],
             tabs: vec![(1, "GitHub".into())],
             title: "Registro",
             things: &things,

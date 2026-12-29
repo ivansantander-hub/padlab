@@ -1,0 +1,257 @@
+//! Writing in the panel with the computer's keyboard: the text of each conversation, what the
+//! keys of the panel's window say, and the shortcut that opens it ready to write.
+//!
+//! The window draws and edits the text; the thread of the pad, which has the panel, decides what
+//! to do with it. They meet here.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use crate::floating::Spot;
+use crate::input::Control;
+
+/// What was done with the keyboard, or with the mouse on the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The shortcut, in any app.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Call,
+    /// To write here.
+    Start,
+    /// What a button of the pad does.
+    Press(Control),
+    Click(Spot),
+    Send,
+    /// To say it to somebody else.
+    Next,
+    /// The keyboard goes back to the app that had it.
+    Leave,
+    /// Another app took it.
+    Lost,
+}
+
+static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+/// What is written and not sent yet, by whom it is for. It stays while PadLab is open.
+static DRAFTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// The last one sent, in case it could not be.
+static SENT: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// The mouse is over the box, so a click is for it and not for what is behind.
+static HOVER: AtomicBool = AtomicBool::new(false);
+/// Enter is down.
+static ENTER: AtomicBool = AtomicBool::new(false);
+
+pub fn push(event: Event) {
+    let mut events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    events.push(event);
+}
+
+pub fn take() -> Vec<Event> {
+    std::mem::take(&mut *EVENTS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn drafts<T>(with: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
+    with(&mut DRAFTS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+pub fn text(to: &str) -> String {
+    drafts(|d| d.get(to).cloned().unwrap_or_default())
+}
+
+pub fn set(to: &str, text: String) {
+    drafts(|d| {
+        if text.is_empty() {
+            d.remove(to);
+        } else {
+            d.insert(to.into(), text);
+        }
+    });
+}
+
+/// Adds what was said to what is written.
+pub fn add(to: &str, words: &str) {
+    let mut text = text(to);
+    if !text.is_empty() && !text.ends_with(char::is_whitespace) {
+        text.push(' ');
+    }
+    text.push_str(words.trim());
+    set(to, text);
+}
+
+pub fn erase_word(to: &str) {
+    let text = text(to);
+    let kept = text.trim_end();
+    let end = kept.rfind(char::is_whitespace).map_or(0, |at| {
+        at + kept[at..].chars().next().map_or(0, char::len_utf8)
+    });
+    set(to, kept[..end].into());
+}
+
+/// Takes it, to send it.
+pub fn send(to: &str) -> String {
+    let text = drafts(|d| d.remove(to)).unwrap_or_default();
+    *SENT.lock().unwrap_or_else(PoisonError::into_inner) = Some((to.into(), text.clone()));
+    text
+}
+
+/// It could not be sent: it is there again, unless there is something new.
+pub fn came_back(to: &str) {
+    let sent = SENT.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some((to, words)) = sent.filter(|(whom, _)| whom == to)
+        && text(&to).is_empty()
+    {
+        set(&to, words);
+    }
+}
+
+pub fn hovers() -> bool {
+    HOVER.load(Ordering::Relaxed)
+}
+
+pub fn hover(on: bool) {
+    if HOVER.swap(on, Ordering::Relaxed) != on {
+        crate::pace::wake();
+    }
+}
+
+pub fn enter_is_down() -> bool {
+    ENTER.load(Ordering::Relaxed)
+}
+
+pub fn enter(down: bool) {
+    ENTER.store(down, Ordering::Relaxed);
+}
+
+/// Keys that open the panel ready to write, in any app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub cmd: bool,
+    /// Its name in [`crate::keymap::KEYS`].
+    pub key: &'static str,
+}
+
+impl Default for Shortcut {
+    fn default() -> Self {
+        Self {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            cmd: false,
+            key: "space",
+        }
+    }
+}
+
+impl Shortcut {
+    /// One that takes no key from writing: with Ctrl, Option or Command, or an F key.
+    pub fn new(ctrl: bool, alt: bool, shift: bool, cmd: bool, key: &str) -> Option<Self> {
+        let key = crate::keymap::KEYS.iter().find(|(name, ..)| *name == key)?;
+        let key = key.0;
+        let function = key.len() > 1 && key.starts_with('f');
+        // Option alone writes other letters, and Command with a letter belongs to the apps.
+        let free = ctrl || (alt && cmd) || (key == "space" && (alt || cmd)) || function;
+        free.then_some(Self {
+            ctrl,
+            alt,
+            shift,
+            cmd,
+            key,
+        })
+    }
+
+    /// As it is in the settings file: `ctrl+alt+space`.
+    pub fn id(&self) -> String {
+        let mods = [
+            (self.ctrl, "ctrl+"),
+            (self.alt, "alt+"),
+            (self.shift, "shift+"),
+            (self.cmd, "cmd+"),
+        ];
+        let mods = mods.iter().filter(|(on, _)| *on);
+        mods.map(|(_, name)| *name).collect::<String>() + self.key
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        let (mods, key) = id.rsplit_once('+').unwrap_or(("", id));
+        let on = |name: &str| mods.split('+').any(|m| m == name);
+        Self::new(on("ctrl"), on("alt"), on("shift"), on("cmd"), key)
+    }
+
+    /// As the menus of macOS write it: ⌃⌥Space.
+    pub fn label(&self) -> String {
+        let mods = [
+            (self.ctrl, '⌃'),
+            (self.alt, '⌥'),
+            (self.shift, '⇧'),
+            (self.cmd, '⌘'),
+        ];
+        let mods = mods.iter().filter(|(on, _)| *on);
+        mods.map(|(_, sign)| *sign).collect::<String>() + &crate::keymap::key_label(self.key)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use crate::typing_mac::{listen, release, watch};
+
+/// Listens to this shortcut in every app, or to none.
+#[cfg(not(target_os = "macos"))]
+pub fn listen(_: Option<&Shortcut>) -> bool {
+    false
+}
+
+/// Whether the first letter written, in any app, is for the panel.
+#[cfg(not(target_os = "macos"))]
+pub fn watch(_: bool) {}
+
+/// The panel has the keyboard: here are the letters written until then.
+#[cfg(not(target_os = "macos"))]
+pub fn release() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shortcut_is_saved_and_takes_no_letter() {
+        let usual = Shortcut::default();
+        assert_eq!(usual.id(), "ctrl+alt+space");
+        assert_eq!(Shortcut::from_id(&usual.id()), Some(usual));
+        for id in ["f5", "ctrl+shift+a", "alt+cmd+k", "cmd+space"] {
+            assert_eq!(Shortcut::from_id(id).map(|s| s.id()).as_deref(), Some(id));
+        }
+        for id in [
+            "a",
+            "shift+a",
+            "alt+a",
+            "cmd+c",
+            "space",
+            "ctrl+nothing",
+            "f",
+        ] {
+            assert_eq!(Shortcut::from_id(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn what_is_written_waits_and_comes_back_if_it_was_not_sent() {
+        let to = "test:drafts";
+        add(to, "Hola ");
+        add(to, "¿cómo vas?");
+        assert_eq!(text(to), "Hola ¿cómo vas?");
+        erase_word(to);
+        assert_eq!(text(to), "Hola ¿cómo ");
+        assert_eq!(send(to), "Hola ¿cómo ");
+        assert_eq!(text(to), "");
+        came_back("test:another");
+        assert_eq!(text(to), "", "it was not that one");
+        add(to, "Hola");
+        send(to);
+        came_back(to);
+        assert_eq!(text(to), "Hola");
+        erase_word(to);
+        assert_eq!(text(to), "");
+    }
+}

@@ -2,6 +2,10 @@
 //! conversations, a new agent and its folder, and the conversation of any of them. It decides
 //! what each button does; `app::panel_view` draws it and the controller runs its tasks.
 
+mod writing;
+
+pub use writing::Aim;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,7 +25,6 @@ use crate::search::Found;
 use crate::sessions::{Board, HOLD, Leave, Panel, Session, State};
 use crate::shot::{Shot, Source, Zone};
 use crate::status::{Checks, EFFORTS, Mode, Pull, Status};
-use crate::switcher::TerminalApp;
 use crate::talk::{Back, First, Phase, Place, Talk, Way};
 use crate::tv::remote::Remote;
 
@@ -72,11 +75,15 @@ pub struct Keys<'a> {
     pub drag: bool,
     /// Where the mouse is on the screen.
     pub mouse: Option<(f32, f32)>,
+    /// They were pressed on the keyboard.
+    pub keyboard: bool,
 }
 
 /// What takes time, so it runs apart from the pad.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Task {
+    /// Something for the Mac, written instead of said with X, and whether Claude may help.
+    Order(String, bool),
     /// Read the past conversations, and with them the folders.
     History,
     /// Show what this session asks, when it did not come as a request.
@@ -184,8 +191,6 @@ impl Selection {
 /// A list over the conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Where its terminal opens.
-    Terminal,
     Commands,
     Models,
     Shots,
@@ -259,8 +264,6 @@ pub struct Sheet {
     pub at: usize,
     /// The column of letters, while it has the focus.
     pub letters: Option<Letters>,
-    /// Once chosen, go to the terminal.
-    go: bool,
 }
 
 /// What can be a picture, in the order they are listed.
@@ -569,8 +572,8 @@ impl Viewer {
 #[derive(Clone, Debug)]
 enum To {
     Session,
-    Agent(Start),
-    Words(Purpose),
+    /// What is written in the box: it can be corrected there before it is sent.
+    Draft(Aim),
 }
 
 #[derive(Clone, Debug)]
@@ -579,6 +582,8 @@ pub struct Voice {
     to: To,
     /// It was waiting for Claude: to cancel is to discard it.
     pub taken: bool,
+    /// It is sent as soon as it is heard, without looking at it.
+    sends: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -599,6 +604,15 @@ pub struct Screen {
     pub filter: Option<usize>,
     pub chat: Option<Chat>,
     pub voice: Option<Voice>,
+    /// The panel has the computer's keyboard.
+    pub keyboard: bool,
+    /// Who what is written is for, among the ones offered here.
+    aimed: usize,
+    /// Who what was said is for, while it is in the box.
+    held: Option<Aim>,
+    said: Option<writing::Said>,
+    /// The Mac does what is said with X.
+    pub orders: bool,
     /// `None` until they are read.
     pub past: Option<Vec<Past>>,
     pub past_selected: usize,
@@ -620,8 +634,6 @@ pub struct Screen {
     approve: Option<u64>,
     /// Or, with nothing to approve, that it will choose something in the conversation.
     choose: bool,
-    /// Where a terminal can open, when there is something to choose.
-    pub places: Vec<TerminalApp>,
     pub sheet: Option<Sheet>,
     /// Claude's commands for the open conversation; `None` until they are read.
     pub commands: Option<Catalog>,
@@ -839,6 +851,7 @@ impl Screen {
 
     /// Leaves what belongs to one conversation.
     fn leave_sheet(&mut self) {
+        (self.aimed, self.held, self.said) = (0, None, None);
         self.sheet = None;
         self.commands = None;
         self.written = Vec::new();
@@ -878,6 +891,7 @@ impl Screen {
     }
 
     fn go(&mut self, view: View) {
+        (self.aimed, self.held, self.said) = (0, None, None);
         self.view = view;
         self.sure = None;
         self.list.hold = None;
@@ -920,6 +934,8 @@ impl Screen {
                 return false;
             }
             Spot::Row(_) => {}
+            // It was already seen to.
+            Spot::Typing => return false,
         }
         let Spot::Row(row) = spot else { return false };
         if let Some(sheet) = &mut self.sheet {
@@ -1007,12 +1023,18 @@ impl Screen {
             }
             return None;
         }
+        if self.starts_writing(keys.click, board) {
+            return None;
+        }
+        if let Some(done) = self.writing_input(board, keys) {
+            return done;
+        }
         if self.voice.is_some() {
             // What you talk about can be read meanwhile.
             if let Some(chat) = &mut self.chat {
                 chat.scroll_by(keys.moved);
             }
-            return self.talking(keys);
+            return self.talking(board, keys);
         }
         if self.sure.is_some_and(|at| now.duration_since(at) >= SURE) || keys.moved != 0 {
             self.sure = None;
@@ -1309,13 +1331,6 @@ impl Screen {
             let second = self.tap.take();
             self.choose = false;
             if second.is_some_and(|at| now.duration_since(at) < DOUBLE_A) {
-                if self.asks_where(board, &id) {
-                    self.open_sheet(Kind::Terminal);
-                    if let Some(sheet) = &mut self.sheet {
-                        sheet.go = true;
-                    }
-                    return None;
-                }
                 return Some(Leave::Go(id));
             }
             if !waits
@@ -1609,16 +1624,7 @@ impl Screen {
             kind,
             at: 0,
             letters: None,
-            go: false,
         });
-    }
-
-    /// Whether to ask in which app this session opens: you never chose, and no terminal shows it.
-    fn asks_where(&self, board: &Board, id: &str) -> bool {
-        let job = board.get(id).and_then(|s| s.job.as_ref());
-        self.places.len() > 1
-            && self.choices.terminal.is_none()
-            && job.is_some_and(|j| crate::claude_hooks::showing(&j.arguments()).is_none())
     }
 
     fn type_in(&mut self, text: String) {
@@ -1632,11 +1638,7 @@ impl Screen {
     pub fn sheet_len(&self) -> usize {
         let commands = self.commands.as_ref();
         match self.sheet.map(|s| s.kind) {
-            Some(Kind::Terminal) => self.places.len(),
-            Some(Kind::Commands) => commands.map_or(0, |c| {
-                // Then, where the terminal opens.
-                c.list.len() + usize::from(self.places.len() > 1)
-            }),
+            Some(Kind::Commands) => commands.map_or(0, |c| c.list.len()),
             Some(Kind::Models) => commands.map_or(0, |c| c.models.len()),
             Some(Kind::Shots) => SHOTS.len(),
             Some(Kind::Messages) => self.written.len(),
@@ -1681,7 +1683,7 @@ impl Screen {
             .at
             .saturating_add_signed(keys.moved as isize)
             .min(last);
-        let Sheet { kind, at, go, .. } = *sheet;
+        let Sheet { kind, at, .. } = *sheet;
         if keys.moved != 0 {
             self.firm = None;
         }
@@ -1722,12 +1724,6 @@ impl Screen {
             }
             Kind::Console => self.console_input(keys, at, now),
             Kind::Scheduled if on(Control::A) => self.launch(at),
-            Kind::Terminal if on(Control::A) => {
-                self.choices.terminal = self.places.get(at).copied();
-                self.tasks.push(Task::Save(self.choices.clone()));
-                self.sheet = None;
-                return go.then(|| Leave::Go(self.chat.clone().unwrap_or_default().id));
-            }
             Kind::Commands => return self.command_input(board, keys, at, &letters),
             Kind::Models if on(Control::A) => {
                 let commands = self.commands.as_ref();
@@ -1769,7 +1765,7 @@ impl Screen {
         let command = list.get(at).map(|c| c.name.clone());
         if on(Control::A) {
             match command.as_deref() {
-                None => self.open_sheet(Kind::Terminal),
+                None => {}
                 Some("model") => self.open_sheet(Kind::Models),
                 Some(name) => {
                     self.sheet = None;
@@ -1780,7 +1776,16 @@ impl Screen {
             && let Some(name) = command
         {
             self.sheet = None;
-            return self.speak_after(board, format!("/{name} "));
+            let id = self.chat.as_ref()?.id.clone();
+            if board.get(&id).is_some_and(|s| s.job.is_some()) {
+                let aim = Aim::Session(id);
+                if crate::typing::text(&aim.key()).is_empty() {
+                    crate::typing::set(&aim.key(), format!("/{name} "));
+                }
+                self.dictate_into(aim);
+                return None;
+            }
+            return self.speak(board);
         }
         None
     }
@@ -1906,20 +1911,16 @@ impl Screen {
     fn ask(&mut self, purpose: Purpose, job: Option<crate::sessions::Job>) {
         let Some(job) = job else { return };
         self.close_sheet();
-        self.listen(To::Words(purpose), &job.config, Path::new(&job.cwd));
+        self.listen(
+            To::Draft(Aim::Words(purpose)),
+            &job.config,
+            Path::new(&job.cwd),
+        );
     }
 
     /// Listens to a phrase that belongs to no session.
     fn ask_here(&mut self, purpose: Purpose) {
-        let config = self.accounts.first().map(|a| a.config.clone());
-        let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
-        if let (Some(config), Some(folder)) = (config, folder) {
-            // An empty folder of its own, as for dictating in any app.
-            let _ = std::fs::create_dir_all(&folder);
-            self.listen(To::Words(purpose), &config, &folder);
-        } else {
-            self.note = Some(t!("panel.voice_needs_claude").into());
-        }
+        self.dictate_into(Aim::Words(purpose));
     }
 
     /// What was said is there: looks for it, or sends it after its command.
@@ -2295,9 +2296,12 @@ impl Screen {
         if self.sending {
             return None;
         }
-        let shot = self.shot.as_ref();
-        let before = shot.map(|s| s.file.to_string_lossy().into_owned());
-        self.speak_after(board, before.unwrap_or_default())
+        let session = self.list.session(board)?;
+        if session.job.is_none() {
+            return self.list.speak(board);
+        }
+        self.dictate_into(Aim::Session(session.id.clone()));
+        None
     }
 
     /// Starts a message with the text that was copied. Nothing is sent yet.
@@ -2317,11 +2321,6 @@ impl Screen {
         self.write(board, before.unwrap_or_default(), First::Copied, None);
     }
 
-    /// The same, with something written before.
-    fn speak_after(&mut self, board: &mut Board, before: String) -> Option<Leave> {
-        self.write(board, before, First::Listen, None)
-    }
-
     /// Writes a message in the open session, with something put before it, or going back first.
     fn write(
         &mut self,
@@ -2338,6 +2337,7 @@ impl Screen {
         let taken = first == First::Queue;
         self.voice = Some(Voice {
             taken,
+            sends: false,
             talk: Talk::start(Place {
                 before,
                 first,
@@ -2351,7 +2351,7 @@ impl Screen {
 
     fn dictate(&mut self, start: Start) {
         let (config, folder) = (start.config.clone(), start.folder.clone());
-        self.listen(To::Agent(start), &config, &folder);
+        self.listen(To::Draft(Aim::Start(start)), &config, &folder);
     }
 
     /// Listens in an empty prompt, only to write down what you say.
@@ -2369,6 +2369,7 @@ impl Screen {
             talk: Talk::start(place),
             to,
             taken: false,
+            sends: false,
         });
     }
 
@@ -2376,29 +2377,24 @@ impl Screen {
     pub fn sample_voice(&mut self, talk: Talk, start: Option<Start>) {
         self.voice = Some(Voice {
             talk,
-            to: start.map_or(To::Session, To::Agent),
+            to: start.map_or(To::Session, |s| To::Draft(Aim::Start(s))),
             taken: false,
+            sends: false,
         });
     }
 
     /// The buttons while talking: Y stops or goes on, A sends, X erases, RT (or LT + A) pastes, B
     /// cancels.
-    fn talking(&mut self, keys: Keys) -> Option<Leave> {
+    fn talking(&mut self, board: &mut Board, keys: Keys) -> Option<Leave> {
+        if let Some(leave) = self.add_said(board) {
+            return leave;
+        }
         let on = |control: Control| keys.pressed.contains(&control);
         let (a, b, y) = (on(Control::A), on(Control::B), on(Control::Y));
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
-            let to = to.clone();
-            self.voice = None;
-            match to {
-                To::Agent(start) => {
-                    self.starting = true;
-                    self.tasks.push(Task::Start(start, view.text));
-                }
-                To::Words(purpose) => self.use_words(purpose, &view.text),
-                To::Session => self.shot = None,
-            }
+            (self.voice, self.shot) = (None, None);
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
         } else if b {
@@ -2416,6 +2412,10 @@ impl Screen {
             }
         } else if a {
             talk.send();
+            let trusts = view.phase == Phase::Trust;
+            if let Some(voice) = self.voice.as_mut().filter(|_| !trusts) {
+                voice.sends = true;
+            }
         } else if y {
             talk.toggle();
         } else if on(Control::X) {
@@ -2432,7 +2432,7 @@ impl Screen {
     /// What the phrase being said is for, when it is not a message.
     pub fn purpose(&self) -> Option<&Purpose> {
         match &self.voice.as_ref()?.to {
-            To::Words(purpose) => Some(purpose),
+            To::Draft(Aim::Words(purpose)) => Some(purpose),
             _ => None,
         }
     }
@@ -2657,10 +2657,10 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 selected: 1,
             };
         }
-        "chat" | "talk" | "commands" | "letters" | "models" | "messages" | "ways" | "terminal"
-        | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link" | "code"
-        | "picture" | "viewer" | "file" | "agents" | "steps" | "step" | "changes" | "run"
-        | "options" | "modes" | "console" | "scheduled" | "aside" => {
+        "chat" | "talk" | "write" | "commands" | "letters" | "models" | "messages" | "ways"
+        | "terminal" | "shots" | "shot" | "menu" | "asked" | "zone" | "idle" | "rich" | "link"
+        | "code" | "picture" | "viewer" | "file" | "agents" | "steps" | "step" | "changes"
+        | "run" | "options" | "modes" | "console" | "scheduled" | "aside" => {
             // The first one asks for something; the lists are for one that does not.
             let which = if matches!(kind, "chat" | "talk") {
                 0
@@ -2738,8 +2738,14 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             chat.viewer = Some(Viewer::new(file.clone(), now));
         }
     }
-    screen.places = vec![TerminalApp::Orca, TerminalApp::Terminal];
     screen.commands = Some(sample_commands());
+    (screen.orders, screen.brain) = (true, true);
+    if kind == "write" {
+        screen.take_keyboard(board, false);
+        if let Some(aim) = screen.aim(board) {
+            crate::typing::set(&aim.key(), t!("panel.sample_written").into());
+        }
+    }
     match kind {
         "commands" | "letters" => screen.open_sheet(Kind::Commands),
         "models" => screen.open_sheet(Kind::Models),
@@ -2766,7 +2772,6 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
                 Kind::Messages
             });
         }
-        "terminal" => screen.open_sheet(Kind::Terminal),
         "options" | "modes" | "console" | "scheduled" | "run" => {
             let id = screen.list.order[3].clone();
             let url = "https://github.com/shop/web/pull/12";
@@ -2833,7 +2838,13 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     }
     let said = t!("panel_view.sample_said");
     match kind {
-        "talk" | "dictate" => screen.sample_voice(Talk::sample(Phase::Listening, said), None),
+        "talk" | "dictate" => {
+            let aim = screen.aim(board);
+            screen.sample_voice(Talk::sample(Phase::Listening, said), None);
+            if let (Some(voice), Some(aim)) = (&mut screen.voice, aim) {
+                voice.to = To::Draft(aim);
+            }
+        }
         "search" | "aside" => {
             let words = if kind == "search" {
                 Purpose::Search
@@ -2847,7 +2858,7 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             };
             screen.sample_voice(Talk::sample(Phase::Listening, said), None);
             if let Some(voice) = &mut screen.voice {
-                voice.to = To::Words(words);
+                voice.to = To::Draft(Aim::Words(words));
             }
         }
         "trust" => screen.sample_voice(Talk::sample(Phase::Trust, ""), None),
@@ -2925,14 +2936,14 @@ mod tests {
     const TICK: Duration = Duration::from_millis(4);
     const LATER: Duration = Duration::from_secs(1);
 
-    struct Pad {
-        screen: Screen,
-        board: Board,
+    pub(super) struct Pad {
+        pub(super) screen: Screen,
+        pub(super) board: Board,
         now: Instant,
     }
 
     impl Pad {
-        fn new(board: Board) -> Pad {
+        pub(super) fn new(board: Board) -> Pad {
             let accounts = [".claude", ".claude-home"].map(|name| Account {
                 config: name.into(),
                 name: name.into(),
@@ -2952,7 +2963,7 @@ mod tests {
         }
 
         /// A quick press, and letting go.
-        fn tap(&mut self, control: Control) -> Option<Leave> {
+        pub(super) fn tap(&mut self, control: Control) -> Option<Leave> {
             let leave = self.keys(Keys {
                 pressed: &[control],
                 a_down: control == Control::A,
@@ -2962,12 +2973,12 @@ mod tests {
             leave.or_else(|| self.keys(Keys::default()))
         }
 
-        fn wait(&mut self, time: Duration) -> Option<Leave> {
+        pub(super) fn wait(&mut self, time: Duration) -> Option<Leave> {
             self.now += time;
             self.keys(Keys::default())
         }
 
-        fn down(&mut self, steps: i32) {
+        pub(super) fn down(&mut self, steps: i32) {
             self.keys(Keys {
                 moved: steps,
                 ..Keys::default()
@@ -2975,7 +2986,7 @@ mod tests {
         }
     }
 
-    fn asks(board: &mut Board, session: &str, command: &str) -> Reply {
+    pub(super) fn asks(board: &mut Board, session: &str, command: &str) -> Reply {
         let reply = Reply::default();
         let mut m = message(session, Event::Permission);
         m.tool = "Bash".into();
@@ -2998,7 +3009,7 @@ mod tests {
     }
 
     /// `a` (work) is done and `b` (home) is working, both in the background.
-    fn two() -> Board {
+    pub(super) fn two() -> Board {
         let mut board = Board::default();
         board.on_message(&message("a", Event::Done), 1);
         board.on_message(&message("b", Event::Resumed), 1);
@@ -3353,33 +3364,6 @@ mod tests {
 
     fn at(pad: &Pad) -> usize {
         pad.screen.sheet.map_or(99, |s| s.at)
-    }
-
-    #[test]
-    fn asks_once_where_the_terminal_opens() {
-        let mut pad = conversation();
-        pad.screen.places = vec![TerminalApp::Orca, TerminalApp::Terminal];
-        pad.tap(Control::A);
-        assert_eq!(pad.tap(Control::A), None);
-        assert_eq!(pad.screen.sheet.map(|s| s.kind), Some(Kind::Terminal));
-        assert_eq!(pad.tap(Control::A), Some(Leave::Go("a".into())));
-        assert_eq!(pad.screen.choices.terminal, Some(TerminalApp::Orca));
-        assert!(matches!(&pad.screen.take_tasks()[..], [Task::Save(_)]));
-        pad.wait(LATER);
-        pad.tap(Control::A);
-        assert_eq!(
-            pad.tap(Control::A),
-            Some(Leave::Go("a".into())),
-            "never again"
-        );
-        // It is changed at the end of the commands.
-        pad.wait(LATER);
-        pad.tap(Control::Menu);
-        pad.down(99);
-        pad.tap(Control::A);
-        pad.down(1);
-        assert_eq!(pad.tap(Control::A), None, "only changed");
-        assert_eq!(pad.screen.choices.terminal, Some(TerminalApp::Terminal));
     }
 
     #[test]

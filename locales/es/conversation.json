@@ -1,0 +1,6 @@
+{
+  "pressed": "Clic: {names}",
+  "wrote": "Escribí en: {names}",
+  "steps.one": "{count} paso",
+  "steps.other": "{count} pasos"
+}

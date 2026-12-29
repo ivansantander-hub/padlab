@@ -2,7 +2,7 @@
 //! by posting their system shortcuts.
 //!
 //! macOS ignores a synthetic double tap of Fn, and pressing «Start Dictation…» in the app's menu
-//! only works in native apps (web-based ones like Teams or Orca ignore it or lack the item). A
+//! only works in native apps (web-based ones like Teams ignore it or lack the item). A
 //! custom Dictation shortcut is handled by the system itself, so it works in every app; the user
 //! sets it once in System Settings → Keyboard → Dictation → Shortcut → Customize.
 

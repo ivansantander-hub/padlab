@@ -112,15 +112,9 @@
   "zone_move": "Move the area",
   "capture": "Capture",
   "shot_hint": "Screenshot attached. Talk about it, or send it alone.",
-  "sheet_terminal": "Where should it open?",
   "sheet_commands": "Commands",
   "sheet_models": "Which model? New sessions will use it too.",
   "sheet_shots": "What to capture?",
-  "place_orca": "If it is closed, it is opened.",
-  "place_terminal": "The Mac's own, in a new window.",
-  "place_unset": "Asks the first time",
-  "place_now": "Now: {app}",
-  "place_setting": "Where the terminal opens",
   "shot_window": "The window behind",
   "shot_window_note": "Where you were before opening the panel",
   "shot_screen": "The whole screen",
@@ -135,7 +129,6 @@
   "picture": "Screenshot",
   "remove_picture": "Remove picture",
   "commands": "Commands",
-  "always_here": "Always open here",
   "change": "Change",
   "run": "Run",
   "with_words": "With words",
@@ -280,5 +273,7 @@
   "say_watch": "Say what to watch",
   "tab_brain": "Brain",
   "say_agent": "Say what you need",
-  "say_to_agent": "Say something to the agent"
+  "say_to_agent": "Say something to the agent",
+  "write_say": "Add by voice",
+  "write_leave": "Leave it here"
 }

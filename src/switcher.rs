@@ -1,8 +1,8 @@
 //! The LB switcher: open apps (most recent first) and, inside each, what can be switched to —
-//! windows, browser tabs, Orca terminals and worktrees.
+//! windows, browser tabs.
 //!
 //! Listing apps is fast (it runs when the panel opens); an app's entries can take a few hundred
-//! milliseconds (AppleScript, the Orca CLI), so they are fetched on a worker thread.
+//! milliseconds (AppleScript), so they are fetched on a worker thread.
 
 // Most of this module feeds the macOS backend; elsewhere it only builds (portable stubs).
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -13,7 +13,7 @@ pub struct AppInfo {
     pub name: String,
     pub pid: i32,
     pub bundle: String,
-    /// Where the app's bundle is (`/Applications/Orca.app`), to recognize its helper processes.
+    /// Where the app's bundle is (`/Applications/Notes.app`), to recognize its helper processes.
     pub path: String,
     /// The app's icon, premultiplied RGBA, `ICON` pixels square.
     pub icon: Option<std::sync::Arc<Vec<u8>>>,
@@ -45,24 +45,13 @@ pub enum Target {
         window: usize,
         tab: usize,
     },
-    OrcaTerminal {
-        pid: i32,
-        handle: String,
-    },
-    OrcaWorktree {
-        pid: i32,
-        id: String,
-    },
 }
 
 impl Target {
     /// The app the target belongs to.
     pub const fn pid(&self) -> i32 {
         match self {
-            Target::Window { pid, .. }
-            | Target::Tab { pid, .. }
-            | Target::OrcaTerminal { pid, .. }
-            | Target::OrcaWorktree { pid, .. } => *pid,
+            Target::Window { pid, .. } | Target::Tab { pid, .. } => *pid,
         }
     }
 }
@@ -79,8 +68,6 @@ pub struct Entry {
     pub minimized: bool,
     /// This entry is what the app is showing right now.
     pub current: bool,
-    /// A Claude session in this entry finished or needs you.
-    pub claude: Option<crate::claude_hooks::Event>,
     pub target: Target,
 }
 
@@ -89,8 +76,6 @@ pub struct Entry {
 pub enum EntryKind {
     Window,
     Tab,
-    Terminal,
-    Worktree,
 }
 
 impl std::fmt::Display for EntryKind {
@@ -99,8 +84,6 @@ impl std::fmt::Display for EntryKind {
         f.write_str(match self {
             Self::Window => "window",
             Self::Tab => "tab",
-            Self::Terminal => "terminal",
-            Self::Worktree => "worktree",
         })
     }
 }
@@ -115,7 +98,6 @@ impl Entry {
             (Target::Window { index, .. }, _) => {
                 t!("switcher.untitled_window", number = index + 1).into()
             }
-            (_, EntryKind::Terminal) => t!("switcher.untitled_terminal").into(),
             _ => std::borrow::Cow::Borrowed(""),
         }
     }
@@ -312,12 +294,10 @@ impl Picker {
             return false;
         };
         let current = list.iter().position(|e| e.current);
-        let claude = list.iter().position(|e| e.claude.is_some());
-        let entry = match (claude, current) {
-            (Some(i), _) => i,
-            (None, Some(i)) if front => (i + 1) % list.len(),
-            (None, Some(i)) => i,
-            (None, None) => 0,
+        let entry = match current {
+            Some(i) if front => (i + 1) % list.len(),
+            Some(i) => i,
+            None => 0,
         };
         self.entry = entry;
         self.in_entries = true;
@@ -328,8 +308,8 @@ impl Picker {
         self.in_entries = false;
     }
 
-    /// What X would close, and how to say it: the selected entry (window, tab, terminal) or,
-    /// in the app list, the app. Worktrees are not closed from here (that would delete them).
+    /// What X would close, and how to say it: the selected entry (window or tab) or, in
+    /// the app list, the app.
     pub fn closable(&self) -> Option<(Choice, &'static str)> {
         let choice = self.choice()?;
         let label = match &choice {
@@ -337,8 +317,6 @@ impl Picker {
             Choice::App(_) => t!("switcher.close_app"),
             Choice::Entry(Target::Window { .. }) => t!("switcher.close_window"),
             Choice::Entry(Target::Tab { .. }) => t!("switcher.close_tab"),
-            Choice::Entry(Target::OrcaTerminal { .. }) => t!("switcher.close_terminal"),
-            Choice::Entry(Target::OrcaWorktree { .. }) => return None,
         };
         Some((choice, label))
     }
@@ -405,7 +383,7 @@ impl Picker {
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    activate, app_name, apps, close, entries, front_window, frontmost, go, go_to_session, has_orca,
+    activate, app_name, apps, close, entries, front_window, frontmost, go, go_to_session,
     installed, open, open_session, running,
 };
 
@@ -485,18 +463,8 @@ pub fn go_to_session(_: &crate::claude_hooks::Origin, _: &str) -> Result<i32, St
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn open_session(
-    _: &crate::sessions::Job,
-    _: &str,
-    _: Option<&str>,
-    _: Option<TerminalApp>,
-) -> Result<i32, String> {
+pub fn open_session(_: &crate::sessions::Job) -> Result<i32, String> {
     Err(t!("switcher.macos_only").into())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn has_orca() -> bool {
-    false
 }
 
 /// Bundle id → AppleScript name of the browsers whose tabs are listed.
@@ -508,18 +476,8 @@ const CHROMIUM: &[(&str, &str)] = &[
 ];
 const SAFARI: &str = "com.apple.Safari";
 
-/// Where a session's terminal opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TerminalApp {
-    Orca,
-    Terminal,
-}
-
-pub const ORCA: &str = "com.stablyai.orca";
-
-/// Whether an app is a terminal and nothing else. Orca is not here: it pastes pictures and files
-/// itself, and it also has a browser and an editor.
+/// Whether an app is a terminal and nothing else. An editor with a terminal inside is not here: it
+/// pastes pictures and files itself.
 #[cfg(target_os = "macos")]
 pub fn only_terminal(bundle: &str) -> bool {
     const TERMINALS: [&str; 7] = [
@@ -554,7 +512,6 @@ fn parse_tabs(pid: i32, bundle: &str, text: &str) -> Vec<Entry> {
                 detail: site(url),
                 minimized: false,
                 current: active && window == 1,
-                claude: None,
                 target: Target::Tab {
                     pid,
                     bundle: bundle.to_string(),
@@ -578,85 +535,6 @@ fn site(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_string()
 }
 
-/// The last path component, used to name an Orca workspace by its folder.
-fn folder(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .to_string()
-}
-
-/// Orca's `terminal list` and `worktree list` JSON → entries: live terminals first, then the
-/// worktrees (archived ones left out).
-fn parse_orca(pid: i32, terminals: &str, worktrees: &str) -> Vec<Entry> {
-    let mut out = Vec::new();
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(terminals)
-        && let Some(list) = value["result"]["terminals"].as_array()
-    {
-        for t in list {
-            if t["orphaned"].as_bool() == Some(true) {
-                continue;
-            }
-            let Some(handle) = t["handle"].as_str() else {
-                continue;
-            };
-            out.push(Entry {
-                label: t["title"].as_str().unwrap_or_default().to_string(),
-                kind: EntryKind::Terminal,
-                detail: folder(t["worktreePath"].as_str().unwrap_or("")),
-                minimized: false,
-                current: false,
-                claude: None,
-                target: Target::OrcaTerminal {
-                    pid,
-                    handle: handle.to_string(),
-                },
-            });
-        }
-    }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(worktrees)
-        && let Some(list) = value["result"]["worktrees"].as_array()
-    {
-        for w in list {
-            if w["isArchived"].as_bool() == Some(true) {
-                continue;
-            }
-            let Some(id) = w["id"].as_str() else { continue };
-            let path = w["path"].as_str().unwrap_or("");
-            let name = w["displayName"].as_str().unwrap_or("").to_string();
-            out.push(Entry {
-                label: if name.is_empty() { folder(path) } else { name },
-                kind: EntryKind::Worktree,
-                detail: folder(path),
-                minimized: false,
-                current: false,
-                claude: None,
-                target: Target::OrcaWorktree {
-                    pid,
-                    id: id.to_string(),
-                },
-            });
-        }
-    }
-    out
-}
-
-/// The open Orca terminal whose title is this session's (titles may keep Claude's hyphens).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn tab_named(list: &serde_json::Value, name: &str) -> Option<String> {
-    if name.is_empty() {
-        return None;
-    }
-    let shows = |t: &&serde_json::Value| {
-        let title = t["title"].as_str().unwrap_or_default().replace('-', " ");
-        let title = title.trim_start_matches(|c: char| !c.is_alphanumeric());
-        t["connected"].as_bool() == Some(true) && title == name.replace('-', " ")
-    };
-    let found = list["result"]["terminals"].as_array()?.iter().find(shows)?;
-    found["handle"].as_str().map(str::to_string)
-}
-
 #[cfg(target_os = "macos")]
 pub(crate) mod mac {
     use std::ffi::{c_char, c_void};
@@ -667,10 +545,7 @@ pub(crate) mod mac {
     use objc2::{class, msg_send};
     use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
-    use super::{
-        AppInfo, CHROMIUM, Choice, Entry, EntryKind, ICON, ORCA, SAFARI, Target, TerminalApp,
-        parse_orca, parse_tabs,
-    };
+    use super::{AppInfo, CHROMIUM, Choice, Entry, EntryKind, ICON, SAFARI, Target, parse_tabs};
 
     type CFTypeRef = *const c_void;
 
@@ -1279,7 +1154,6 @@ pub(crate) mod mac {
                     detail: String::new(),
                     minimized,
                     current: index == 0,
-                    claude: None,
                     target: Target::Window {
                         pid: app.pid,
                         index,
@@ -1342,24 +1216,6 @@ return out"#
             .map(|(_, n)| *n)
     }
 
-    fn orca_cli(pid: i32) -> Option<std::path::PathBuf> {
-        autoreleasepool(|_| {
-            // SAFETY: documented NSRunningApplication selectors; pointers checked.
-            unsafe {
-                let app: *mut AnyObject = msg_send![
-                    class!(NSRunningApplication),
-                    runningApplicationWithProcessIdentifier: pid
-                ];
-                let app = app.as_ref()?;
-                let url: *mut AnyObject = msg_send![app, bundleURL];
-                let url = url.as_ref()?;
-                let path: *mut NSString = msg_send![url, path];
-                let path = path.as_ref()?.to_string();
-                Some(std::path::PathBuf::from(path).join("Contents/Resources/bin/orca"))
-            }
-        })
-    }
-
     /// Where an app is, open or not.
     fn app_path(bundle: &str) -> Option<String> {
         autoreleasepool(|_| {
@@ -1375,43 +1231,6 @@ return out"#
         })
     }
 
-    pub fn has_orca() -> bool {
-        app_path(ORCA).is_some()
-    }
-
-    /// Orca, opened first if it is closed.
-    fn open_orca() -> Option<AppInfo> {
-        let running = || apps().into_iter().find(|a| a.bundle == ORCA);
-        if let Some(app) = running() {
-            return Some(app);
-        }
-        let cli = std::path::PathBuf::from(app_path(ORCA)?).join("Contents/Resources/bin/orca");
-        // It waits until Orca can be asked for things.
-        run_orca(&cli, &["open"]).ok()?;
-        (0..40).find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            running()
-        })
-    }
-
-    fn orca(pid: i32, args: &[&str]) -> Result<String, String> {
-        let cli = orca_cli(pid).ok_or_else(|| t!("switcher.orca_cli_not_found"))?;
-        run_orca(&cli, args)
-    }
-
-    fn run_orca(cli: &std::path::Path, args: &[&str]) -> Result<String, String> {
-        let out = Command::new(cli)
-            .args(args)
-            .current_dir(std::env::temp_dir())
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-        }
-    }
-
     /// What can be switched to inside an app.
     pub fn entries(app: &AppInfo) -> Vec<Entry> {
         if let Some(name) = browser_name(&app.bundle)
@@ -1420,14 +1239,6 @@ return out"#
             let tabs = parse_tabs(app.pid, &app.bundle, &text);
             if !tabs.is_empty() {
                 return tabs;
-            }
-        }
-        if app.bundle == ORCA {
-            let terminals = orca(app.pid, &["terminal", "list", "--json"]).unwrap_or_default();
-            let worktrees = orca(app.pid, &["worktree", "list", "--json"]).unwrap_or_default();
-            let list = parse_orca(app.pid, &terminals, &worktrees);
-            if !list.is_empty() {
-                return list;
             }
         }
         windows(app)
@@ -1549,7 +1360,7 @@ return out"#
     }
 
     /// Closes an app (asking it to quit, so it can offer to save), a window (its close
-    /// button), a browser tab or an Orca terminal.
+    /// button), or a browser tab.
     pub fn close(choice: &Choice) -> Result<(), String> {
         match choice {
             Choice::App(pid) => {
@@ -1602,37 +1413,20 @@ return out"#
                 ))
                 .map(|_| ())
             }
-            Choice::Entry(Target::OrcaTerminal { pid, handle }) => {
-                orca(*pid, &["terminal", "close", "--terminal", handle]).map(|_| ())
-            }
-            Choice::Entry(Target::OrcaWorktree { .. }) => {
-                Err(t!("switcher.worktrees_not_closed").into())
-            }
             Choice::Open(_) => Err(t!("switcher.app_not_open").into()),
         }
     }
 
-    /// Brings the terminal a Claude session runs in to the front; returns its app's pid. Orca,
-    /// Terminal and iTerm show the exact tab; other apps, the window named after the folder.
+    /// Brings the terminal a Claude session runs in to the front; returns its app's pid. Terminal
+    /// and iTerm show the exact tab; other apps, the window named after the folder.
     pub fn go_to_session(
         origin: &crate::claude_hooks::Origin,
         folder: &str,
     ) -> Result<i32, String> {
         let app = apps()
             .into_iter()
-            .find(|a| origin.in_app(a.pid, &a.bundle, &a.path))
+            .find(|a| origin.in_app(a.pid, &a.path))
             .ok_or_else(|| t!("switcher.session_without_window"))?;
-        if app.bundle == ORCA
-            && let Some(handle) = &origin.terminal
-        {
-            let target = Target::OrcaTerminal {
-                pid: app.pid,
-                handle: handle.clone(),
-            };
-            if go(&target).is_ok() {
-                return Ok(app.pid);
-            }
-        }
         let tty = origin
             .pids
             .first()
@@ -1654,29 +1448,9 @@ return out"#
         Ok(app.pid)
     }
 
-    /// Shows a background session, in Orca or in Terminal as you chose (`prefer`); without a
-    /// choice, in Orca when it was started there and Orca is open (`terminal` is its handle). In
-    /// Orca it goes to the tab that already shows it (its list of agents names the tab after the
-    /// session, `name`), or opens one. Returns the app's pid.
-    pub fn open_session(
-        job: &crate::sessions::Job,
-        name: &str,
-        terminal: Option<&str>,
-        prefer: Option<TerminalApp>,
-    ) -> Result<i32, String> {
+    /// Shows a background session in a new window of Terminal. Returns the app's pid.
+    pub fn open_session(job: &crate::sessions::Job) -> Result<i32, String> {
         let command = job.command();
-        let orca = match (prefer, terminal) {
-            (Some(TerminalApp::Orca), _) => open_orca(),
-            (None, Some(_)) => apps().into_iter().find(|a| a.bundle == ORCA),
-            _ => None,
-        };
-        let handle = terminal.unwrap_or_default();
-        if let Some(app) = orca
-            && orca_tab(app.pid, handle, name, &job.cwd, &command).is_ok()
-        {
-            activate(app.pid)?;
-            return Ok(app.pid);
-        }
         let quoted = command.replace('\\', "\\\\").replace('"', "\\\"");
         osascript(&format!(
             "tell application \"Terminal\"\n  activate\n  do script \"{quoted}\"\nend tell"
@@ -1687,44 +1461,6 @@ return out"#
             .ok_or_else(|| t!("switcher.session_without_window"))?;
         activate(app.pid)?;
         Ok(app.pid)
-    }
-
-    /// The Orca tab named after the session, or a new one running `command`: in the worktree of
-    /// the terminal `handle`, in the session's folder, or (when Orca does not have it) in any.
-    fn orca_tab(
-        pid: i32,
-        handle: &str,
-        name: &str,
-        cwd: &str,
-        command: &str,
-    ) -> Result<(), String> {
-        let list = orca(pid, &["terminal", "list", "--json"])?;
-        let list: serde_json::Value = serde_json::from_str(&list).map_err(|e| e.to_string())?;
-        if let Some(handle) = super::tab_named(&list, name) {
-            return go(&Target::OrcaTerminal { pid, handle });
-        }
-        let known = list["result"]["terminals"].as_array();
-        let worktree = |t: &serde_json::Value| Some(format!("id:{}", t["worktreeId"].as_str()?));
-        let its = known.and_then(|l| l.iter().find(|t| t["handle"] == handle));
-        let any = known.and_then(|l| l.iter().find_map(worktree));
-        let places = [its.and_then(worktree), Some(format!("path:{cwd}")), any];
-        let mut result = Err(String::new());
-        for place in places.iter().flatten() {
-            let create = [
-                "terminal",
-                "create",
-                "--worktree",
-                place,
-                "--command",
-                command,
-                "--focus",
-            ];
-            result = orca(pid, &create).map(drop);
-            if result.is_ok() {
-                break;
-            }
-        }
-        result
     }
 
     /// Selects the tab with this terminal device, in the terminals that can be asked for it.
@@ -2004,15 +1740,6 @@ end tell"#
                 osascript(&script)?;
                 activate(*pid)
             }
-            Target::OrcaTerminal { pid, handle } => {
-                orca(*pid, &["terminal", "switch", "--terminal", handle])?;
-                activate(*pid)
-            }
-            Target::OrcaWorktree { pid, id } => {
-                let selector = format!("id:{id}");
-                orca(*pid, &["worktree", "activate", "--worktree", &selector])?;
-                activate(*pid)
-            }
         }
     }
 }
@@ -2039,18 +1766,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn finds_the_orca_tab_that_shows_a_session() {
-        let list = serde_json::json!({ "result": { "terminals": [
-            { "handle": "a", "title": "fix the cart", "connected": false },
-            { "handle": "b", "title": "2 awaiting input · claude agents", "connected": true },
-            { "handle": "c", "title": "✳ fix-the-cart", "connected": true },
-        ]}});
-        assert_eq!(tab_named(&list, "fix the cart").as_deref(), Some("c"));
-        assert_eq!(tab_named(&list, "fix"), None);
-        assert_eq!(tab_named(&list, ""), None);
-    }
-
     fn app(name: &str, pid: i32) -> AppInfo {
         AppInfo {
             name: name.into(),
@@ -2068,24 +1783,12 @@ mod tests {
             detail: String::new(),
             minimized: false,
             current,
-            claude: None,
             target: Target::Window {
                 pid,
                 index,
                 title: format!("w{index}"),
             },
         }
-    }
-
-    #[test]
-    fn entering_picks_the_entry_where_claude_waits() {
-        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2)]);
-        let mut waiting = window(2, 1, false);
-        waiting.claude = Some(crate::claude_hooks::Event::NeedsInput);
-        p.entries
-            .insert(2, vec![window(2, 0, true), waiting.clone()]);
-        assert!(p.enter());
-        assert_eq!(p.choice(), Some(Choice::Entry(waiting.target)));
     }
 
     #[test]
@@ -2112,7 +1815,7 @@ mod tests {
 
     #[test]
     fn closed_apps_open_and_jump_by_letter() {
-        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2), app("Edge", 3)]);
+        let mut p = Picker::new(vec![app("Notes", 1), app("Teams", 2), app("Edge", 3)]);
         p.zones = [1, 2, 2];
         p.add_closed(
             vec![closed("Notas", -1)],
@@ -2175,25 +1878,13 @@ mod tests {
     }
 
     #[test]
-    fn worktrees_are_not_closed_and_lists_shrink_safely() {
-        let mut p = Picker::new(vec![app("Orca", 7)]);
+    fn lists_shrink_safely() {
+        let mut p = Picker::new(vec![app("Notes", 7)]);
         p.app = 0;
-        let worktree = Entry {
-            label: "w".into(),
-            kind: EntryKind::Worktree,
-            detail: String::new(),
-            minimized: false,
-            current: false,
-            claude: None,
-            target: Target::OrcaWorktree {
-                pid: 7,
-                id: "x".into(),
-            },
-        };
-        p.entries.insert(7, vec![window(7, 0, true), worktree]);
+        p.entries
+            .insert(7, vec![window(7, 0, true), window(7, 1, false)]);
         p.in_entries = true;
         p.entry = 1;
-        assert!(p.closable().is_none());
         p.set_entries(7, vec![window(7, 0, true)]);
         assert_eq!(p.entry, 0);
         p.set_entries(7, Vec::new());
@@ -2202,7 +1893,7 @@ mod tests {
 
     #[test]
     fn picker_starts_on_previous_app_and_wraps() {
-        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2), app("Brave", 3)]);
+        let mut p = Picker::new(vec![app("Notes", 1), app("Teams", 2), app("Brave", 3)]);
         assert_eq!(p.choice(), Some(Choice::App(2)));
         p.step(1);
         p.step(1);
@@ -2213,7 +1904,7 @@ mod tests {
 
     #[test]
     fn picker_enters_entries_only_when_loaded() {
-        let mut p = Picker::new(vec![app("Orca", 1), app("Teams", 2)]);
+        let mut p = Picker::new(vec![app("Notes", 1), app("Teams", 2)]);
         assert!(!p.enter(), "nothing loaded yet");
         assert!(!p.in_entries);
         p.entries
@@ -2259,22 +1950,6 @@ mod tests {
                 tab: 2
             }
         );
-    }
-
-    #[test]
-    fn parses_orca_terminals_then_worktrees() {
-        let terminals = r#"{"result":{"terminals":[
-            {"handle":"term_1","title":"claude","worktreePath":"/Users/x/orca/workspaces/sandbox","orphaned":false},
-            {"handle":"term_2","title":"old","worktreePath":"/a","orphaned":true}]}}"#;
-        let worktrees = r#"{"result":{"worktrees":[
-            {"id":"r::/Users/x/webapp","path":"/Users/x/webapp","displayName":"main","isArchived":false},
-            {"id":"r::/old","path":"/old","displayName":"old","isArchived":true}]}}"#;
-        let list = parse_orca(3, terminals, worktrees);
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].kind, EntryKind::Terminal);
-        assert_eq!(list[0].detail, "sandbox");
-        assert_eq!(list[1].kind, EntryKind::Worktree);
-        assert_eq!(list[1].detail, "webapp");
     }
 }
 

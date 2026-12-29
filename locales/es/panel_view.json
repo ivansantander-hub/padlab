@@ -112,15 +112,9 @@
   "zone_move": "Mover la zona",
   "capture": "Capturar",
   "shot_hint": "Captura adjunta. Habla sobre ella o envíala sola.",
-  "sheet_terminal": "¿Dónde la abro?",
   "sheet_commands": "Comandos",
   "sheet_models": "¿Qué modelo? Queda también para las sesiones nuevas.",
   "sheet_shots": "¿Qué capturo?",
-  "place_orca": "Si está cerrado, lo abro.",
-  "place_terminal": "La del Mac, en una ventana nueva.",
-  "place_unset": "Pregunta la primera vez",
-  "place_now": "Ahora: {app}",
-  "place_setting": "Dónde abrir la terminal",
   "shot_window": "La ventana de atrás",
   "shot_window_note": "Donde estabas antes de abrir el panel",
   "shot_screen": "Toda la pantalla",
@@ -135,7 +129,6 @@
   "picture": "Pantallazo",
   "remove_picture": "Quitar imagen",
   "commands": "Comandos",
-  "always_here": "Abrir aquí siempre",
   "change": "Cambiar",
   "run": "Ejecutar",
   "with_words": "Con texto",
@@ -280,5 +273,7 @@
   "say_watch": "Di qué quieres ver",
   "tab_brain": "Cerebro",
   "say_agent": "Di qué necesitas",
-  "say_to_agent": "Dile algo al agente"
+  "say_to_agent": "Dile algo al agente",
+  "write_say": "Añadir hablando",
+  "write_leave": "Dejarlo aquí"
 }

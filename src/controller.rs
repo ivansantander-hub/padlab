@@ -1,6 +1,6 @@
 //! "controller mode": the pad drives the computer. Buttons become keys (with LT as a second layer), the
 //! right stick moves the mouse, the left stick scrolls and RT clicks. It runs on its own thread
-//! with its own gilrs, so it keeps working while another app (a terminal, Orca) is in front.
+//! with its own gilrs, so it keeps working while another app (a terminal, a browser) is in front.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use gilrs::{Axis, Button, EventType};
 use crate::floating::{self, Dock};
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
-use crate::switcher::TerminalApp;
+use crate::typing::{Event, Shortcut};
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
@@ -50,6 +50,8 @@ pub struct Config {
     pub assistant: bool,
     /// Where the panels go on the screen.
     pub dock: Dock,
+    /// Opens the panel ready to write, in any app.
+    pub shortcut: Shortcut,
 }
 
 impl Default for Config {
@@ -69,6 +71,7 @@ impl Default for Config {
             voice_orders: true,
             assistant: false,
             dock: Dock::Center,
+            shortcut: Shortcut::default(),
         }
     }
 }
@@ -136,6 +139,9 @@ impl Config {
             if let Some(dock) = v["dock"].as_str().and_then(Dock::from_id) {
                 config.dock = dock;
             }
+            if let Some(keys) = v["shortcut"].as_str().and_then(Shortcut::from_id) {
+                config.shortcut = keys;
+            }
             if let Some(on) = v["tv"].as_bool() {
                 config.tv = on;
             }
@@ -162,6 +168,7 @@ impl Config {
             "voice_orders": self.voice_orders,
             "assistant": self.assistant,
             "dock": self.dock.id(),
+            "shortcut": self.shortcut.id(),
             "mouse_speed": self.mouse_speed,
             "magnet": self.magnet,
             "scroll_speed": self.scroll_speed,
@@ -205,7 +212,7 @@ pub struct Status {
     /// Claude Code just finished or needs an answer; the app vibrates the pad for it.
     pub claude: Option<crate::claude_hooks::Event>,
     /// Claude sessions that finished or need you and have not been answered yet; the switcher
-    /// marks their app (and their Orca terminal).
+    /// marks their app.
     pub waiting: Vec<crate::claude_hooks::Waiting>,
     /// The last button pressed and what it did, for the on-screen label (button, action, when).
     pub hud: Option<(&'static str, String, Instant)>,
@@ -664,9 +671,6 @@ fn modifier(m: Mod) -> Key {
 
 /// How long after writing what you said Enter follows: the app has to paste it first.
 const SENDING: Duration = Duration::from_millis(250);
-/// How long the first X waits for a second one in Orca.
-const DOUBLE_X: Duration = Duration::from_millis(350);
-
 fn chord(enigo: &mut Enigo, key: Key, mods: &[Key]) -> enigo::InputResult<()> {
     for m in mods {
         enigo.key(*m, Direction::Press)?;
@@ -962,7 +966,7 @@ fn follow_aside(s: &mut Status, now: Instant) {
     }
 }
 
-fn open_panel(status: &Mutex<Status>, brain: bool) {
+fn open_panel(status: &Mutex<Status>, brain: bool, orders: bool) {
     sync_sessions(status);
     let back = status.lock().is_ok_and(|mut s| {
         let Some((panel, ..)) = s.aside.take() else {
@@ -976,19 +980,14 @@ fn open_panel(status: &Mutex<Status>, brain: bool) {
     }
     let choices = crate::folders::Choices::load();
     let accounts = crate::agents::accounts(&choices.names);
-    let places = if crate::switcher::has_orca() {
-        vec![TerminalApp::Orca, TerminalApp::Terminal]
-    } else {
-        Vec::new()
-    };
     report(status, |s| {
         s.notice = None;
         s.error = None;
         let now = Instant::now();
         let mut panel = crate::panel::Screen::open(&s.board, accounts, choices, now);
-        panel.places = places;
         panel.tv = crate::tv::is_on();
         panel.brain = brain;
+        panel.orders = orders;
         // What the bar said is in there.
         crate::orders::close();
         // An agent waits for you, and no conversation does.
@@ -1082,6 +1081,7 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                     }
                     Err(error) => {
                         panel.starting = false;
+                        crate::typing::came_back(&crate::panel::Aim::Start(start.clone()).key());
                         s.error = Some(error);
                     }
                 }
@@ -1129,6 +1129,16 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 }
             });
         }
+        Task::Order(words, assistant) => {
+            // It is about the app that was in front.
+            let own = i32::try_from(std::process::id()).ok();
+            let front = || crate::switcher::frontmost().map(|(pid, _)| pid);
+            let since = Instant::now();
+            while front() == own && since.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            crate::orders::written(words, assistant);
+        }
         Task::Type(id, text) => {
             use crate::talk::Typed;
             let job = session(&status, &id).and_then(|s| s.job);
@@ -1140,6 +1150,9 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 };
                 crate::talk::type_in(&place, &text, j.shown_size())
             });
+            if !matches!(typed, Some(Ok(Typed::Sent | Typed::Menu(_)))) {
+                crate::typing::came_back(&id);
+            }
             let mut menu = None;
             let note = match typed {
                 Some(Ok(Typed::Sent)) => None,
@@ -1661,19 +1674,70 @@ fn elided(title: &str) -> String {
     format!("{}…", start.trim_end())
 }
 
+/// The computer's keyboard, which the panel takes to write in it and gives back afterwards.
+#[derive(Default)]
+struct Borrowed {
+    on: bool,
+    /// The app that was in front last, unless it is PadLab.
+    front: Option<i32>,
+    seen: Option<Instant>,
+    /// Another app took it: there is nothing to give back.
+    lost: bool,
+}
+
+impl Borrowed {
+    /// Call every tick.
+    fn follow(&mut self, status: &Mutex<Status>, now: Instant) {
+        const LOOK: Duration = Duration::from_millis(300);
+        let on = status
+            .lock()
+            .is_ok_and(|s| s.panel.as_ref().is_some_and(|p| p.keyboard));
+        let changed = on != self.on;
+        if !on && (changed || self.seen.is_none_or(|at| now.duration_since(at) >= LOOK)) {
+            self.seen = Some(now);
+            let own = i32::try_from(std::process::id()).ok();
+            let front = crate::switcher::frontmost().map(|(pid, _)| pid);
+            if !changed {
+                // Written from PadLab's own window, there is nowhere to go back to.
+                self.front = front.filter(|_| front != own);
+            } else if front == own
+                && !self.lost
+                && let Some(back) = self.front
+            {
+                thread::spawn(move || crate::switcher::activate(back));
+            }
+        }
+        if changed {
+            (self.on, self.lost) = (on, false);
+        }
+    }
+
+    /// Whether there is something to write in.
+    fn takes(&self, status: &Mutex<Status>) -> bool {
+        status.lock().is_ok_and(|s| {
+            let panel = s.panel.as_ref();
+            panel.is_some_and(|p| p.aim(&s.board).is_some())
+        })
+    }
+}
+
 /// What the pad did while the Claude panel is open. Returns how to leave it, if so.
 fn panel_input(
     status: &Arc<Mutex<Status>>,
     keys: crate::panel::Keys,
+    typed: &[Event],
 ) -> Option<crate::sessions::Leave> {
     let mut guard = status.lock().ok()?;
     let s = &mut *guard;
     let panel = s.panel.as_mut()?;
     let waiting = s.board.waiting();
     let talking = panel.voice.is_some();
-    let leave = panel.input(&mut s.board, keys, Instant::now());
+    let mut leave = panel.input(&mut s.board, keys, Instant::now());
     if !talking && panel.voice.is_some() {
         crate::activity::action("claude_voice");
+    }
+    for event in typed {
+        leave = leave.or(panel.typed(*event, &mut s.board));
     }
     let tasks = panel.take_tasks();
     match leave {
@@ -1704,13 +1768,12 @@ fn panel_input(
 fn show_session(session: &crate::sessions::Session) -> (Result<i32, String>, Duration) {
     let soon = Duration::from_millis(450);
     let mut origin = crate::claude_hooks::origin_of(session.pid);
-    origin.terminal = origin.terminal.or_else(|| session.origin.terminal.clone());
     if let Some(job) = &session.job {
         let Some(pid) = crate::claude_hooks::showing(&job.arguments()) else {
-            let terminal = origin.terminal.as_deref();
-            let prefer = crate::folders::Choices::load().terminal;
-            let opened = crate::switcher::open_session(job, &session.name, terminal, prefer);
-            return (opened, Duration::from_millis(3000));
+            return (
+                crate::switcher::open_session(job),
+                Duration::from_millis(3000),
+            );
         };
         origin = crate::claude_hooks::origin_of(pid);
     }
@@ -1744,17 +1807,6 @@ fn go_to_session(status: &Arc<Mutex<Status>>, id: &str, speak: bool) {
     crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
-        let prefer = crate::folders::Choices::load().terminal;
-        let orca = |a: &crate::switcher::AppInfo| a.bundle == crate::switcher::ORCA;
-        if session.job.is_some()
-            && prefer == Some(TerminalApp::Orca)
-            && !crate::switcher::apps().iter().any(orca)
-        {
-            let opening = t!("controller.opening_orca").to_string();
-            report(&status, |s| {
-                s.notice = Some(("AA", opening, Instant::now()))
-            });
-        }
         let (result, ready) = show_session(&session);
         report(&status, |s| match result {
             Ok(pid) => {
@@ -1797,12 +1849,9 @@ fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u6
         // `Notification` follows if nobody answers in a few seconds: that one vibrates.
         return request;
     }
-    // One mark per session (or per terminal, for hooks that do not say their session).
-    s.waiting.retain(|w| {
-        let same_session = !origin.session.is_empty() && w.origin.session == origin.session;
-        let same_terminal = origin.terminal.is_some() && w.origin.terminal == origin.terminal;
-        !(same_session || same_terminal)
-    });
+    // One mark per session.
+    s.waiting
+        .retain(|w| origin.session.is_empty() || w.origin.session != origin.session);
     s.waiting.retain(|w| w.at.elapsed() < WAITING_FOR);
     if event != Event::Resumed {
         if let Some(session) = s.board.get(&origin.session) {
@@ -1854,7 +1903,7 @@ fn open_picker(status: &Arc<Mutex<Status>>) {
             let event = s
                 .waiting
                 .iter()
-                .filter(|w| w.origin.in_app(app.pid, &app.bundle, &app.path))
+                .filter(|w| w.origin.in_app(app.pid, &app.path))
                 .map(|w| w.event)
                 .max_by_key(|e| *e == crate::claude_hooks::Event::NeedsInput);
             if let Some(event) = event {
@@ -1887,7 +1936,7 @@ fn fetch_selected(status: &Arc<Mutex<Status>>) {
     }
 }
 
-/// Loads an app's entries on a worker thread (AppleScript and the Orca CLI are slow).
+/// Loads an app's entries on a worker thread (AppleScript is slow).
 fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     if app.is_closed() {
         return; // nothing inside an app that is not open
@@ -1902,9 +1951,8 @@ fn fetch(status: &Arc<Mutex<Status>>, app: crate::switcher::AppInfo) {
     }
     let status = Arc::clone(status);
     thread::spawn(move || {
-        let mut list = crate::switcher::entries(&app);
+        let list = crate::switcher::entries(&app);
         report(&status, |s| {
-            mark_claude(&mut list, &s.waiting);
             if let Some(p) = s.picker.as_mut() {
                 p.set_entries(app.pid, list);
             }
@@ -1955,31 +2003,7 @@ fn close_item(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
     });
 }
 
-/// Marks the Orca terminals where Claude finished or needs you and puts them first (the rest
-/// keep their order).
-fn mark_claude(list: &mut [crate::switcher::Entry], waiting: &[crate::claude_hooks::Waiting]) {
-    for entry in list.iter_mut() {
-        if let crate::switcher::Target::OrcaTerminal { handle, .. } = &entry.target {
-            entry.claude = waiting
-                .iter()
-                .find(|w| w.origin.terminal.as_deref() == Some(handle.as_str()))
-                .map(|w| w.event);
-        }
-    }
-    list.sort_by_key(|e| e.claude.is_none());
-}
-
 fn go_to(status: &Arc<Mutex<Status>>, choice: crate::switcher::Choice) {
-    if let crate::switcher::Choice::Entry(crate::switcher::Target::OrcaTerminal {
-        handle, ..
-    }) = &choice
-    {
-        // Going to the terminal counts as having seen it.
-        report(status, |s| {
-            s.waiting
-                .retain(|w| w.origin.terminal.as_deref() != Some(handle.as_str()));
-        });
-    }
     crate::activity::action("switcher");
     let status = Arc::clone(status);
     thread::spawn(move || {
@@ -2055,13 +2079,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         carry: (0.0, 0.0),
     };
     let buttons = crate::pointer::Buttons::new();
+    // The panel was opened with the keyboard: it works with the pad off.
+    let mut by_shortcut = false;
+    let mut keyboard = Borrowed::default();
+    let mut next_watch = Instant::now();
     let mut last = Instant::now();
     let mut asked_permission = false;
     let mut voice_next: Option<Instant> = None; // next Space repeat while voice is on
-    // The app in front (bundle id), read once a second.
-    let mut front_bundle = String::new();
-    // In Orca, two quick X remove the session.
-    let mut x_tap: Option<Instant> = None;
     // A pressed while dictating: Enter goes after the text is written.
     let (mut sends, mut send_at) = (false, None::<Instant>);
     // Over a game the pad is the game's: only holding View + Menu does something here.
@@ -2205,6 +2229,48 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             )
         };
 
+        let mut typed = crate::typing::take();
+        keyboard.follow(status, now);
+        let has_keyboard = keyboard.on;
+        keyboard.lost |= typed.contains(&Event::Lost);
+        // Without the pad nothing else would close it.
+        if by_shortcut
+            && typed
+                .iter()
+                .any(|e| matches!(e, Event::Lost | Event::Leave))
+        {
+            typed.push(Event::Press(Control::Lb));
+        }
+        if typed.contains(&Event::Call) && dictating.is_none() && capturing.is_none() {
+            typed.clear();
+            if panel_open && has_keyboard {
+                typed.push(Event::Press(Control::Lb));
+            } else if panel_open {
+                typed.push(Event::Start);
+            } else {
+                if std::mem::take(&mut picker_open) {
+                    report(status, |s| s.picker = None);
+                }
+                // What X waits for is answered in writing too.
+                let order = crate::orders::rests() || crate::orders::busy();
+                let order = order || crate::orders::asks() || crate::conversation::is_open();
+                (panel_open, by_shortcut) = (true, true);
+                picker_lt = lt > 0.5;
+                (rt_held, reach) = (rt > 0.5, floating::Reach::open());
+                open_panel(status, cfg.assistant, cfg.voice_orders);
+                report(status, |s| {
+                    if let Some(panel) = s.panel.as_mut() {
+                        panel.take_keyboard(&s.board, order);
+                    }
+                });
+            }
+        }
+        by_shortcut &= panel_open;
+        if !panel_open {
+            crate::typing::watch(false);
+            crate::typing::hover(false);
+        }
+
         // View + Menu together toggles the mode (their own actions fire on release instead). In a
         // game that would happen by accident: held, they open the Claude panel over it.
         let pair = TOGGLE_PAIR.iter().all(|c| held.contains(c));
@@ -2213,7 +2279,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             panel_open = true;
             picker_lt = lt > 0.5;
             (rt_held, reach) = (rt > 0.5, floating::Reach::open());
-            open_panel(status, cfg.assistant);
+            open_panel(status, cfg.assistant, cfg.voice_orders);
             continue;
         }
         if pair && !game && TOGGLE_PAIR.iter().any(|c| pressed.contains(c)) {
@@ -2233,7 +2299,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if let Some((_, bundle)) = crate::switcher::frontmost() {
                 crate::usage::seen_in_front(&bundle);
                 crate::activity::front(&bundle);
-                front_bundle = bundle;
             }
         }
         if now >= next_front_check {
@@ -2251,7 +2316,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
         }
-        if !cfg.enabled || (game && !panel_open) {
+        if (!cfg.enabled && !by_shortcut) || (game && !panel_open) {
             if voice_next.take().is_some() {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
@@ -2286,7 +2351,6 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             if crate::orders::rests() || crate::conversation::is_open() {
                 crate::orders::close();
             }
-            x_tap = None;
             send_at = None;
             combo_used = combo_used && TOGGLE_PAIR.iter().any(|c| held.contains(c));
             if picker_open {
@@ -2623,7 +2687,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 picker_lt = lt > 0.5;
                 reach = floating::Reach::open();
                 speaking = None;
-                open_panel(status, cfg.assistant);
+                open_panel(status, cfg.assistant, cfg.voice_orders);
                 pressed.retain(|c| *c != Control::Lb);
             } else {
                 lb_down = Some(now);
@@ -2698,6 +2762,31 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             // A click on the panel: on one of its buttons, or on what it shows.
             let mut spot = None;
+            let box_under = mouse.and_then(floating::under) == Some(floating::Spot::Typing);
+            crate::typing::hover(panel_open && box_under);
+            if panel_open && now >= next_watch {
+                next_watch = now + Duration::from_millis(60);
+                // Over the panel, what is written is for it, as the pad is.
+                let writes = over && !has_keyboard && keyboard.takes(status);
+                crate::typing::watch(writes);
+            }
+            let mut by_key = false;
+            for event in &typed {
+                match event {
+                    Event::Press(control) => {
+                        pressed.push(*control);
+                        by_key = true;
+                    }
+                    Event::Click(floating::Spot::Button(button)) => {
+                        clicks.push_back(*button);
+                        if button.twice {
+                            clicks.push_back(*button);
+                        }
+                    }
+                    Event::Click(on) => spot = Some(*on),
+                    _ => {}
+                }
+            }
             if pulled && over && !layer && !zone {
                 spot = mouse.and_then(floating::under);
                 if let Some(floating::Spot::Button(button)) = spot.take_if(|s| s.is_button()) {
@@ -2780,7 +2869,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 let shoots = clicked.is_some_and(|b| b.layer && b.control == Control::Rt);
                 let keys = crate::panel::Keys {
                     pressed: &pressed,
-                    a_down: held.contains(&Control::A) || a_clicked,
+                    a_down: held.contains(&Control::A)
+                        || a_clicked
+                        || (has_keyboard && crate::typing::enter_is_down()),
                     moved,
                     lt: picker_lt && !was_lt,
                     rt: (pulled && clicked.is_none() && (over || layer)) || shoots,
@@ -2791,8 +2882,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     cursor: right,
                     drag: rt > 0.5,
                     mouse: mouse.map(floating::points),
+                    keyboard: by_key,
                 };
-                let leave = panel_input(status, keys);
+                let leave = panel_input(status, keys, &typed);
                 if let Some(leave) = leave {
                     panel_open = false;
                     stick_dir = None;
@@ -3212,35 +3304,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             lb_tap = None;
             run(Control::Lb, Direction::Press, None);
         }
-        // In Orca, an X alone gives its order once a second one did not come.
-        if x_tap.is_some_and(|at| now.duration_since(at) >= DOUBLE_X) {
-            x_tap = None;
-            let order = profile.action(Control::X, false);
-            if !layer && order.is_some_and(|b| b.act == Act::Order) {
-                run(Control::X, Direction::Press, None);
-            }
-        }
         for control in &pressed {
-            let action = profile.action(*control, layer);
-            let free = action.is_none_or(|b| b.act == Act::Order);
-            if *control == Control::X && free && front_bundle == crate::switcher::ORCA {
-                let twice = x_tap
-                    .take()
-                    .is_some_and(|at| now.duration_since(at) < DOUBLE_X);
-                if twice {
-                    // Claude Code's session list removes the selected session with Ctrl+X.
-                    let remove = Act::Key {
-                        key: "x".into(),
-                        mods: vec![crate::keymap::Mod::Ctrl],
-                    };
-                    let label = t!("controller.remove_session").into();
-                    let custom = (remove, label, "remove_session".into());
-                    run(*control, Direction::Press, Some(custom));
-                } else {
-                    x_tap = Some(now);
-                }
-                continue;
-            }
             let voice = profile
                 .action(*control, layer)
                 .is_some_and(|b| b.act == Act::VoiceToggle);
@@ -3401,7 +3465,7 @@ mod tests {
         follow_aside(&mut s, now + Duration::from_secs(61));
         assert!(s.notice.is_some());
         let status = Mutex::new(s);
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         let back = with_panel(&status, |p| p.menu.is_some());
         assert_eq!(back, Some(true));
         // And nobody comes back.
@@ -3428,7 +3492,7 @@ mod tests {
         };
         let asks = |s: &Status| s.board.sessions.iter().any(|x| x.request().is_some());
         let press = |controls: &[Control]| {
-            open_panel(&status, false);
+            open_panel(&status, false, true);
             // The registry lists every session on this computer: go to the one that asks here.
             report(&status, |s| {
                 let mine = s.board.sessions.iter().find(|x| x.request().is_some());
@@ -3446,10 +3510,10 @@ mod tests {
                     ..crate::panel::Keys::default()
                 };
                 let hold = *control == Control::A;
-                panel_input(&status, keys(std::slice::from_ref(control), hold));
+                panel_input(&status, keys(std::slice::from_ref(control), hold), &[]);
                 if hold {
                     thread::sleep(crate::sessions::HOLD);
-                    panel_input(&status, keys(&[], true));
+                    panel_input(&status, keys(&[], true), &[]);
                 }
             }
         };
@@ -3629,7 +3693,7 @@ mod tests {
             .unwrap_or_default()
             .id;
         let ask = || {
-            open_panel(&status, false);
+            open_panel(&status, false, true);
             with_panel(&status, |p| {
                 let mut chat = crate::panel::Chat::default();
                 chat.id.clone_from(&id);
@@ -3850,7 +3914,7 @@ mod tests {
             resume: None,
         };
         let status = Arc::new(Mutex::new(Status::default()));
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         with_panel(&status, |p| p.starting = true);
         let ask = "Reply only with the word ONE".to_string();
         run_task(&status, Task::Start(start, ask));
@@ -3949,7 +4013,7 @@ mod tests {
             lines.iter().any(|l| *l == Line::Claude(word.into()))
         };
         let state = |s: &Status, id: &str| s.board.get(id).map(crate::sessions::Session::state);
-        open_panel(&status, false);
+        open_panel(&status, false, true);
         let ask = |word: &str| format!("Reply only with the word {word}");
         run_task(&status, Task::Start(start.clone(), ask("ONE")));
         wait("starts and shows its conversation", &|s| said(s, "ONE"));

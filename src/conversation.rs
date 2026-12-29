@@ -76,26 +76,133 @@ impl Turn {
         did.collect()
     }
 
-    fn lines(&self, lines: &mut Vec<Line>) {
+    /// `whole`: every step; if not, only the last ones and how many there were.
+    fn lines(&self, whole: bool, lines: &mut Vec<Line>) {
         let mut did: Vec<&str> = Vec::new();
+        let done = matches!(self.how, How::Done | How::Needs);
+        let told = |did: &[&str], over: bool| {
+            Line::Work(if whole {
+                steps_told(did)
+            } else {
+                steps_shown(did, over)
+            })
+        };
         for part in &self.parts {
             match part {
                 Part::Did(step) => did.push(step),
                 Part::You(words) => {
                     if !did.is_empty() {
-                        lines.push(Line::Work(std::mem::take(&mut did).join(" · ")));
+                        lines.push(told(&std::mem::take(&mut did), true));
                     }
                     lines.push(Line::You(words.clone()));
                 }
             }
         }
         if !did.is_empty() {
-            lines.push(Line::Work(did.join(" · ")));
+            lines.push(told(&did, done));
         }
         if !self.answer.is_empty() {
             lines.push(Line::Claude(self.answer.clone()));
         }
     }
+}
+
+/// What a step did, and what with, from how it was told (in any language).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Look,
+    Press,
+    Type,
+    Other,
+}
+
+fn read_step(step: &str) -> (Kind, &str) {
+    const TOLD: [(&str, Kind); 3] = [
+        ("orders.does_look", Kind::Look),
+        ("orders.does_press", Kind::Press),
+        ("orders.does_type", Kind::Type),
+    ];
+    for lang in crate::i18n::Lang::ALL {
+        for (key, kind) in TOLD {
+            let told = crate::i18n::text_in(lang, key);
+            let (before, after) = told.split_once("{name}").unwrap_or((told, ""));
+            let name = step
+                .strip_prefix(before)
+                .and_then(|s| s.strip_suffix(after));
+            if let Some(name) = name.filter(|n| kind != Kind::Look || n.is_empty()) {
+                return (kind, name);
+            }
+        }
+    }
+    (Kind::Other, step)
+}
+
+/// The steps in lines: the clicks in a row are one, and so are the fields written one after
+/// another. Looking at the window is not told, unless it is all that was done.
+fn grouped(steps: &[&str]) -> Vec<String> {
+    let mut groups: Vec<(Kind, Vec<&str>)> = Vec::new();
+    for step in steps {
+        let (kind, name) = read_step(step);
+        match groups.last_mut() {
+            _ if kind == Kind::Look => {}
+            Some((last, names)) if *last == kind && kind != Kind::Other => {
+                if names.last() != Some(&name) {
+                    names.push(name);
+                }
+            }
+            _ => groups.push((kind, vec![name])),
+        }
+    }
+    if groups.is_empty() && !steps.is_empty() {
+        return vec![t!("orders.does_look").into()];
+    }
+    let line = |(kind, names): (Kind, Vec<&str>)| match kind {
+        Kind::Press => t!("conversation.pressed", names = names.join(" › ")),
+        Kind::Type => t!("conversation.wrote", names = names.join(", ")),
+        Kind::Look | Kind::Other => names.join(" · "),
+    };
+    groups.into_iter().map(line).collect()
+}
+
+/// Every step, in few lines.
+pub fn steps_told(steps: &[&str]) -> String {
+    grouped(steps).join("\n")
+}
+
+/// Over the bar there is room for the last lines only, and once it is done what matters is the
+/// answer.
+fn steps_shown(steps: &[&str], over: bool) -> String {
+    const LINES: usize = 3;
+    /// Of one line, in letters.
+    const LONG: usize = 90;
+    let mut lines = grouped(steps);
+    if lines.len() <= LINES && lines.iter().all(|l| l.chars().count() <= LONG) {
+        return lines.join("\n");
+    }
+    let count = crate::i18n::plural("conversation.steps", steps.len());
+    if over {
+        return count;
+    }
+    let last = lines.split_off(lines.len().saturating_sub(LINES));
+    let ends = last.into_iter().map(|line| {
+        // Its end is what was done last.
+        let extra = line.chars().count().saturating_sub(LONG);
+        if extra == 0 {
+            return line;
+        }
+        let (label, names) = line.split_once(": ").unwrap_or(("", &line));
+        let kept: String = names.chars().skip(extra + 2).collect();
+        let kept = kept.split_once([',', '›']).map_or(&*kept, |(_, rest)| rest);
+        let label = if label.is_empty() {
+            String::new()
+        } else {
+            format!("{label}: ")
+        };
+        format!("{label}… {}", kept.trim())
+    });
+    let mut shown = vec![count];
+    shown.extend(ends);
+    shown.join("\n")
 }
 
 #[derive(Clone, Debug, Default)]
@@ -140,8 +247,13 @@ impl Conversation {
 
     fn add(&mut self, part: Part) {
         let Some(turn) = self.going() else { return };
-        if turn.parts.last() == Some(&part) || turn.parts.len() >= STEPS {
+        if turn.parts.last() == Some(&part) {
             return;
+        }
+        if turn.parts.len() >= STEPS {
+            // Where it is matters more than how it began.
+            let old = turn.parts.iter().position(|p| matches!(p, Part::Did(_)));
+            old.map(|at| turn.parts.remove(at));
         }
         turn.parts.push(part);
         self.version += 1;
@@ -162,10 +274,10 @@ impl Conversation {
         self.version += 1;
     }
 
-    fn page(&self) -> Page {
+    fn page(&self, whole: bool) -> Page {
         let mut lines = Vec::new();
         for turn in &self.turns {
-            turn.lines(&mut lines);
+            turn.lines(whole, &mut lines);
         }
         Page::new(lines, None)
     }
@@ -174,7 +286,7 @@ impl Conversation {
     fn shown(&mut self) -> Option<Chat> {
         let known = self.version + 1;
         let read = self.open.as_ref()?.read;
-        let page = (read != known).then(|| self.page());
+        let page = (read != known).then(|| self.page(false));
         let chat = self.open.as_mut()?;
         if let Some(page) = page {
             chat.read = known;
@@ -233,7 +345,7 @@ pub fn last() -> Option<Turn> {
 
 /// The whole conversation, and a number that changes with it.
 pub fn page(known: u64) -> Option<(u64, Page)> {
-    talk(|t| (t.version + 1 != known).then(|| (t.version + 1, t.page())))
+    talk(|t| (t.version + 1 != known).then(|| (t.version + 1, t.page(true))))
 }
 
 // Over the bar.
@@ -354,6 +466,29 @@ pub fn sample() {
     });
 }
 
+/// A long one that is still going on.
+pub fn sample_long() {
+    let mut parts = vec![Part::You(t!("orders.sample_form").into())];
+    let fields = t!("orders.sample_fields").split(", ");
+    let fields: Vec<_> = fields.collect();
+    parts.push(Part::Did(t!("orders.does_tab", name = "CRM")));
+    for (n, field) in fields.iter().enumerate() {
+        if n % 4 == 3 {
+            parts.push(Part::Did(t!("orders.does_press", name = field)));
+        }
+        parts.push(Part::Did(t!("orders.does_type", name = field)));
+        parts.push(Part::Did(t!("orders.does_look").into()));
+    }
+    talk(|t| {
+        t.turns.push(Turn {
+            parts,
+            at: now(),
+            ..Turn::default()
+        });
+        t.version += 1;
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,10 +510,10 @@ mod tests {
             ["Voy a «Correo»", "Escribo", "Escribo a Luis"]
         );
         let mut lines = Vec::new();
-        turn.lines(&mut lines);
+        turn.lines(true, &mut lines);
         let expected = [
             Line::You("Escribe a Ana".into()),
-            Line::Work("Voy a «Correo» · Escribo".into()),
+            Line::Work("Voy a «Correo»\nEscribo".into()),
             Line::You("No, a Luis".into()),
             Line::Work("Escribo a Luis".into()),
             Line::Claude("¿A qué hora?".into()),
@@ -387,6 +522,48 @@ mod tests {
         // Once it ended nothing is added to it.
         talk.add(Part::Did("Tarde".into()));
         assert_eq!(talk.turns[0].parts.len(), 5);
+    }
+
+    #[test]
+    fn a_long_task_is_told_in_few_lines() {
+        let steps = [
+            "Clicking «Company»",
+            "Clic en «New»",
+            "Writing in «Name»",
+            "Escribo en «Title»",
+            "Looking at the window",
+            "Escribo en «Website»",
+            "cambia a Microsoft Edge",
+            "Clic en «Save»",
+        ];
+        let pressed = t!("conversation.pressed", names = "Company › New");
+        let wrote = t!("conversation.wrote", names = "Name, Title, Website");
+        let saved = t!("conversation.pressed", names = "Save");
+        let edge = "cambia a Microsoft Edge";
+        assert_eq!(grouped(&steps), [&*pressed, &*wrote, edge, &*saved]);
+        let count = crate::i18n::plural("conversation.steps", steps.len());
+        assert_eq!(steps_shown(&steps, true), count, "the answer says it");
+        let shown = steps_shown(&steps, false);
+        assert_eq!(shown, [&*count, &*wrote, edge, &*saved].join("\n"));
+        assert_eq!(steps_shown(&steps[..2], true), pressed);
+        assert_eq!(grouped(&[t!("orders.does_look")]).len(), 1);
+        // Of a long line, the end.
+        let many: Vec<_> = (0..60).map(|n| format!("Clic en «Field {n}»")).collect();
+        let many: Vec<_> = many.iter().map(String::as_str).collect();
+        let shown = steps_shown(&many, false);
+        assert!(shown.ends_with("Field 58 › Field 59") && shown.chars().count() < 140);
+    }
+
+    #[test]
+    fn a_task_without_end_keeps_its_last_steps() {
+        let mut talk = Conversation::default();
+        talk.begin("Llena todo", 1);
+        for n in 0..500 {
+            talk.add(Part::Did(format!("paso {n}")));
+        }
+        let turn = &talk.turns[0];
+        assert_eq!((turn.words(), turn.parts.len()), ("Llena todo", STEPS));
+        assert_eq!(turn.steps().last(), Some(&"paso 499"));
     }
 
     #[test]

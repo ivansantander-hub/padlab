@@ -12,8 +12,7 @@ Tell the Mac what to do, from any app (macOS only). **Y writes what you say; X d
 | A | Says yes when it asks |
 | Up | With the bar on the screen, opens the conversation |
 
-In the Claude panel X keeps its own use, and in Orca two quick X still remove the selected session, so
-there a single X takes a moment.
+In the Claude panel X keeps its own use.
 
 ## The bar and the conversation
 
@@ -28,6 +27,13 @@ The bar stays for as long as what it says needs:
 
 **Up opens the conversation** over the bar: what you said, what it did step by step and what it answered. The
 left stick, or up and down, go through it; X talks right there, and B closes it.
+
+While it works, the last things it did are there, in up to three lines: the fields written one after another are
+one line, and so are the clicks. When it finishes, the answer and how many steps it took; every step is in the
+«Brain» tab.
+
+**It can also be written**: ⌃⌥Space opens the panel ready to write to the Mac (see
+[Writing](controller.md#claude-panel)).
 
 ![Conversation](screenshots/conversation.png)
 
@@ -55,7 +61,7 @@ In Spanish or in English, as you would say it:
 | Any command of an app | Its name, as the menu has it: «Export as PDF», «click on New Folder» |
 | Editing | «Copy this», «paste», «paste without format», «cut», «undo», «redo», «select all», «save», «print», «zoom in» |
 | Many windows of an app | «Merge the Edge windows», «join them in one window» |
-| Apps | «Open Spotify», «switch to Orca», «close Word», «hide Notes», «show the desktop», «show everything», «close everything but Edge» |
+| Apps | «Open Spotify», «switch to Slack», «close Word», «hide Notes», «show the desktop», «show everything», «close everything but Edge» |
 | Screens | «Edge on the TV and Brave on the Mac», «Edge and Brave on the TV» (half of it each), «Edge full screen on the TV», «everything to the Mac», «swap the windows» |
 | Files | «Open downloads», «open the file budget», «open the folder Photos» |
 | Settings | «Open the sound settings» (Wi-Fi, Bluetooth, displays, battery, privacy, keyboard…), «dark mode», «brightness up», «turn off the wifi», «turn off the screen», «empty the trash», «restart the Mac» |
@@ -91,7 +97,8 @@ It has what a person has: the orders above, the menus of the app in front, any k
 buttons, links and fields of the window, its tabs, web addresses, files, settings and shortcuts, and the
 mouse (click, double and right click, drag). When a window does not say what it holds — a drawing, a map, a
 video — Claude asks for a picture of it. It looks again as soon as the window is still, and goes on while it
-advances: it stops when the same thing changes nothing three times, or with B. A
+advances: however long the task is, it only stops by itself when it goes round in circles (the same steps, with the
+window as it was, three more times), or with B. A
 phrase takes one to three seconds for each look.
 
 **It is one conversation.** «Not that one, the other», «now the same with the second» go on from what came

@@ -10,6 +10,7 @@ use crate::controller::{accessibility_granted, open_accessibility_settings};
 use crate::floating::Dock;
 use crate::input::Control;
 use crate::keymap::{self, Act, Binding, KEYS, KINDS, Mod, Profile, RESERVED};
+use crate::typing::Shortcut;
 use crate::ui::theme::{
     self, AMBER, BORDER, CYAN, FAINT, GREEN, MUTED, PANEL_HI, RED, TEXT, WELL, accent,
 };
@@ -502,6 +503,57 @@ fn edit_dialog(ctx: &egui::Context, edit: &mut MapEdit, free: &[Control]) -> Out
 }
 
 impl TesterApp {
+    /// The keys that open the panel ready to write, and how to change them.
+    fn shortcut_row(&mut self, ui: &mut Ui, shortcut: &mut Shortcut) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t!("controller_view.shortcut"))
+                    .font(theme::semibold(13.0))
+                    .color(MUTED),
+            );
+            let label = if self.choosing_shortcut {
+                t!("controller_view.shortcut_press").to_string()
+            } else {
+                shortcut.label()
+            };
+            let button = widgets::ghost_button(ui, &label, Vec2::new(180.0, 30.0));
+            if button
+                .on_hover_text(t!("controller_view.shortcut_about"))
+                .clicked()
+            {
+                self.choosing_shortcut = !self.choosing_shortcut;
+            }
+        });
+        if self.choosing_shortcut {
+            let pressed = ui.input(|i| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+            });
+            let Some((key, mods)) = pressed else { return };
+            if key == egui::Key::Escape {
+                self.choosing_shortcut = false;
+                return;
+            }
+            let name = key.name().to_lowercase();
+            let new = Shortcut::new(mods.ctrl, mods.alt, mods.shift, mods.mac_cmd, &name);
+            if let Some(new) = new {
+                *shortcut = new;
+                self.choosing_shortcut = false;
+            } else {
+                self.toast(t!("controller_view.shortcut_not_free").into(), false);
+            }
+        } else if self.shortcut.as_ref().is_some_and(|(_, given)| !given) {
+            widgets::faint_text(ui, t!("controller_view.shortcut_taken"));
+        }
+    }
+
     /// Hook status, read from disk at most every few seconds.
     fn hooks_status(&mut self) -> (usize, usize) {
         match self.hooks_checked {
@@ -647,6 +699,9 @@ impl TesterApp {
                             config.dock = Dock::ALL[i];
                         }
                     });
+                    if cfg!(target_os = "macos") {
+                        self.shortcut_row(ui, &mut config.shortcut);
+                    }
                     ui.add_space(6.0);
                     widgets::toggle(
                         ui,
@@ -918,6 +973,7 @@ impl TesterApp {
             || config.claude_haptics != before.claude_haptics
             || config.magnet != before.magnet
             || config.dock != before.dock
+            || config.shortcut != before.shortcut
             || config.claude_dictation != before.claude_dictation
             || (config.mouse_speed - before.mouse_speed).abs() > f32::EPSILON
             || (config.scroll_speed - before.scroll_speed).abs() > f32::EPSILON

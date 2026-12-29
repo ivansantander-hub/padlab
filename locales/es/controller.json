@@ -17,7 +17,6 @@
   "click": "Clic",
   "nothing_that_way": "Nada más en esa dirección",
   "not_put_aside": "No se pudo ocultar ni recuperar: {error}",
-  "remove_session": "Eliminar sesión (Ctrl+X)",
   "claude_waits": "{session} te necesita: doble {LB} para responder",
   "claude_waits_game": "Mantenlos: {session} te necesita",
   "claude_done_game": "{session} terminó",
@@ -27,7 +26,6 @@
   "not_stopped": "No pude detenerlo. Prueba en su terminal.",
   "draft_in_terminal": "Tiene un borrador sin enviar. Envíalo o bórralo en su terminal.",
   "not_typed": "No pude escribirle. Prueba en su terminal.",
-  "opening_orca": "Abriendo Orca…",
   "picture_copied": "Imagen copiada",
   "not_opened": "No se pudo abrir: {error}",
   "file_cut": "Es largo: aquí está el comienzo",
@@ -51,5 +49,6 @@
   "not_pinned": "No se pudo fijar: {error}",
   "run_passed": "Terminó bien: {command}",
   "run_failed": "Falló: {command}",
-  "reading_changes": "Leyendo los cambios…"
+  "reading_changes": "Leyendo los cambios…",
+  "remove_session": "Eliminar sesión"
 }

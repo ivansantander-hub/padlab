@@ -34,6 +34,7 @@ mod switcher_view;
 mod tray;
 mod tv_view;
 mod voice_view;
+mod writing_view;
 
 use guided::Guided;
 
@@ -273,6 +274,10 @@ struct TesterApp {
     controller: crate::controller::Controller,
     /// The binding open in the map editor.
     map_edit: Option<controller_view::MapEdit>,
+    /// The shortcut that is listened to, and whether macOS gave it.
+    shortcut: Option<(crate::typing::Shortcut, bool)>,
+    /// The next keys are the new one.
+    choosing_shortcut: bool,
     pad_edit: pad_view::PadEdit,
     /// The Usage tab's period: today, week, month.
     usage_period: usize,
@@ -502,6 +507,8 @@ impl TesterApp {
                 crate::pace::Pace::default()
             },
             map_edit: None,
+            shortcut: None,
+            choosing_shortcut: false,
             pad_edit: pad_view::PadEdit::default(),
             usage_period: 0,
             tv_code: String::new(),
@@ -593,10 +600,23 @@ impl TesterApp {
         }
     }
 
+    /// Listens to the shortcut that is in the settings; to none while another one is chosen.
+    fn listen_to_shortcut(&mut self) {
+        if crate::controller::Controller::still() {
+            return;
+        }
+        let wanted = self.controller.config.lock().map(|c| c.shortcut.clone());
+        let wanted = wanted.ok().filter(|_| !self.choosing_shortcut);
+        if wanted.as_ref() != self.shortcut.as_ref().map(|(s, _)| s) {
+            let given = crate::typing::listen(wanted.as_ref());
+            self.shortcut = wanted.map(|s| (s, given));
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
         // Typing in a field or editing a button must not trigger the app's own shortcuts.
-        if self.map_edit.is_some() || ctx.egui_wants_keyboard_input() {
+        if self.map_edit.is_some() || self.choosing_shortcut || ctx.egui_wants_keyboard_input() {
             return;
         }
         let pressed = |key: Key| ctx.input(|i| i.key_pressed(key));
@@ -1665,6 +1685,7 @@ impl eframe::App for TesterApp {
         }
         self.shortcuts(ctx);
         self.controller.reload_if_changed();
+        self.listen_to_shortcut();
         let voice = self
             .controller
             .status

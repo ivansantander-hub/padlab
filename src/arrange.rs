@@ -265,7 +265,6 @@ const HEARD: &[(&str, &[&str])] = &[
     ("claude", &["cloud", "clod", "claud", "clau"]),
     ("whatsapp", &["wasap", "guasap", "wasa"]),
     ("spotify", &["espotify", "espotifai"]),
-    ("orca", &["horca"]),
 ];
 
 /// Words of an app's name that do not tell it apart.
@@ -796,7 +795,7 @@ mod tests {
     const APPS: &[(&str, bool)] = &[
         ("Microsoft Edge", true),
         ("Brave Browser", true),
-        ("Orca", true),
+        ("Slack", true),
         ("WhatsApp", true),
         ("Microsoft Word", true),
         ("Notas", true),
@@ -806,7 +805,7 @@ mod tests {
     ];
     const EDGE: usize = 0;
     const BRAVE: usize = 1;
-    const ORCA: usize = 2;
+    const SLACK: usize = 2;
 
     fn app(at: usize, to: Side, how: Option<How>) -> Step {
         let who = Who::App { at, all: false };
@@ -850,13 +849,13 @@ mod tests {
     fn two_on_the_same_screen_share_it() {
         let shared = [
             app(EDGE, Side::Tv, Some(How::Left)),
-            app(ORCA, Side::Tv, Some(How::Right)),
+            app(SLACK, Side::Tv, Some(How::Right)),
         ];
         for text in [
-            "Edge y Orca en la tele",
-            "Pon Edge en la tele y Orca también",
-            "En la tele Edge a la izquierda y Orca a la derecha",
-            "Edge a la izquierda y Orca a la derecha en la tele",
+            "Edge y Slack en la tele",
+            "Pon Edge en la tele y Slack también",
+            "En la tele Edge a la izquierda y Slack a la derecha",
+            "Edge a la izquierda y Slack a la derecha en la tele",
         ] {
             assert_eq!(steps(text), shared, "{text}");
         }

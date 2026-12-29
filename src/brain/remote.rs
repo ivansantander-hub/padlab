@@ -104,7 +104,9 @@ impl Remote {
         if chat.file.is_none() && chat.read != known {
             let mut lines = vec![Line::You(agent.task.clone())];
             if !agent.steps.is_empty() {
-                lines.push(Line::Work(agent.steps.join(" · ")));
+                lines.push(Line::Work(crate::conversation::steps_told(
+                    &agent.steps.iter().map(String::as_str).collect::<Vec<_>>(),
+                )));
             }
             if !agent.said.is_empty() {
                 lines.push(Line::Claude(agent.said.clone()));

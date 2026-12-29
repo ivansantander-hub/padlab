@@ -17,7 +17,6 @@
   "click": "Click",
   "nothing_that_way": "Nothing else in that direction",
   "not_put_aside": "It could not be hidden or brought back: {error}",
-  "remove_session": "Remove session (Ctrl+X)",
   "claude_waits": "{session} needs you: double {LB} to answer",
   "claude_waits_game": "Hold them: {session} needs you",
   "claude_done_game": "{session} finished",
@@ -27,7 +26,6 @@
   "not_stopped": "Could not stop it. Try its terminal.",
   "draft_in_terminal": "It has a draft you have not sent. Send it or clear it in its terminal.",
   "not_typed": "Could not write to it. Try in its terminal.",
-  "opening_orca": "Opening Orca…",
   "picture_copied": "Picture copied",
   "not_opened": "It could not be opened: {error}",
   "file_cut": "It is long: this is its start",
@@ -51,5 +49,6 @@
   "not_pinned": "Could not pin it: {error}",
   "run_passed": "Went well: {command}",
   "run_failed": "Failed: {command}",
-  "reading_changes": "Reading the changes…"
+  "reading_changes": "Reading the changes…",
+  "remove_session": "Remove session"
 }

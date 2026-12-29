@@ -58,6 +58,9 @@ mod tabs;
 mod talk;
 mod touch;
 mod tv;
+mod typing;
+#[cfg(target_os = "macos")]
+mod typing_mac;
 mod ui;
 mod usage;
 mod wake;
@@ -203,9 +206,7 @@ fn main() -> ExitCode {
             );
             for session in &board.sessions {
                 let origin = claude_hooks::origin_of(session.pid);
-                let app = apps
-                    .iter()
-                    .find(|a| origin.in_app(a.pid, &a.bundle, &a.path));
+                let app = apps.iter().find(|a| origin.in_app(a.pid, &a.path));
                 println!(
                     "{:<8} {:<8} {:<10} {} · {}",
                     session.pid,

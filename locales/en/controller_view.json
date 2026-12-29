@@ -82,5 +82,10 @@
   "edit": "Edit",
   "hint_screenshot": "Choose a part of the screen (or the window, or all of it); it is copied, to paste anywhere.",
   "dictate_with_claude": "Dictate with Claude's voice (otherwise, macOS)",
-  "hint_order": "Press, say what the Mac should do and press again. The Voice tab lists the phrases."
+  "hint_order": "Press, say what the Mac should do and press again. The Voice tab lists the phrases.",
+  "shortcut": "Write",
+  "shortcut_press": "Press the keys…",
+  "shortcut_about": "Opens the panel ready to write from any app, also with the pad off. Click to change it.",
+  "shortcut_not_free": "Use Control, or Option with Command, and a key",
+  "shortcut_taken": "Another app already uses those keys: choose others."
 }
