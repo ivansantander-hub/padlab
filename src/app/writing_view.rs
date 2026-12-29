@@ -250,6 +250,9 @@ pub fn keys(ctx: &egui::Context, screen: &Screen, board: &Board) {
         HAD.set(false);
         ASKED.set(None);
         typing::enter(false);
+        if !crate::controller::Controller::still() {
+            mouse(ctx);
+        }
         return;
     }
     if ctx.input(|i| i.viewport().focused) == Some(true) {

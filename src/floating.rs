@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use eframe::egui::{Context, Painter, Pos2, Rect, Vec2, ViewportId};
+use eframe::egui::{Context, CornerRadius, CursorIcon, Painter, Pos2, Rect, Vec2, ViewportId};
 
 use crate::input::Control;
 use crate::panel::View;
@@ -149,6 +149,8 @@ impl Drawn {
 }
 
 static DRAWN: Mutex<Option<Drawn>> = Mutex::new(None);
+/// What the mouse is on, and where, in points of the screen.
+static POINTED: Mutex<Option<(Pos2, Spot)>> = Mutex::new(None);
 /// The pad is for the panel, so it is lit.
 static LIT: AtomicBool = AtomicBool::new(true);
 
@@ -180,7 +182,8 @@ pub fn begin(ctx: &Context, card: Rect) {
     DRAFT.set(Some(draft));
 }
 
-/// Something that can be clicked, unless it is on another window.
+/// Something that can be clicked, unless it is on another window. Call it before drawing what it
+/// holds: it is shaded when the mouse is on it.
 pub fn spot(painter: &Painter, rect: Rect, spot: Spot) {
     let rect = rect.intersect(painter.clip_rect());
     DRAFT.with_borrow_mut(|draft| {
@@ -188,9 +191,43 @@ pub fn spot(painter: &Painter, rect: Rect, spot: Spot) {
             .as_mut()
             .filter(|d| d.window == painter.ctx().viewport_id() && rect.is_positive())
         {
-            draft.spots.push((rect.translate(draft.origin), spot));
+            let place = rect.translate(draft.origin);
+            draft.spots.push((place, spot));
+            let pointed = *POINTED.lock().unwrap_or_else(PoisonError::into_inner);
+            if spot != Spot::Typing
+                && pointed.is_some_and(|(at, on)| on == spot && place.contains(at))
+            {
+                shade(painter, rect, spot);
+            }
         }
     });
+}
+
+/// Under the mouse; more while it is pressed.
+fn shade(painter: &Painter, rect: Rect, spot: Spot) {
+    // Fainter than the tab or the space that is chosen.
+    let (round, light) = match spot {
+        Spot::Row(_) => (14, 0.09),
+        _ => (9, 0.06),
+    };
+    // The button is as tall as the bar, which is drawn to the edge of the panel.
+    let inside = if spot.is_button() { 9.0 } else { 0.0 };
+    let down = painter.ctx().input(|i| i.pointer.primary_down());
+    let color = crate::ui::theme::TEXT.gamma_multiply(if down { light * 2.0 } else { light });
+    let rect = rect.shrink2(Vec2::new(0.0, inside));
+    painter.rect_filled(rect, CornerRadius::same(round), color);
+    painter.ctx().set_cursor_icon(CursorIcon::PointingHand);
+}
+
+/// The mouse is here, or nowhere that counts.
+pub fn point(mouse: Option<(f32, f32)>) {
+    let now = mouse.and_then(|m| drawn(|d| d.spot(m).map(|s| (d.at(m), s)))?);
+    let mut pointed = POINTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = std::mem::replace(&mut *pointed, now);
+    drop(pointed);
+    if before.map(|p| p.1) != now.map(|p| p.1) {
+        crate::pace::wake();
+    }
 }
 
 /// A button of a legend.
@@ -226,6 +263,11 @@ fn covers(mouse: (f32, f32)) -> bool {
     drawn(|d| d.card.contains(d.at(mouse))).unwrap_or(true)
 }
 
+/// Whether the mouse is on the panel that is drawn: a click there is not for what is behind.
+pub fn inside(mouse: (f32, f32)) -> bool {
+    drawn(|d| d.card.contains(d.at(mouse))).unwrap_or(false)
+}
+
 /// Whether the panel has the pad.
 pub fn lit() -> bool {
     LIT.load(Ordering::Relaxed)
@@ -249,6 +291,7 @@ impl Reach {
     /// A panel is about to be drawn.
     pub fn open() -> Self {
         clear();
+        point(None);
         light(true);
         Self::default()
     }
@@ -259,6 +302,11 @@ impl Reach {
         let from = *self.from.get_or_insert(at);
         self.moved |= (at.0 - from.0).abs().max((at.1 - from.1).abs()) > NUDGE;
         !self.moved || covers(at)
+    }
+
+    /// Whether the mouse was used since it opened: before, it is only where it was left.
+    pub const fn used(&self) -> bool {
+        self.moved
     }
 
     /// A click says it too: where the mouse is, without waiting for it to move.
@@ -299,7 +347,18 @@ mod tests {
         assert!(reach.has(None), "without a mouse it is the panel's");
         assert_eq!(under((200.0, 150.0)), Some(Spot::Row(1)));
         assert_eq!(under((200.0, 400.0)), None);
+        assert!(
+            inside((200.0, 400.0)),
+            "between two rows it is still the panel"
+        );
+        assert!(!inside((900.0, 200.0)));
+        point(Some((200.0, 150.0)));
+        let on = || POINTED.lock().expect("free").map(|p| p.1);
+        assert_eq!(on(), Some(Spot::Row(1)));
+        point(Some((200.0, 400.0)));
+        assert_eq!(on(), None);
         clear();
+        assert!(!inside((200.0, 200.0)), "nothing to click");
         assert!(reach.has(Some((900.0, 200.0))), "over the whole screen");
     }
 

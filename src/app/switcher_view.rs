@@ -1191,6 +1191,11 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
     let mut x = footer.center().x - (wide + gap * spaces) / 2.0;
     let y = footer.center().y;
     for ((button, color, label), (cap, text)) in items.into_iter().zip(widths) {
+        let whole = Rect::from_min_size(
+            Pos2::new(x - gap / 2.0, footer.min.y),
+            Vec2::new(cap + text + gap, footer.height()),
+        );
+        floating::button(painter, whole, button);
         glyphs::token(painter, Pos2::new(x, y), button, *color);
         painter.text(
             Pos2::new(x + cap, y),
@@ -1199,11 +1204,6 @@ pub(super) fn legend(painter: &egui::Painter, footer: Rect, items: &[(&str, Colo
             font.clone(),
             MUTED,
         );
-        let whole = Rect::from_min_size(
-            Pos2::new(x - gap / 2.0, footer.min.y),
-            Vec2::new(cap + text + gap, footer.height()),
-        );
-        floating::button(painter, whole, button);
         x += cap + text + gap;
     }
 }

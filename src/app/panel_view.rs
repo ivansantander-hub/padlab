@@ -74,7 +74,7 @@ pub fn show(ctx: &egui::Context, open: Option<&(Screen, Board, Option<String>)>,
     let position = dock.place(monitor, size);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("claude-panel"),
-        // It lets the clicks through to what is behind, but while it is written in.
+        // It lets the clicks through to what is behind, but over the card or while it is written in.
         overlay(t!("panel_view.window_title"), position, size)
             .with_mouse_passthrough(!(panel.keyboard || crate::typing::hovers())),
         |ctx, _| {

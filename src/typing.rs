@@ -36,7 +36,7 @@ static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static DRAFTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// The last one sent, in case it could not be.
 static SENT: Mutex<Option<(String, String)>> = Mutex::new(None);
-/// The mouse is over the box, so a click is for it and not for what is behind.
+/// The mouse is over the panel, so a click is for it and not for what is behind.
 static HOVER: AtomicBool = AtomicBool::new(false);
 /// Enter is down.
 static ENTER: AtomicBool = AtomicBool::new(false);
