@@ -1058,6 +1058,13 @@ fn follow_aside(s: &mut Status, now: Instant) {
 }
 
 fn open_panel(status: &Mutex<Status>, brain: bool, orders: bool) {
+    // So Y listens at once.
+    thread::spawn(|| {
+        let place = crate::dictation::place(&Config::load().dictation_language);
+        if let Some(place) = place.filter(|_| !cfg!(test)) {
+            crate::talk::keep_ready(&place);
+        }
+    });
     sync_sessions(status);
     let back = status.lock().is_ok_and(|mut s| {
         let Some((panel, ..)) = s.aside.take() else {

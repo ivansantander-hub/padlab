@@ -297,15 +297,18 @@ impl Screen {
     /// Listens, and leaves what it hears in the box. In a prompt of its own: there a long message
     /// is read whole, and nothing is written in the session until it is sent.
     pub(super) fn dictate_into(&mut self, aim: Aim) {
-        let account = self.spaces.list.first().map(|a| a.config.clone());
-        let folder = crate::controller::settings_dir().map(|d| d.join("dictation"));
-        if let (Some(config), Some(folder)) = (account, folder) {
-            // An empty folder, as for dictating in any app.
-            let _ = std::fs::create_dir_all(&folder);
-            self.listen(To::Draft(aim), &config, &folder);
-        } else {
+        self.sure = None;
+        let language = crate::controller::Config::load().dictation_language;
+        let Some(place) = crate::dictation::place(&language) else {
             self.note = Some(t!("panel.voice_needs_claude").into());
-        }
+            return;
+        };
+        self.voice = Some(Voice {
+            talk: crate::talk::Talk::start(place),
+            to: To::Draft(aim),
+            taken: false,
+            sends: false,
+        });
     }
 
     /// Once what was said is final it is in the box, to be corrected, or it goes at once if A was
