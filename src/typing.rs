@@ -36,6 +36,8 @@ static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static DRAFTS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// The last one sent, in case it could not be.
 static SENT: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// What the prompt of a session had, by the command that opens it, until the box is free.
+static ASIDE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// The mouse is over the panel, so a click is for it and not for what is behind.
 static HOVER: AtomicBool = AtomicBool::new(false);
 /// Enter is down.
@@ -102,6 +104,28 @@ pub fn came_back(to: &str) {
     {
         set(&to, words);
     }
+}
+
+/// Keeps a draft that was in the prompt of a session, after any other of the same one.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn set_aside(from: &str, draft: &str) {
+    let mut aside = ASIDE.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = aside.entry(from.into()).or_default();
+    if !kept.is_empty() {
+        kept.push('\n');
+    }
+    kept.push_str(draft);
+}
+
+/// Puts that draft in the box, if there is one and nothing is written. Returns whether it did.
+pub fn bring(from: &str, to: &str) -> bool {
+    let mut aside = ASIDE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !aside.contains_key(from) || !text(to).is_empty() {
+        return false;
+    }
+    let draft = aside.remove(from).unwrap_or_default();
+    set(to, draft);
+    true
 }
 
 pub fn hovers() -> bool {
@@ -253,5 +277,20 @@ mod tests {
         assert_eq!(text(to), "Hola");
         erase_word(to);
         assert_eq!(text(to), "");
+    }
+
+    #[test]
+    fn a_draft_waits_until_the_box_is_free() {
+        let (from, to) = ("test:attach", "test:box");
+        assert!(!bring(from, to));
+        set_aside(from, "one");
+        set_aside(from, "two");
+        add(to, "Hola");
+        assert!(!bring(from, to));
+        assert_eq!(send(to), "Hola");
+        assert!(bring(from, to));
+        assert_eq!(text(to), "one\ntwo");
+        assert!(!bring(from, to), "only once");
+        set(to, String::new());
     }
 }

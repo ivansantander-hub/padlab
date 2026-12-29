@@ -349,6 +349,28 @@ impl Screen {
         Some(None)
     }
 
+    /// What a session had in its prompt goes to the box, to be sent or discarded with B.
+    pub(super) fn bring_draft(&mut self, board: &Board) {
+        let busy = self.sending || self.voice.is_some() || self.menu.is_some();
+        if busy || self.held.is_some() {
+            return;
+        }
+        let Some(aim) = self.aim(board) else { return };
+        let Aim::Session(id) = &aim else { return };
+        let Some(job) = board.get(id).and_then(|s| s.job.as_ref()) else {
+            return;
+        };
+        if typing::bring(&job.command(), id) {
+            self.said = Some(Said {
+                before: String::new(),
+                after: typing::text(id),
+                lent: !self.keyboard,
+            });
+            (self.held, self.aimed) = (Some(aim), 0);
+            self.note = Some(t!("panel.draft_here").into());
+        }
+    }
+
     /// Whether this click is for the box.
     pub(super) fn starts_writing(&mut self, spot: Option<Spot>, board: &Board) -> bool {
         let starts = spot == Some(Spot::Typing);
@@ -421,6 +443,26 @@ mod tests {
         }
         pad.wait(std::time::Duration::from_millis(10));
         key
+    }
+
+    #[test]
+    fn a_draft_of_the_session_is_in_the_box_and_b_discards_it() {
+        let mut pad = named("moved");
+        let aim = pad.screen.aim(&pad.board).expect("somebody to write to");
+        let id = aim.key();
+        let job = pad.board.get(&id).and_then(|s| s.job.clone());
+        let from = job.expect("in the background").command();
+        pad.screen.sending = true;
+        typing::set_aside(&from, "an old question");
+        pad.wait(std::time::Duration::from_millis(10));
+        assert_eq!(typing::text(&id), "", "not while something is sent");
+        pad.screen.sending = false;
+        pad.wait(std::time::Duration::from_millis(10));
+        assert_eq!(typing::text(&id), "an old question");
+        assert!(pad.screen.writes() && pad.screen.note.is_some());
+        pad.tap(Control::B);
+        assert_eq!(typing::text(&id), "");
+        assert!(!pad.screen.writes());
     }
 
     fn named(name: &str) -> Pad {

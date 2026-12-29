@@ -1007,6 +1007,7 @@ impl Screen {
         if !keys.pressed.is_empty() {
             self.note = None;
         }
+        self.bring_draft(board);
         if on(Control::Lb) {
             // Closing the panel would cancel what the menu is doing.
             let open = |m: &Menu| !m.question && !m.view().closed;

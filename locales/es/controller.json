@@ -24,7 +24,7 @@
   "folder_closed": "No pude abrir la carpeta: {error}",
   "never_started": "El agente no arrancó. Prueba otra vez, o en una terminal.",
   "not_stopped": "No pude detenerlo. Prueba en su terminal.",
-  "draft_in_terminal": "Tiene un borrador sin enviar. Envíalo o bórralo en su terminal.",
+  "draft_in_terminal": "Tiene una imagen o un texto pegado largo sin enviar, y esto necesita su cuadro vacío.",
   "not_typed": "No pude escribirle. Prueba en su terminal.",
   "picture_copied": "Imagen copiada",
   "not_opened": "No se pudo abrir: {error}",

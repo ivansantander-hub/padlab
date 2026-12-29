@@ -412,9 +412,12 @@ fn converse(
                 draft.clone_from(&text);
                 let alone =
                     !place.before.is_empty() || place.back.is_some() || place.first == First::Queue;
-                Some(if alone && !text.is_empty() {
-                    Phase::Draft
-                } else if place.first == First::Queue {
+                if alone && !text.is_empty() {
+                    // Once it is empty, it goes on from here.
+                    let moved = move_draft(&mut terminal.file, &look, place);
+                    return (!moved.unwrap_or(false)).then_some(Phase::Draft);
+                }
+                Some(if place.first == First::Queue {
                     // It says so in the empty prompt.
                     if prompt.hearing.contains("queued message") {
                         Phase::Ready
@@ -605,14 +608,15 @@ pub enum Typed {
     Sent,
     /// It opened a menu of its own, to go on from here.
     Menu(crate::menu::Menu),
-    /// Nothing was sent: the prompt had a draft of yours.
+    /// Nothing was sent: the prompt has a draft of yours that could not be moved.
     Draft,
     /// Nothing was sent: the prompt did not show up.
     Busy,
 }
 
 /// Writes something in a session's prompt and sends it. `shown` is the size of the window that
-/// also shows the session, to leave it as it was.
+/// also shows the session, to leave it as it was. A draft that was there goes to the panel; one with
+/// pictures or long pasted text is stashed, and Claude puts it back after this is sent.
 pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io::Result<Typed> {
     #[cfg(unix)]
     {
@@ -644,8 +648,19 @@ pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io:
         let Some(before) = settles(&|_| true, OPENING) else {
             return Ok(Typed::Busy);
         };
+        let mut stashed = None;
         if !before.text.is_empty() {
-            return Ok(Typed::Draft);
+            let look = || look().unwrap_or_default();
+            if !move_draft(&mut terminal.file, &look, place)? {
+                if look().whole.is_some() {
+                    return Ok(Typed::Draft);
+                }
+                terminal.file.write_all(b"\x13")?; // Ctrl+S
+                if settles(&|p| p.text.is_empty(), STARTING).is_none() {
+                    return Ok(Typed::Draft);
+                }
+                stashed = Some(before.text);
+            }
         }
         terminal.file.write_all(&written(text))?;
         if settles(&|p| !p.text.is_empty(), OPENING).is_none() {
@@ -666,7 +681,8 @@ pub fn type_in(place: &Place, text: &str, shown: Option<(u16, u16)>) -> std::io:
             })
         };
         while Instant::now() < end && !menu() {
-            if settles(&|p| p.text.is_empty(), Duration::from_millis(800)).is_some() {
+            let sent = |p: &Prompt| p.text.is_empty() || Some(&p.text) == stashed.as_ref();
+            if settles(&sent, Duration::from_millis(800)).is_some() {
                 if let Some(size) = shown.filter(|s| *s != place.size) {
                     terminal.resize(size);
                     std::thread::sleep(SETTLED);
@@ -840,6 +856,26 @@ fn erase(
     Ok(())
 }
 
+/// Moves the draft of the prompt to the panel, which shows it once its box is free. Returns whether
+/// the prompt is empty: one that is not whole on screen stays there.
+#[cfg(unix)]
+fn move_draft(
+    terminal: &mut std::fs::File,
+    look: &dyn Fn() -> Prompt,
+    place: &Place,
+) -> std::io::Result<bool> {
+    let Some(draft) = look().whole.filter(|d| !d.is_empty()) else {
+        return Ok(false);
+    };
+    // Kept before it is erased: nothing in between can lose it.
+    crate::typing::set_aside(&place.command, &draft);
+    empty(terminal, look)?;
+    Ok(until(SETTLED, &|| {
+        let now = look();
+        now.open && now.text.is_empty()
+    }))
+}
+
 /// Erases the prompt: Ctrl+U takes a line at a time.
 #[cfg(unix)]
 fn empty(terminal: &mut std::fs::File, look: &dyn Fn() -> Prompt) -> std::io::Result<()> {
@@ -943,7 +979,8 @@ pub fn back(place: &Place, back: &Back) -> std::io::Result<Went> {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
         std::thread::sleep(SETTLED);
-        if look().is_some_and(|p| !p.text.is_empty()) {
+        let full = look().is_some_and(|p| !p.text.is_empty());
+        if full && !move_draft(&mut terminal.file, &|| look().unwrap_or_default(), place)? {
             return Err(std::io::ErrorKind::AlreadyExists.into());
         }
         let went = go_back(&mut terminal, &screen, back)?;
@@ -1158,7 +1195,36 @@ pub struct Prompt {
     hearing: String,
     /// The line above, at the right, says it listens or transcribes.
     busy: bool,
+    /// The text with its lines, when all of it is on screen: not a mark in place of a picture or of
+    /// a long text that was pasted, nor so many lines that Claude may scroll them.
+    whole: Option<String>,
 }
+
+/// Claude shows at least this many lines of its prompt, in any size we open.
+const SHOWN_LINES: usize = 5;
+
+/// The text of these rows of the prompt, `width` wide: a row that had room for the first word of
+/// the next one ended there, and one without it only went on below.
+fn unwrapped(rows: &[String], width: usize) -> String {
+    let mut text = String::new();
+    let mut used = 0;
+    for (i, row) in rows.iter().enumerate() {
+        // «❯ », or as much space.
+        let row: String = row.chars().skip(2).collect();
+        let row = row.trim_end();
+        let word = row.split(' ').next().map_or(0, |w| w.chars().count());
+        if i > 0 {
+            let wraps = !row.is_empty() && used + 1 + word + WRAP_MARGIN > width;
+            text.push(if wraps { ' ' } else { '\n' });
+        }
+        text.push_str(row);
+        used = row.chars().count();
+    }
+    text.trim().into()
+}
+
+/// The columns of the box that its text may not use: the mark, and the cursor.
+const WRAP_MARGIN: usize = 4;
 
 #[cfg(unix)]
 impl Prompt {
@@ -1192,9 +1258,20 @@ impl Prompt {
         let box_width = plain[top - 1].trim().chars().count();
         let status = top.checked_sub(2).map_or("", |i| plain[i].as_str());
         let aside = status.len() - status.trim_start().len() > box_width / 3;
+        let text = words(false);
+        let marked = ["[Pasted text #", "[Image #", "[...Truncated"]
+            .iter()
+            .any(|m| text.contains(m));
+        let whole = (!marked && bottom - top <= SHOWN_LINES).then(|| {
+            let rows = (top..bottom).filter_map(|i| Some(line(u16::try_from(i).ok()?, false)));
+            let indent = plain[top].chars().take_while(|c| *c == ' ').count();
+            let rows: Vec<String> = rows.map(|r| r.chars().skip(indent).collect()).collect();
+            unwrapped(&rows, box_width)
+        });
         Some(Prompt {
             open: true,
-            text: words(false),
+            text,
+            whole,
             hearing: words(true),
             busy: aside
                 && ["istening…", "ranscribing…"]
@@ -1484,7 +1561,81 @@ mod tests {
         until(&|v| v.rows.len() == 2 && v.rows[1][1].text == "1b5b42");
         menu.press(b"\x1b");
         until(&|v| v.closed);
-        assert!(matches!(type_it("a draft", "p ''"), Some(Typed::Draft)));
+    }
+
+    /// A prompt with a draft: Ctrl+U erases it, and Ctrl+S stashes it until something is sent.
+    fn drafted(draft: &str) -> Place {
+        let mut place = place(&format!(
+            r#"stty raw -echo; r=────────────────────────────────────────
+            p() {{ printf '\033[2J\033[H\r\n%s\r\n❯ %b\r\n%s\r\n' $r "$1" $r; }}
+            key() {{ dd bs=1 count=1 2>/dev/null | od -An -tu1 | tr -d ' '; }}
+            kept=''; p '{draft}'
+            while :; do case $(key) in 21) p ''; break;; 19) kept='{draft}'; p ''; break;; esac; done
+            t=''; while :; do t="$t$(dd bs=1 count=1 2>/dev/null)"; case "$t" in
+              *200~*201~) t=${{t#*200~}}; p "${{t%??????}}"; break;; esac; done
+            while [ "$(key)" != 13 ]; do :; done; p "$kept"; sleep 9"#
+        ));
+        // Its own, as each session has.
+        place.command = format!(": {draft:?}; {}", place.command);
+        place
+    }
+
+    #[test]
+    fn a_draft_goes_to_the_panel_and_what_was_written_is_sent() {
+        let place = drafted(r"fix the cart\r\n  and the page");
+        let typed = type_in(&place, "hello", None);
+        assert!(matches!(typed, Ok(Typed::Sent)), "{typed:?}");
+        let to = "test:moved";
+        assert!(crate::typing::bring(&place.command, to));
+        assert_eq!(crate::typing::text(to), "fix the cart\nand the page");
+        crate::typing::set(to, String::new());
+    }
+
+    #[test]
+    fn a_draft_that_is_not_whole_on_screen_is_stashed() {
+        let place = drafted("[Pasted text #1 +29 lines] look");
+        let typed = type_in(&place, "hello", None);
+        assert!(matches!(typed, Ok(Typed::Sent)), "{typed:?}");
+        assert!(!crate::typing::bring(&place.command, "test:stashed"));
+    }
+
+    /// With the command that opens a background session at rest in `PADLAB_SESSION`.
+    #[test]
+    #[ignore = "writes in a real session of Claude Code"]
+    fn moves_the_draft_of_a_real_session() {
+        let command = std::env::var("PADLAB_SESSION").expect("PADLAB_SESSION");
+        let mut place = place(&command);
+        place.size = crate::menu::SIZE;
+        let to = "test:real";
+        let leave = |keys: &[u8]| press(&place, keys).expect("the session opens");
+        let long = "a question that is long enough to go on in the line below, as this one does";
+        leave(&written(&format!("{long}\n\nand more")));
+        let typed = type_in(&place, "/context", None);
+        assert!(matches!(typed, Ok(Typed::Sent)), "{typed:?}");
+        assert!(crate::typing::bring(&place.command, to));
+        assert_eq!(crate::typing::text(to), format!("{long}\n\nand more"));
+        // One that is not whole on screen is there again after what is sent.
+        let lines: Vec<_> = (0..30).map(|i| format!("line {i}")).collect();
+        leave(&pasted(&lines.join("\n")));
+        let typed = type_in(&place, "/context", None);
+        assert!(matches!(typed, Ok(Typed::Sent)), "{typed:?}");
+        assert!(!crate::typing::bring(&place.command, to));
+        let (_terminal, screen) = open(&place).expect("the session opens");
+        let marked = || {
+            let screen = screen.lock().ok()?;
+            Some(Prompt::read(screen.screen())?.text.starts_with("[Pasted"))
+        };
+        assert!(until(OPENING, &|| marked() == Some(true)));
+        leave(b"\x15");
+    }
+
+    #[test]
+    fn a_line_that_only_went_on_below_is_one() {
+        let rows = |rows: &[&str]| rows.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let long = rows(&["❯ fix the cart and", "  everything else", "", "  now"]);
+        let text = "fix the cart and everything else\n\nnow";
+        assert_eq!(unwrapped(&long, 22), text);
+        assert_eq!(unwrapped(&rows(&["❯ a", "  b"]), 22), "a\nb");
     }
 
     /// Claude's menu to go back, with three messages and two that say the same.
@@ -1593,7 +1744,8 @@ mod tests {
 
     #[test]
     fn a_draft_is_never_mixed_with_a_command() {
-        let mut place = typing("a draft", "p ''");
+        // One that cannot be moved.
+        let mut place = typing("[Image #1] a draft", "p ''");
         place.before = "/compact ".into();
         wait(&Talk::start(place), Phase::Draft);
         let lines = b"\x1b[200~a\x1b[201~\n\n\x1b[200~b\x1b[201~";
