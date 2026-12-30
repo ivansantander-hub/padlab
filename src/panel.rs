@@ -126,8 +126,6 @@ pub enum Task {
     /// Read a subagent's conversation here, and copy what it answered.
     Agent(PathBuf),
     CopyAnswer(PathBuf),
-    /// Say its last answer in short, with this account.
-    Listen(PathBuf, PathBuf),
     Paste,
     /// What this session may do without asking.
     Mode(String, Mode),
@@ -1915,25 +1913,21 @@ impl Screen {
 
     /// Whether the open conversation has an answer to be heard.
     pub fn has_answer(&self) -> bool {
-        let chat = self.chat.as_ref().filter(|c| c.file.is_some());
-        let page = chat.and_then(|c| c.page.as_ref());
+        let page = self.chat.as_ref().and_then(|c| c.page.as_ref());
         cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some())
     }
 
     /// Says in short the last answer of the open conversation, or stops saying it.
     fn tell_answer(&mut self) {
-        if crate::speech::hush() {
+        if crate::recap::hush() {
             crate::media::voice(false);
             return;
         }
-        if !self.has_answer() {
-            return;
-        }
-        if let Some(chat) = &self.chat
-            && let Some(file) = chat.file.clone()
-        {
-            self.note = Some(t!("panel.will_say").into());
-            self.tasks.push(Task::Listen(file, chat.config.clone()));
+        let chat = self.chat.as_ref();
+        let answer = chat.and_then(|c| Some((c.page.as_ref()?.answer()?, &c.config)));
+        if let Some((answer, config)) = answer.filter(|_| self.has_answer()) {
+            let what = crate::recap::Tell::Answer(answer.to_string());
+            crate::recap::tell(what, None, config.clone());
         }
     }
 
@@ -3227,17 +3221,23 @@ mod tests {
         pad.screen.close_sheet();
         pad.screen.take_tasks();
         let chat = pad.screen.chat.as_mut().expect("a conversation");
-        let config = chat.config.clone();
-        chat.file = Some("/x.jsonl".into());
         let page = |lines| Page::new(lines, None);
         chat.set_page(page(vec![Line::You("Hello".into())]));
+        assert!(!pad.screen.has_answer(), "nothing to tell yet");
         pad.tap(Control::X);
-        assert!(pad.screen.take_tasks().is_empty(), "nothing to tell yet");
         let chat = pad.screen.chat.as_mut().expect("a conversation");
-        chat.set_page(page(vec![Line::Claude("Done.".into())]));
+        chat.set_page(page(vec![Line::Claude("The shop is ready.".into())]));
         pad.tap(Control::X);
-        let listen = Task::Listen("/x.jsonl".into(), config);
-        assert_eq!(pad.screen.take_tasks(), [listen]);
+        assert!(pad.screen.take_tasks().is_empty(), "nobody else is asked");
+        let end = Instant::now() + Duration::from_secs(5);
+        let said = || {
+            let said = crate::speech::SAID.lock();
+            said.is_ok_and(|s| s.iter().any(|t| t == "The shop is ready."))
+        };
+        while !said() {
+            assert!(Instant::now() < end, "it was not said");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

@@ -33,22 +33,27 @@ pub fn now() {
 
 /// Hears the system asking to close.
 pub fn listen(window: &egui::Context) {
-    if WINDOW.set(window.clone()).is_err() {
-        return;
+    let first = WINDOW.set(window.clone()).is_ok();
+    if cfg!(unix) && first {
+        hear();
     }
-    #[cfg(unix)]
-    {
-        extern "C" fn hear(_: libc::c_int) {
-            ASKED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(not(unix))]
+fn hear() {}
+
+#[cfg(unix)]
+fn hear() {
+    extern "C" fn hear(_: libc::c_int) {
+        ASKED.store(true, Ordering::Relaxed);
+    }
+    let hear: extern "C" fn(libc::c_int) = hear;
+    // SAFETY: the handler only writes an atomic, which is allowed in one.
+    unsafe { libc::signal(libc::SIGTERM, hear as libc::sighandler_t) };
+    std::thread::spawn(|| {
+        while !asked() {
+            std::thread::sleep(LOOK);
         }
-        let hear: extern "C" fn(libc::c_int) = hear;
-        // SAFETY: the handler only writes an atomic, which is allowed in one.
-        unsafe { libc::signal(libc::SIGTERM, hear as libc::sighandler_t) };
-        std::thread::spawn(|| {
-            while !asked() {
-                std::thread::sleep(LOOK);
-            }
-            now();
-        });
-    }
+        now();
+    });
 }

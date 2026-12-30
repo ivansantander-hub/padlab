@@ -1383,13 +1383,6 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                 }
             });
         }
-        Task::Listen(file, config) => {
-            if !crate::recap::listen(&file, config) {
-                with_panel(&status, |p| {
-                    p.note = Some(t!("panel.nothing_to_say").into())
-                });
-            }
-        }
         Task::CopyAnswer(file) => {
             let page = crate::history::read(&file);
             let copied = page.answer().is_some_and(crate::clipboard::copy);
@@ -2672,7 +2665,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
 
         // B silences it. What it asks, and what it does, also hear that B.
-        if pressed.contains(&Control::B) && dictating.is_none() && crate::speech::hush() {
+        if pressed.contains(&Control::B) && dictating.is_none() && crate::recap::hush() {
             crate::media::voice(false);
             if !crate::orders::asks() && !crate::orders::busy() {
                 pressed.retain(|c| *c != Control::B);

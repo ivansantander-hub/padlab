@@ -2204,6 +2204,14 @@ fn act(thing: &Thing) -> &'static str {
     }
 }
 
+fn listen_label() -> &'static str {
+    if crate::recap::tells() {
+        t!("panel_view.silence")
+    } else {
+        t!("panel_view.option_listen")
+    }
+}
+
 fn send_label() -> &'static str {
     if crate::speech::by_holding() {
         t!("panel_view.send_or_hold")
@@ -2346,7 +2354,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 back,
             ];
             if screen.has_answer() {
-                items.insert(1, ("X", BLUE, t!("panel_view.option_listen")));
+                items.insert(1, ("X", BLUE, listen_label()));
             }
             return items;
         }
@@ -2365,7 +2373,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         if session.is_some_and(|s| s.state() == State::Working && s.job.is_some()) {
             items.push(("X", BLUE, t!("panel_view.interrupt")));
         } else if !waits && screen.has_answer() {
-            items.push(("X", BLUE, t!("panel_view.option_listen")));
+            items.push(("X", BLUE, listen_label()));
         }
         items.push(terminal);
         if !waits && session.is_some_and(|s| s.job.is_some()) {

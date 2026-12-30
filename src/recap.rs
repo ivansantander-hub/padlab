@@ -6,6 +6,7 @@
 //! it was written in, that session is the one that will answer.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(test))]
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -180,33 +181,82 @@ pub fn on_message(message: &Message) -> Option<Tell> {
 /// Says it, once nobody else is talking. `title`: of the conversation, when it is not the one in
 /// sight. `config`: the account it is of, which is the one that puts it in short.
 pub fn tell(what: Tell, title: Option<String>, config: PathBuf) {
+    // The one before has nothing else to say.
+    let mine = RUN.fetch_add(1, Ordering::Relaxed) + 1;
+    TELLS.store(mine, Ordering::Relaxed);
     std::thread::spawn(move || {
-        let (text, lang) = match what {
-            Tell::Answer(answer) => {
-                let lang = i18n::of(&answer).unwrap_or_else(i18n::lang);
-                let text = plain(&answer)
-                    .or_else(|| shorten(&answer, &config))
-                    .unwrap_or_else(|| beginning(&answer));
-                (text, lang)
-            }
-            Tell::Asks(question) => {
-                let lang = i18n::of(&question).unwrap_or_else(i18n::lang);
-                (question, lang)
-            }
-            Tell::Allow => {
-                let lang = crate::dictation::spoken("").unwrap_or_else(i18n::lang);
-                (i18n::text_in(lang, "recap.allow").to_string(), lang)
-            }
-        };
-        let text = if text.trim().is_empty() {
-            i18n::text_in(lang, "recap.done").to_string()
-        } else {
-            text
-        };
-        if speech::waits_its_turn() {
-            speech::say(&named(title.as_deref(), &text, lang));
-        }
+        tell_now(what, title.as_deref(), &config);
+        let _ = TELLS.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
     });
+}
+
+static RUN: AtomicU64 = AtomicU64::new(0);
+/// The one that is being told or prepared; 0 is none.
+static TELLS: AtomicU64 = AtomicU64::new(0);
+
+/// Quiet, also what was about to be said. Whether there was something.
+pub fn hush() -> bool {
+    let tells = TELLS.swap(0, Ordering::Relaxed) != 0;
+    speech::hush() || tells
+}
+
+/// Whether it tells something, or is about to.
+pub fn tells() -> bool {
+    TELLS.load(Ordering::Relaxed) != 0 || speech::talking()
+}
+
+fn tell_now(what: Tell, title: Option<&str>, config: &Path) {
+    let turn = speech::turn();
+    // You silenced it, or it says something else.
+    let say = |text: &str, turn: u64| {
+        let goes = speech::waits_its_turn() && speech::turn() == turn;
+        if goes {
+            speech::say(text);
+        }
+        goes
+    };
+    let (text, lang) = match what {
+        Tell::Answer(answer) => {
+            let lang = i18n::of(&answer).unwrap_or_else(i18n::lang);
+            if let Some(whole) = plain(&answer) {
+                (whole, lang)
+            } else if let Some(first) = opening(&answer) {
+                // Its first words now, and the rest in short while they are said.
+                let rest = std::thread::spawn({
+                    let (config, first) = (config.to_path_buf(), first.clone());
+                    move || shorten(&answer, Some(&first), &config)
+                });
+                if say(&named(title, &first, lang), turn) {
+                    let turn = speech::turn();
+                    let rest = rest.join().ok().flatten();
+                    let rest = rest.filter(|r| r.chars().any(char::is_alphanumeric));
+                    if let Some(rest) = rest {
+                        say(&rest, turn);
+                    }
+                    // It lasts until it is said.
+                    speech::waits_its_turn();
+                }
+                return;
+            } else {
+                let short = shorten(&answer, None, config);
+                (short.unwrap_or_else(|| beginning(&answer)), lang)
+            }
+        }
+        Tell::Asks(question) => {
+            let lang = i18n::of(&question).unwrap_or_else(i18n::lang);
+            (question, lang)
+        }
+        Tell::Allow => {
+            let lang = crate::dictation::spoken("").unwrap_or_else(i18n::lang);
+            (i18n::text_in(lang, "recap.allow").to_string(), lang)
+        }
+    };
+    let text = if text.trim().is_empty() {
+        i18n::text_in(lang, "recap.done").to_string()
+    } else {
+        text
+    };
+    say(&named(title, &text, lang), turn);
 }
 
 fn named(title: Option<&str>, text: &str, lang: Lang) -> String {
@@ -247,6 +297,25 @@ fn beginning(answer: &str) -> String {
     cut.trim().to_string()
 }
 
+/// The first sentences of what is not code nor a table, which are what matters most of an answer.
+fn opening(answer: &str) -> Option<String> {
+    const ENOUGH: usize = 60;
+    const MOST: usize = 240;
+    let text = beginning(answer);
+    let line = text.lines().next()?;
+    let mut said = String::new();
+    for sentence in line.split_inclusive(['.', '?', '!', ':']) {
+        // The dot of a version or of a file is not an end.
+        if said.chars().count() >= ENOUGH && sentence.starts_with([' ', '*']) {
+            break;
+        }
+        said.push_str(sentence);
+    }
+    let said = said.trim();
+    let fits = (12..=MOST).contains(&said.chars().count());
+    (fits && !said.contains('`') && !said.starts_with(['-', '>'])).then(|| said.to_string())
+}
+
 #[cfg(not(test))]
 const ROLE: &str = "You turn the answer of a coding assistant into what a colleague would say out \
 loud to someone who is not looking at the screen. Each message you get is one such answer, whole, \
@@ -260,7 +329,7 @@ something failed or was left undone.\n\
 
 /// Asks Claude to put it in a few words.
 #[cfg(not(test))]
-fn shorten(answer: &str, config: &Path) -> Option<String> {
+fn shorten(answer: &str, heard: Option<&str>, config: &Path) -> Option<String> {
     use std::io::{Read, Write};
     use std::process::Stdio;
 
@@ -289,10 +358,15 @@ fn shorten(answer: &str, config: &Path) -> Option<String> {
         .spawn()
         .ok()?;
     if let Some(mut input) = child.stdin.take() {
-        let _ = write!(
-            input,
-            "<answer>\n{answer}\n</answer>\n\nSay the answer above out loud, in short and in its language."
-        );
+        let how = match heard {
+            None => "Say the answer above out loud, in short and in its language.".to_string(),
+            Some(first) => format!(
+                "They just heard its beginning: <heard>{first}</heard>\nGo on from there out loud, in \
+                 its language: one or two short sentences with what matters most of the rest, without \
+                 repeating what they heard."
+            ),
+        };
+        let _ = write!(input, "<answer>\n{answer}\n</answer>\n\n{how}");
     }
     let since = Instant::now();
     let ended = loop {
@@ -313,16 +387,8 @@ fn shorten(answer: &str, config: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-fn shorten(_: &str, _: &Path) -> Option<String> {
+fn shorten(_: &str, _: Option<&str>, _: &Path) -> Option<String> {
     None
-}
-
-/// Tells the last answer of a conversation, because you asked for it.
-pub fn listen(file: &Path, config: PathBuf) -> bool {
-    let page = crate::history::read(file);
-    let answer = page.answer().map(ToString::to_string);
-    let there = answer.map(|a| tell(Tell::Answer(a), None, config));
-    there.is_some()
 }
 
 /// `padlab recap`: puts in short what comes through the input, to try it.
@@ -335,8 +401,12 @@ pub fn try_out() {
     } else {
         "in short"
     };
+    let first = opening(&answer).filter(|_| plain(&answer).is_none());
+    if let Some(first) = &first {
+        println!("at once: {first}");
+    }
     let said = plain(&answer)
-        .or_else(|| shorten(&answer, Path::new("")))
+        .or_else(|| shorten(&answer, first.as_deref(), Path::new("")))
         .unwrap_or_else(|| format!("(no Claude) {}", beginning(&answer)));
     println!("{how}, {} ms: {said}", since.elapsed().as_millis());
 }
@@ -435,6 +505,12 @@ mod tests {
         assert_eq!(plain(table), None);
         assert_eq!(beginning(table), "El primero es mejor.");
         assert_eq!(plain(&"largo ".repeat(80)), None);
+        assert_eq!(opening(code).as_deref(), Some("Cambié la función:"));
+        let long =
+            "**Ya está activo.** PadLab 0.7.1 se reinició a las 20:14 con la X nueva. Pruébalo.";
+        let first = "**Ya está activo.** PadLab 0.7.1 se reinició a las 20:14 con la X nueva.";
+        assert_eq!(opening(long).as_deref(), Some(first));
+        assert_eq!(opening("Cambié `main.rs` y ya pasa."), None);
         let named = named(Some("Tienda"), "Ya quedó.", Lang::Es);
         assert_eq!(named, "En «Tienda»: Ya quedó.");
     }
