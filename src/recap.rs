@@ -335,7 +335,6 @@ mod tests {
         message
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn only_what_was_sent_holding_the_button_is_told() {
         let said = "Arregla el carrito y corre las pruebas de la tienda";
@@ -379,7 +378,7 @@ mod tests {
         hold_next();
         sent(said, true);
         resumed("c", said);
-        assert_eq!(answer("c"), told);
+        assert_eq!(answer("c"), told.filter(|_| cfg!(target_os = "macos")));
     }
 
     #[test]
