@@ -30,6 +30,8 @@ struct Sent {
     at: Instant,
     /// The session that got it, and when.
     got: Option<(String, Instant)>,
+    /// Claude Code told so. It does not when the session was at work and took it on the way.
+    heard: bool,
     aloud: bool,
 }
 
@@ -60,19 +62,24 @@ fn state<T>(with: impl FnOnce(&mut State) -> T) -> T {
     with(state.get_or_insert_default())
 }
 
-/// Something for a conversation: sent in the panel, or dictated in any app and not sent yet.
-pub fn sent(text: &str, by_voice: bool) {
+/// Something for a conversation: sent in the panel, to this session if it is known, or dictated in
+/// any app and not sent yet.
+pub fn sent(text: &str, by_voice: bool, session: Option<&str>) {
     let words = crate::arrange::words(text);
     if words.is_empty() {
         return;
     }
     state(|s| {
         let held = s.held.take().is_some_and(|at| at.elapsed() < COMING);
-        s.sent.retain(|m| m.got.is_some() || m.at.elapsed() < KEPT);
+        s.sent.retain(|m| match &m.got {
+            Some((got, _)) => session != Some(&**got),
+            None => m.at.elapsed() < KEPT,
+        });
         s.sent.push(Sent {
             words,
             at: Instant::now(),
-            got: None,
+            got: session.map(|id| (id.to_string(), Instant::now())),
+            heard: false,
             aloud: speech::wants(held, by_voice),
         });
     });
@@ -135,20 +142,31 @@ pub fn on_message(message: &Message) -> Option<Tell> {
                 return None;
             }
             state(|s| {
-                // How the last one was sent is what counts.
                 let of_it = |m: &Sent| m.got.as_ref().is_some_and(|(got, _)| got == id);
+                let its = |m: &Sent| {
+                    !m.heard && (m.got.is_none() || of_it(m)) && is_same(&m.words, &sent)
+                };
+                // How the last one was sent is what counts.
+                let at = s.sent.iter().rposition(its);
+                let message = at.map(|at| s.sent.remove(at));
                 s.sent.retain(|m| !of_it(m));
-                let its = |m: &&mut Sent| m.got.is_none() && is_same(&m.words, &sent);
-                if let Some(message) = s.sent.iter_mut().rev().find(its) {
-                    message.got = Some((id.clone(), Instant::now()));
-                }
+                s.sent.extend(message.map(|m| Sent {
+                    got: Some((id.clone(), Instant::now())),
+                    heard: true,
+                    ..m
+                }));
             });
             None
         }
         Event::Done => {
             let told = is_told(id);
             let of_it = |m: &Sent| m.got.as_ref().is_some_and(|(got, _)| got == id);
-            state(|s| s.sent.retain(|m| !of_it(m)));
+            state(|s| {
+                s.sent.retain(|m| !(m.heard && of_it(m)));
+                // It may have been the end of what it did before, and this one comes next.
+                let rest = s.sent.iter_mut().filter(|m| of_it(m));
+                rest.for_each(|m| m.got = None);
+            });
             (told && !message.text.trim().is_empty()).then(|| Tell::Answer(message.text.clone()))
         }
         Event::Permission if message.agent.is_empty() && is_told(id) => {
@@ -345,12 +363,12 @@ mod tests {
         assert!(!hold(press, false), "nothing was sent with it");
 
         // A tap is to read it.
-        sent(said, true);
+        sent(said, true, None);
         resumed("a", said);
         assert_eq!(answer("a"), None);
 
         // Held, it is told: also when it was corrected in the terminal before sending it.
-        sent(said, true);
+        sent(said, true, None);
         resumed(
             "a",
             "Arregla el carrito, y corre todas las pruebas de la tienda.",
@@ -365,7 +383,7 @@ mod tests {
         assert_eq!(answer("a"), None, "once");
 
         // Dictated in a terminal, and sent later with A.
-        sent(said, true);
+        sent(said, true, None);
         let later = Instant::now() + Duration::from_millis(1);
         assert!(!hold(later, false));
         assert!(hold(later, true));
@@ -374,9 +392,19 @@ mod tests {
         resumed("b", "Cambia el logo del pie de página");
         assert_eq!(answer("b"), None);
 
+        // Sent from the panel to one at work, which takes it on the way and does not tell.
+        let press = Instant::now();
+        sent(said, true, Some("d"));
+        assert!(hold(press, false));
+        assert_eq!(answer("d"), told);
+        assert_eq!(answer("d"), None, "once");
+        // Or leaves it for when it ends.
+        resumed("d", said);
+        assert_eq!(answer("d"), told);
+
         // Held while it was still being written down.
         hold_next();
-        sent(said, true);
+        sent(said, true, None);
         resumed("c", said);
         assert_eq!(answer("c"), told.filter(|_| cfg!(target_os = "macos")));
     }

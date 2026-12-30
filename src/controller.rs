@@ -2918,7 +2918,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         // Half a message is not sent.
                         Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
                         Ok(()) => {
-                            crate::recap::sent(&text, true);
+                            crate::recap::sent(&text, true, None);
                             send_at = sends.then(|| now + SENDING);
                             None
                         }

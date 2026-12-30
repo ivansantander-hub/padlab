@@ -2472,7 +2472,8 @@ impl Screen {
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
-            crate::recap::sent(&view.text, true);
+            let id = self.list.order.get(self.list.selected);
+            crate::recap::sent(&view.text, true, id.map(String::as_str));
             (self.voice, self.shot) = (None, None);
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
