@@ -169,7 +169,7 @@ does not change while the panel is open.
 | A | Open its conversation, here in the panel |
 | A twice | Go to its terminal |
 | Hold A | Approve what it asks, or choose the option in focus, without opening it |
-| X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
+| X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent. In a conversation at rest: [hear its last answer](voice.md#the-claude-conversations) in short; again, silence it |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one [space](#spaces) only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |

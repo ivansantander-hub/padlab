@@ -52,7 +52,8 @@ needs from you. Never the code, the commands nor the whole answer. It also says 
 permission.
 
 - It works in the panel, and in a terminal for what you dictate with Y and send with A.
-- **«Listen»**, the first of a conversation's options (LT + Menu), tells its last answer, if you changed your mind.
+- **X in a conversation** tells its last answer, if you did not ask for it before; X again silences it. While Claude
+  works, X stops Claude instead. «Listen», in its options (LT + Menu), does the same.
 - PadLab knows which session will answer because Claude Code tells it which message each one got, so it needs to be
   [connected](controller.md#connecting-claude-code).
 - It says which conversation it is, unless it is the one in sight, and waits if you are talking.

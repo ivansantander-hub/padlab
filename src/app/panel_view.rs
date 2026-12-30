@@ -2340,11 +2340,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             ];
         }
         if chat.past.is_some() {
-            return vec![
+            items = vec![
                 ("Y", AMBER, t!("panel_view.continue")),
                 ("LT+MENU", MUTED, t!("spaces.option_move")),
                 back,
             ];
+            if screen.has_answer() {
+                items.insert(1, ("X", BLUE, t!("panel_view.option_listen")));
+            }
+            return items;
         }
         let session = board.get(&chat.id);
         items = session.map_or_else(Vec::new, |s| answers(s, &screen.list));
@@ -2360,6 +2364,8 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         items.push(("Y", AMBER, t!("panel_view.answer")));
         if session.is_some_and(|s| s.state() == State::Working && s.job.is_some()) {
             items.push(("X", BLUE, t!("panel_view.interrupt")));
+        } else if !waits && screen.has_answer() {
+            items.push(("X", BLUE, t!("panel_view.option_listen")));
         }
         items.push(terminal);
         if !waits && session.is_some_and(|s| s.job.is_some()) {

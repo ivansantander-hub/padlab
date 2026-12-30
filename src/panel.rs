@@ -1345,6 +1345,8 @@ impl Screen {
                     resume: Some(past.id.clone()),
                 };
                 self.dictate(start);
+            } else if on(Control::X) && !keys.layer {
+                self.tell_answer();
             }
             return None;
         }
@@ -1411,6 +1413,8 @@ impl Screen {
                 .is_some_and(|s| s.state() == State::Working && s.job.is_some())
             {
                 self.tasks.push(Task::Interrupt(id));
+            } else {
+                self.tell_answer();
             }
         } else if on(Control::Y) {
             return self.speak(board);
@@ -1864,12 +1868,7 @@ impl Screen {
         let mut list = Vec::new();
         let asks = session.state() == State::Waiting;
         let free = session.job.is_some() && !asks && !self.sending;
-        let read = self
-            .chat
-            .as_ref()
-            .filter(|c| c.id == id && c.file.is_some());
-        let page = read.and_then(|c| c.page.as_ref());
-        if cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some()) {
+        if self.has_answer() && self.chat.as_ref().is_some_and(|c| c.id == id) {
             list.push(Pick::Listen);
         }
         if free {
@@ -1914,6 +1913,30 @@ impl Screen {
         }
     }
 
+    /// Whether the open conversation has an answer to be heard.
+    pub fn has_answer(&self) -> bool {
+        let chat = self.chat.as_ref().filter(|c| c.file.is_some());
+        let page = chat.and_then(|c| c.page.as_ref());
+        cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some())
+    }
+
+    /// Says in short the last answer of the open conversation, or stops saying it.
+    fn tell_answer(&mut self) {
+        if crate::speech::hush() {
+            crate::media::voice(false);
+            return;
+        }
+        if !self.has_answer() {
+            return;
+        }
+        if let Some(chat) = &self.chat
+            && let Some(file) = chat.file.clone()
+        {
+            self.note = Some(t!("panel.will_say").into());
+            self.tasks.push(Task::Listen(file, chat.config.clone()));
+        }
+    }
+
     /// Does the option in this row.
     fn pick(&mut self, at: usize) {
         self.option = at;
@@ -1924,12 +1947,8 @@ impl Screen {
         let id = session.id.clone();
         match pick {
             Pick::Listen => {
-                let file = self.chat.as_ref().and_then(|c| c.file.clone());
                 self.close_sheet();
-                if let Some(file) = file {
-                    self.note = Some(t!("panel.will_say").into());
-                    self.tasks.push(Task::Listen(file, session.config));
-                }
+                self.tell_answer();
             }
             Pick::Mode => {
                 let mode = self.mode();
@@ -3199,6 +3218,26 @@ mod tests {
         assert_eq!(pad.screen.mode(), Some(Mode::Plan), "before it is written");
         read(&mut pad, Some(Mode::Manual));
         assert_eq!(pad.screen.mode(), Some(Mode::Manual), "changed elsewhere");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn x_tells_the_last_answer_of_one_at_rest() {
+        let mut pad = with_options();
+        pad.screen.close_sheet();
+        pad.screen.take_tasks();
+        let chat = pad.screen.chat.as_mut().expect("a conversation");
+        let config = chat.config.clone();
+        chat.file = Some("/x.jsonl".into());
+        let page = |lines| Page::new(lines, None);
+        chat.set_page(page(vec![Line::You("Hello".into())]));
+        pad.tap(Control::X);
+        assert!(pad.screen.take_tasks().is_empty(), "nothing to tell yet");
+        let chat = pad.screen.chat.as_mut().expect("a conversation");
+        chat.set_page(page(vec![Line::Claude("Done.".into())]));
+        pad.tap(Control::X);
+        let listen = Task::Listen("/x.jsonl".into(), config);
+        assert_eq!(pad.screen.take_tasks(), [listen]);
     }
 
     #[test]
