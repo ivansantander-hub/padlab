@@ -2389,7 +2389,7 @@ impl Screen {
             Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
             Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
             Outcome::Move(id) => self.move_agent(id),
-            Outcome::Use(task) => self.tasks.push(task),
+            Outcome::Use(task) => self.tasks.push(*task),
         }
     }
 

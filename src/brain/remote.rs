@@ -64,7 +64,7 @@ pub enum Outcome {
     /// Take its conversation to a space.
     Move(u64),
     /// What a link, a piece of code or a file of the conversation needs.
-    Use(Task),
+    Use(Box<Task>),
 }
 
 impl Remote {
@@ -185,14 +185,14 @@ impl Remote {
             if keys.layer && on(Control::Y) {
                 let whole = || chat.page.as_ref()?.answer().map(String::from);
                 let task = chat.thing().map(copy).or_else(|| whole().map(Task::Copy));
-                return task.map_or(Outcome::Stay, Outcome::Use);
+                return task.map_or(Outcome::Stay, |t| Outcome::Use(Box::new(t)));
             }
             let clicks = keys.rt && !keys.layer && chat.pointed;
             if (on(Control::A) || clicks)
                 && let Some(thing) = chat.thing().cloned()
             {
                 let task = chat.act(thing, Instant::now());
-                return task.map_or(Outcome::Stay, Outcome::Use);
+                return task.map_or(Outcome::Stay, |t| Outcome::Use(Box::new(t)));
             }
             if on(Control::B) && chat.focus.take().is_some() {
                 return Outcome::Stay;
