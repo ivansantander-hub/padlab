@@ -2825,7 +2825,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         None
                     }
                     Outcome::Write { text, .. } if order => {
-                        crate::orders::hear(text, cfg.pause_media, cfg.assistant, voice);
+                        let lang = crate::dictation::spoken(&cfg.dictation_language);
+                        crate::orders::hear(text, cfg.pause_media, cfg.assistant, voice, lang);
                         None
                     }
                     Outcome::Silent if order => {

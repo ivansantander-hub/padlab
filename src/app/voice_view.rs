@@ -134,7 +134,7 @@ impl TesterApp {
                     .show_ui(ui, |ui| {
                         let best = t!("voice_view.speech_best");
                         ui.selectable_value(&mut speech.voice, String::new(), best);
-                        for voice in speech::known(crate::i18n::lang()) {
+                        for voice in speech::known() {
                             let name = voice.name.clone();
                             ui.selectable_value(&mut speech.voice, voice.name, name);
                         }

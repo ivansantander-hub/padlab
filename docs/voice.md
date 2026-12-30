@@ -33,13 +33,15 @@ front. Nothing listens until the keys are held.
 What you ask by voice is answered with a voice of the Mac, besides the bar: what it did, what it asks and
 why it could not. B or Esc silence it, and so does talking to it again.
 
+- It answers in the language you talk to it in, whatever the one of the app.
 - It is made on this Mac, without the network, and costs nothing.
 - Marks and long addresses are not read, and of a long answer only the beginning: the rest is on the screen.
 - A short answer goes over your music; for a long one, it waits.
 - What you stop, or write instead of saying, is not answered so.
 
 «Brain › Settings» has when it speaks (when you talk to it, always or never), the voice, a button to
-listen to it, and how fast. It takes the best one installed in the language of the app. macOS has more natural ones to
+listen to it, and how fast. It takes the best one installed for
+the language of the answer. macOS has more natural ones to
 download, for free: System Settings › Accessibility › Read & Speak › System voice › Manage Voices.
 
 ## The bar and the conversation

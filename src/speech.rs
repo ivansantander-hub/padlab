@@ -42,7 +42,8 @@ pub const SPEEDS: [u32; 3] = [150, 185, 225];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub when: When,
-    /// As `say` calls it; empty is the best one there is for the language of the app.
+    /// As `say` calls it; empty is the best one there is. What is in another language than hers
+    /// is said by the best one for it.
     pub voice: String,
     pub speed: u32,
 }
@@ -111,7 +112,14 @@ pub fn say(text: &str) {
 
 /// How the chosen voice sounds.
 pub fn try_out(choice: Choice) {
-    speak(t!("speech.sample").into(), choice, true);
+    let chosen = voices().iter().find(|v| v.name == choice.voice);
+    let lang = chosen.map_or_else(
+        || crate::dictation::spoken(""),
+        |v| Lang::from_code(v.place.split('_').next().unwrap_or_default()),
+    );
+    let lang = lang.unwrap_or_else(crate::i18n::lang);
+    let text = crate::i18n::text_in(lang, "speech.sample");
+    speak(text.into(), choice, true);
 }
 
 /// Quiet. Whether it was talking.
@@ -150,14 +158,13 @@ fn speak(text: String, choice: Choice, pause: bool) {
     let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
     TALKING.store(true, Ordering::Relaxed);
     crate::pace::wake();
+    let lang = crate::i18n::of(&text).unwrap_or_else(crate::i18n::lang);
     std::thread::spawn(move || {
         let mine = || TURN.load(Ordering::Relaxed) == turn;
         if pause {
             crate::media::apply(true);
         }
-        let voice = Some(choice.voice)
-            .filter(|v| !v.is_empty())
-            .or_else(|| best(voices(), crate::i18n::lang()));
+        let voice = voice_for(voices(), &choice.voice, lang);
         let mut command = Command::new("/usr/bin/say");
         if let Some(voice) = voice {
             command.args(["-v", &voice]);
@@ -203,8 +210,16 @@ pub fn voices() -> &'static [Voice] {
     })
 }
 
-/// The ones for a language, once they are known: it never waits.
-pub fn known(lang: Lang) -> Vec<Voice> {
+/// The chosen one, if it is of that language.
+#[cfg_attr(test, allow(dead_code))]
+fn voice_for(voices: &[Voice], chosen: &str, lang: Lang) -> Option<String> {
+    let own = |v: &&Voice| v.name == chosen && v.place.starts_with(lang.code());
+    let own = voices.iter().find(own).map(|v| v.name.clone());
+    own.or_else(|| best(voices, lang))
+}
+
+/// The ones of PadLab's languages, once they are known: it never waits.
+pub fn known() -> Vec<Voice> {
     static ASKED: AtomicBool = AtomicBool::new(false);
     static READY: AtomicBool = AtomicBool::new(false);
     if !ASKED.swap(true, Ordering::Relaxed) {
@@ -217,7 +232,8 @@ pub fn known(lang: Lang) -> Vec<Voice> {
     if !READY.load(Ordering::Relaxed) {
         return Vec::new();
     }
-    let own = |v: &&Voice| v.place.starts_with(lang.code()) && !JOKES.contains(&v.name.as_str());
+    let ours = |v: &Voice| Lang::ALL.iter().any(|l| v.place.starts_with(l.code()));
+    let own = |v: &&Voice| ours(v) && !JOKES.contains(&v.name.as_str());
     voices().iter().filter(own).cloned().collect()
 }
 
@@ -384,5 +400,13 @@ mod tests {
         voices.extend(read("Jorge (Premium) es_ES    # Hola"));
         assert_eq!(one(&voices, Lang::Es), "Jorge (Premium)");
         assert_eq!(best(&[], Lang::Es), None);
+        let same = voice_for(&voices, "Eddy (Español (México))", Lang::Es);
+        assert_eq!(same.as_deref(), Some("Eddy (Español (México))"));
+        let other = voice_for(&voices, "Samantha", Lang::Es);
+        assert_eq!(
+            other.as_deref(),
+            Some("Jorge (Premium)"),
+            "it speaks no Spanish"
+        );
     }
 }

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::arrange::{Item, Names, Side, Who, Wish};
 use crate::assistant::{Ends, How};
 use crate::conversation::{self, How as Went};
+use crate::i18n::Lang;
 use crate::keymap::Act;
 use crate::measure::{self, By, End, Voice};
 use crate::media::Track;
@@ -1261,6 +1262,8 @@ struct State {
     hand: bool,
     /// It was asked by voice, and is answered so.
     aloud: bool,
+    /// The language it was asked in.
+    lang: Option<Lang>,
     /// What it is about to press.
     mark: Option<(crate::jump::Target, Instant)>,
 }
@@ -1497,14 +1500,16 @@ fn drop_all() {
 /// Written in the panel, instead of said with X.
 pub fn written(words: String, assistant: bool) {
     clear();
-    state(|s| s.aloud = false);
+    let lang = crate::i18n::of(&words);
+    state(|s| (s.aloud, s.lang) = (false, lang));
     take(words, false, assistant, Voice::now());
 }
 
 /// Said to it from the panel.
 pub fn say(words: String) {
     drop_all();
-    state(|s| s.aloud = false);
+    let lang = crate::i18n::of(&words);
+    state(|s| (s.aloud, s.lang) = (false, lang));
     take(words, false, true, Voice::now());
 }
 
@@ -1585,7 +1590,8 @@ fn end(words: &str, went: Result<(String, Ends), String>) {
 }
 
 /// What was heard: a yes or a no to what it asks, or something to do.
-pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
+/// `lang`: the one that is spoken, when the words do not tell it.
+pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice, lang: Option<Lang>) {
     state(|s| s.aloud = true);
     if asks() {
         if let Some(yes) = reply(&words) {
@@ -1598,6 +1604,8 @@ pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice) {
         }
         drop_all();
     }
+    let lang = crate::i18n::of(&words).or(lang);
+    state(|s| s.lang = lang);
     take(words, paused, assistant, voice);
 }
 
@@ -1614,7 +1622,9 @@ fn take(words: String, paused: bool, assistant: bool, voice: Voice) {
     conversation::begin(&words);
     show(Bar::Doing(words.clone()));
     measure::begin(voice);
+    let lang = state(|s| s.lang);
     std::thread::spawn(move || {
+        crate::i18n::answer_in(lang);
         let _turn = TURN.lock();
         state(|s| (s.busy, s.stop) = (true, false));
         // «Write an email to…» is not to be written as it is.
@@ -1826,7 +1836,9 @@ pub fn answer(yes: bool) {
         }
     };
     show(Bar::Doing(plan.words.clone()));
+    let lang = state(|s| s.lang);
     std::thread::spawn(move || {
+        crate::i18n::answer_in(lang);
         let _turn = TURN.lock();
         let went = timed(&plan).map_err(|(why, _)| why);
         finish(&plan.words, went);
@@ -4022,12 +4034,12 @@ mod tests {
         state(|s| (s.busy, s.helps) = (true, Some("Abre el segundo".into())));
         clear();
         assert!(state(|s| s.hold && !s.stop), "it waits for what you say");
-        super::hear("No, el otro".into(), false, true, voice);
+        super::hear("No, el otro".into(), false, true, voice, None);
         assert!(state(|s| s.aloud), "said, so it is answered so");
         let (hold, stop, added) = state(|s| (s.hold, s.stop, std::mem::take(&mut s.added)));
         assert_eq!((hold, stop), (false, false));
         assert_eq!(added, ["No, el otro"]);
-        super::hear("Para".into(), false, true, voice);
+        super::hear("Para".into(), false, true, voice, None);
         assert!(state(|s| s.stop));
         by_hand();
         assert!(state(|s| std::mem::take(&mut s.hand)));
@@ -4043,7 +4055,7 @@ mod tests {
         assert!(asks());
         fail("", "No oí nada.".into(), Some(voice));
         assert!(asks(), "it was not answered");
-        super::hear("Sí".into(), false, true, voice);
+        super::hear("Sí".into(), false, true, voice, None);
         assert_eq!(answered.recv(), Ok(true));
         assert!(!asks());
 

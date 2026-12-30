@@ -176,6 +176,16 @@ fn command(config: &Path, folder: &Path, language: &str) -> String {
     format!("cd {folder} && {claude}")
 }
 
+/// The language that is spoken to it, when PadLab has it.
+pub fn spoken(language: &str) -> Option<crate::i18n::Lang> {
+    let language = if language.is_empty() {
+        SYSTEM_LANGUAGE.as_str()
+    } else {
+        language
+    };
+    crate::i18n::Lang::from_code(supported(language))
+}
+
 /// «es-CO» → «es»; English for what Claude does not write down.
 fn supported(language: &str) -> &'static str {
     let code = language.split(['-', '_']).next().unwrap_or_default();
