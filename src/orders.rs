@@ -1262,6 +1262,8 @@ struct State {
     hand: bool,
     /// It was asked by voice, and is answered so.
     aloud: bool,
+    /// It asks something, and the pad has not said so yet.
+    buzz: bool,
     /// The language it was asked in.
     lang: Option<Lang>,
     /// What it is about to press.
@@ -1307,8 +1309,18 @@ fn state<T>(with: impl FnOnce(&mut State) -> T) -> T {
 }
 
 fn show(bar: Bar) {
-    state(|s| s.bar = Some((bar, None)));
+    let waits = matches!(bar, Bar::Asks(_) | Bar::Needs(_));
+    state(|s| {
+        // Asked with the keyboard, the pad is not in the hands.
+        s.buzz = waits && !crate::typing::by_keys();
+        s.bar = Some((bar, None));
+    });
     crate::pace::wake();
+}
+
+/// Whether the pad should say that it asks something; once.
+pub fn buzz() -> bool {
+    state(|s| std::mem::take(&mut s.buzz))
 }
 
 /// The same, but it goes away by itself.
@@ -3513,6 +3525,8 @@ pub fn sample(bar: Option<&str>) {
         ))),
         _ => {}
     }
+    // Only to look at it.
+    buzz();
 }
 
 #[cfg(test)]
@@ -4051,6 +4065,8 @@ mod tests {
         let (tell, answered) = channel();
         state(|s| (s.busy, s.waits) = (true, Some(Waits::Step(tell))));
         show(Bar::Asks("¿Cerrar Word?".into()));
+        assert!(buzz(), "the pad says that it asks");
+        assert!(!buzz(), "only once");
         listen();
         assert!(asks());
         fail("", "No oí nada.".into(), Some(voice));

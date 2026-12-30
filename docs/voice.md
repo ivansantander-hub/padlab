@@ -55,6 +55,9 @@ The bar stays for as long as what it says needs:
 | **Not finished**: it could not, or was left half done. It says the last thing it did and what you can say next | Until X or B |
 | **Sure?**, before something that cannot be undone | Until A or B. If the window changed while it waited, it looks again |
 
+When it asks something, the pad vibrates: three short pulses, as when a Claude session needs you. «Vibrate
+when Claude finishes or needs you», in «Controller», turns it off.
+
 **Up opens the conversation** over the bar: what you said, what it did step by step and what it answered. The
 left stick, or up and down, go through it; X talks right there, and B closes it.
 
