@@ -1290,6 +1290,10 @@ fn option_row(screen: &Screen, pick: Pick) -> (String, String) {
             t!("panel_view.option_pin"),
             t!("panel_view.pin_note").into(),
         ),
+        Pick::Listen => (
+            t!("panel_view.option_listen"),
+            t!("panel_view.listen_note").into(),
+        ),
         Pick::Move => {
             let at = session.and_then(|s| screen.spaces.of(&s.id, &s.config));
             let name = at.map(|at| screen.spaces.list[at].name.clone());
@@ -2200,6 +2204,14 @@ fn act(thing: &Thing) -> &'static str {
     }
 }
 
+fn send_label() -> &'static str {
+    if crate::speech::by_holding() {
+        t!("panel_view.send_or_hold")
+    } else {
+        t!("panel_view.send")
+    }
+}
+
 /// What each button does now.
 fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'static str)> {
     let mut items = Vec::new();
@@ -2211,7 +2223,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
                 let label = if search {
                     t!("panel_view.search")
                 } else {
-                    t!("panel_view.send")
+                    send_label()
                 };
                 items.push(("A", GREEN, label));
             }
@@ -2254,7 +2266,7 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             if looks {
                 ("A", GREEN, t!("panel_view.search"))
             } else {
-                ("A", GREEN, t!("panel_view.send"))
+                ("A", GREEN, send_label())
             },
             ("Y", AMBER, t!("panel_view.write_say")),
             ("X", BLUE, t!("panel_view.erase_word")),

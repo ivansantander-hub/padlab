@@ -55,7 +55,7 @@ switcher, jump-to-click and Claude Code voice.
 |---|---|
 | **A / B** | Enter / Esc |
 | **Y** | Talk: writes what you say in any app with Claude's voice (macOS dictation without it), pausing your music meanwhile; A sends it |
-| **X** | Voice orders for the Mac: windows, apps, browser tabs, pages, menus, files, settings, music; X again does it, and it answers out loud. With the assistant on, Claude does the rest: forms, free phrases, tasks of several steps, and agents that go on working while you do something else |
+| **X** | Voice orders for the Mac: windows, apps, browser tabs, pages, menus, files, settings, music; X again does it; held, it also answers out loud. With the assistant on, Claude does the rest: forms, free phrases, tasks of several steps, and agents that go on working while you do something else |
 | **Right stick · RT** | Mouse, which speeds up when held at the edge and is pulled to the buttons nearby · click and drag |
 | **Left stick** | Scroll, also sideways |
 | **With a panel open** | The mouse decides: over the panel, the left stick and RT move and click it; elsewhere, the page behind. LT + ← → puts the panel at a side |

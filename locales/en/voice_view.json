@@ -25,15 +25,15 @@
   "half": "Half in under",
   "no_measures": "No orders measured yet.",
   "speech": "Answer out loud",
-  "speech_about": "With a voice of this Mac, without the network. {B} or Esc silence it, and so does talking to it again.",
+  "speech_about": "A tap to send is to read the answer; holding the button, it is also said. In the Claude chats it is a summary. {B} or Esc silence it, and so does talking again.",
   "speech_only_mac": "Only on a Mac.",
-  "speech_spoken": "When I talk",
-  "speech_always": "Always",
+  "speech_spoken": "All that I say",
   "speech_never": "Never",
   "speech_best": "The best one installed",
   "speech_try": "Listen to it",
   "speech_slow": "Slow",
   "speech_normal": "Normal",
   "speech_fast": "Fast",
-  "speech_more": "For more natural voices: System Settings › Accessibility › Read & Speak › System voice › Manage Voices."
+  "speech_more": "For more natural voices: System Settings › Accessibility › Read & Speak › System voice › Manage Voices.",
+  "speech_held": "When I hold"
 }

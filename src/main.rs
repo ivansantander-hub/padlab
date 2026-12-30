@@ -43,6 +43,7 @@ mod pads;
 mod page;
 mod panel;
 mod pointer;
+mod recap;
 mod rumble;
 mod schedule;
 mod search;
@@ -121,6 +122,10 @@ fn main() -> ExitCode {
         Some("dictate") => {
             std::thread::sleep(std::time::Duration::from_secs(1));
             println!("dictation: {:?}", dictation_mac::toggle());
+            ExitCode::SUCCESS
+        }
+        Some("recap") => {
+            recap::try_out();
             ExitCode::SUCCESS
         }
         Some("media") => {

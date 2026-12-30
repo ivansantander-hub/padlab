@@ -1702,6 +1702,12 @@ impl eframe::App for TesterApp {
             };
             let _ = self.rumble.notice(&mut self.gilrs, Motor::Both, pulses);
         }
+        let will_say = self.controller.status.lock();
+        if will_say.is_ok_and(|mut s| std::mem::take(&mut s.will_say)) {
+            // It will be answered out loud: one long, soft pulse.
+            let pulse = [seg(0.0, 0.3, 0.6, false)];
+            let _ = self.rumble.notice(&mut self.gilrs, Motor::Both, &pulse);
+        }
         let claude = self
             .controller
             .status

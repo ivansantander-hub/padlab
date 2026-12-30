@@ -275,5 +275,8 @@
   "say_agent": "Say what you need",
   "say_to_agent": "Say something to the agent",
   "write_say": "Add by voice",
-  "write_leave": "Leave it here"
+  "write_leave": "Leave it here",
+  "send_or_hold": "Send · hold: voice",
+  "option_listen": "Listen",
+  "listen_note": "The last answer in short, out loud"
 }

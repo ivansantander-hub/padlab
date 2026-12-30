@@ -1262,6 +1262,8 @@ struct State {
     hand: bool,
     /// It was asked by voice, and is answered so.
     aloud: bool,
+    /// When it was said.
+    sent: Option<Instant>,
     /// It asks something, and the pad has not said so yet.
     buzz: bool,
     /// The language it was asked in.
@@ -1463,9 +1465,9 @@ pub fn listen() {
     }
 }
 
-/// Says it, when it was asked by voice or the settings want it always.
+/// Says it, when it was asked for so.
 fn tell_aloud(text: &str) -> bool {
-    let says = crate::speech::answers(state(|s| s.aloud));
+    let says = state(|s| s.aloud);
     if says {
         crate::speech::say(text);
     }
@@ -1533,7 +1535,6 @@ pub fn fail(words: &str, why: String, voice: Option<Voice>) {
         crate::pace::wake();
         return;
     }
-    state(|s| s.aloud = true);
     if helps() {
         release();
         show(Bar::Doing(why));
@@ -1601,10 +1602,36 @@ fn end(words: &str, went: Result<(String, Ends), String>) {
     }
 }
 
+/// What comes next was said. `held`: holding the button that sent it.
+pub fn said(held: bool) {
+    let goes_on = asks() || helps();
+    state(|s| {
+        s.aloud = crate::speech::wants(held, true) || (goes_on && s.aloud);
+        s.sent = Some(Instant::now());
+    });
+}
+
+/// The button is held since then: what it sent is answered out loud. Whether there was something.
+pub fn hold(since: Instant) -> bool {
+    let its = state(|s| {
+        let its = s.sent.is_some_and(|at| at >= since) && !s.aloud;
+        s.aloud |= its;
+        its
+    });
+    // It was faster than the finger.
+    let done = match bar() {
+        Some(Bar::Done(text) | Bar::Needs(text) | Bar::Asks(text)) if its => Some(text),
+        _ => None,
+    };
+    if let Some(text) = done {
+        tell_aloud(&text);
+    }
+    its
+}
+
 /// What was heard: a yes or a no to what it asks, or something to do.
 /// `lang`: the one that is spoken, when the words do not tell it.
 pub fn hear(words: String, paused: bool, assistant: bool, voice: Voice, lang: Option<Lang>) {
-    state(|s| s.aloud = true);
     if asks() {
         if let Some(yes) = reply(&words) {
             if paused {
@@ -1673,7 +1700,7 @@ fn take(words: String, paused: bool, assistant: bool, voice: Voice) {
                 .any(|o| matches!(o, Order::Track(_) | Order::Player(..)))
         };
         // Done at once, it goes on after the answer.
-        let answers = plan.is_ok() && crate::speech::answers(state(|s| s.aloud));
+        let answers = plan.is_ok() && state(|s| s.aloud);
         if paused && !answers && !plan.as_ref().is_ok_and(track) {
             crate::media::voice(false);
         }
@@ -4049,7 +4076,6 @@ mod tests {
         clear();
         assert!(state(|s| s.hold && !s.stop), "it waits for what you say");
         super::hear("No, el otro".into(), false, true, voice, None);
-        assert!(state(|s| s.aloud), "said, so it is answered so");
         let (hold, stop, added) = state(|s| (s.hold, s.stop, std::mem::take(&mut s.added)));
         assert_eq!((hold, stop), (false, false));
         assert_eq!(added, ["No, el otro"]);
@@ -4075,17 +4101,26 @@ mod tests {
         assert_eq!(answered.recv(), Ok(true));
         assert!(!asks());
 
-        // Asked by voice, it is answered out loud; in writing, it is not.
+        // A tap is to read it; holding the button, it is said, also when it was already done.
+        let on = cfg!(target_os = "macos");
+        let press = Instant::now();
+        assert!(!super::hold(press), "nothing was said with it");
+        super::said(false);
+        assert!(!state(|s| s.aloud));
+        assert!(super::hold(press) && state(|s| s.aloud));
+        super::said(false);
+        assert!(!state(|s| s.aloud), "each one by itself");
+        super::said(true);
+        assert_eq!(state(|s| s.aloud), on);
         let said = |text: &str| {
             let said = crate::speech::SAID.lock();
             said.is_ok_and(|s| s.iter().any(|s| s.contains(text)))
         };
-        let on = cfg!(target_os = "macos");
         for (aloud, answer) in [(true, "Batería al ochenta"), (false, "Batería al noventa")] {
             state(|s| *s = State::default());
             state(|s| s.aloud = aloud);
             end("Cuánta batería tengo", Ok((answer.into(), Ends::Done)));
-            assert_eq!(said(answer), aloud && on, "{answer}");
+            assert_eq!(said(answer), aloud, "{answer}");
         }
         state(|s| s.aloud = true);
         end("Cierra Word", Err(t!("orders.stopped").into()));

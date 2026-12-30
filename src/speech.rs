@@ -12,21 +12,22 @@ use crate::i18n::Lang;
 /// When it answers out loud.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum When {
-    /// What was asked by voice.
+    /// What you send holding the button.
     #[default]
+    Held,
+    /// All that you say.
     Spoken,
-    /// Also what was written.
-    Always,
     Never,
 }
 
 impl When {
-    pub const ALL: [Self; 3] = [Self::Spoken, Self::Always, Self::Never];
+    pub const ALL: [Self; 3] = [Self::Held, Self::Spoken, Self::Never];
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Spoken => "spoken",
-            Self::Always => "always",
+            Self::Held => "held",
+            // «spoken» was what the first version saved without anybody choosing it.
+            Self::Spoken => "all",
             Self::Never => "never",
         }
     }
@@ -83,18 +84,43 @@ fn choice() -> Choice {
     kept.clone().unwrap_or_default()
 }
 
-/// Whether an answer is said. `asked`: by voice.
-pub fn answers(asked: bool) -> bool {
+/// Whether the answer to something is said: sent holding the button, and said or written.
+pub fn wants(held: bool, by_voice: bool) -> bool {
     cfg!(target_os = "macos")
         && match choice().when {
-            When::Spoken => asked,
-            When::Always => true,
+            When::Held => held,
+            When::Spoken => held || by_voice,
             When::Never => false,
         }
 }
 
+/// Whether holding the button that sends makes a difference.
+pub fn by_holding() -> bool {
+    cfg!(target_os = "macos") && choice().when == When::Held
+}
+
 pub fn talking() -> bool {
     TALKING.load(Ordering::Relaxed)
+}
+
+/// You are talking, and nobody interrupts.
+static EAR: AtomicBool = AtomicBool::new(false);
+
+pub fn ear(open: bool) {
+    EAR.store(open, Ordering::Relaxed);
+}
+
+/// Waits until nobody talks. False when it took so long that it is no longer worth saying.
+pub fn waits_its_turn() -> bool {
+    const LONGEST: Duration = Duration::from_secs(90);
+    let since = std::time::Instant::now();
+    while talking() || EAR.load(Ordering::Relaxed) {
+        if since.elapsed() > LONGEST {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 /// Says it, instead of what it was saying. What plays waits while it is long.

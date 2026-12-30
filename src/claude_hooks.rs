@@ -197,7 +197,8 @@ impl Message {
                 ..Origin::default()
             },
             cwd: field("cwd"),
-            text: text.chars().take(2000).collect(),
+            // The end of a long answer is what matters most of it.
+            text: text.chars().take(12_000).collect(),
             input: if whole {
                 // Sent back with the answer, so it must stay as it is.
                 payload["tool_input"].clone()

@@ -214,8 +214,13 @@ impl Screen {
         }
         let words = typing::send(&key).trim().to_string();
         (self.held, self.aimed) = (None, 0);
-        if self.said.take().is_some_and(|s| s.lent) {
+        let said = self.said.take();
+        let by_voice = said.is_some();
+        if said.is_some_and(|s| s.lent) {
             self.keyboard = false;
+        }
+        if matches!(aim, Aim::Session(_) | Aim::Start(_)) {
+            crate::recap::sent(&words, by_voice);
         }
         match aim {
             Aim::Session(id) => {

@@ -112,6 +112,8 @@ pub fn show_dictation(
 fn ends(button: &'static str) -> Keys<'static> {
     let (cancel, does) = if button == "keys" {
         ("esc", t!("switcher_view.order_let_go"))
+    } else if crate::speech::by_holding() {
+        ("B", t!("switcher_view.order_do_or_hold"))
     } else {
         ("B", t!("switcher_view.order_do"))
     };

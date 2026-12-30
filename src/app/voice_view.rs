@@ -109,8 +109,8 @@ impl TesterApp {
         let mut speech = before.clone();
         let wide = ui.available_width() - 24.0;
         let names = When::ALL.map(|w| match w {
+            When::Held => t!("voice_view.speech_held"),
             When::Spoken => t!("voice_view.speech_spoken"),
-            When::Always => t!("voice_view.speech_always"),
             When::Never => t!("voice_view.speech_never"),
         });
         let chosen = When::ALL.iter().position(|w| *w == speech.when);
