@@ -38,7 +38,7 @@ fn relaunch() {
         .spawn()
         .is_ok()
     {
-        std::process::exit(0);
+        crate::leave::now();
     }
 }
 

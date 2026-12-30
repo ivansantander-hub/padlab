@@ -123,6 +123,21 @@ impl Rumble {
         }
     }
 
+    /// A pad that just appeared may go on vibrating from before: PadLab was closed, or the pad
+    /// left, in the middle of a pattern.
+    pub fn quiet(&mut self) {
+        if self.ends.is_none_or(|at| Instant::now() >= at) {
+            self.settle(Motor::Both, 0.0);
+        }
+    }
+
+    /// Whether the pad may still be vibrating. PadLab does not close until it is not: nobody
+    /// would tell the pad to stop.
+    pub fn busy(&self) -> bool {
+        let over = HUSH[HUSH.len() - 1] + HUSH[0];
+        self.next.is_some() || self.ends.is_some_and(|at| Instant::now() < at + over)
+    }
+
     pub fn stop_all(&mut self) {
         (self.ends, self.next) = (None, None);
         self.hush.clear();

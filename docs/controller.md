@@ -501,7 +501,9 @@ again to add the new hooks. The reminder Claude sends after a minute idle does n
 vibrate (the end of the turn already did).
 
 Two notices never overlap: the second one waits for the first. After each one the pad is told twice more to
-stop, with a touch that is not felt, because some pads miss the first time and go on vibrating.
+stop, with a touch that is not felt, because some pads miss the first time and go on vibrating. It is also told so when it connects and when PadLab
+opens, in case either left in the middle of a vibration, and PadLab waits for a vibration to end before it
+closes, also when the system asks it to.
 
 ## Menu bar (macOS)
 
