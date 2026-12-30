@@ -180,7 +180,7 @@ does not change while the panel is open.
 | LT + Y / LT + A | In a conversation: copy Claude's last answer / paste a text, a picture or files into your message, which A sends |
 | LT + X | In a conversation: your messages, to go back to one, take back one that waits or write it again |
 | Menu (☰) | New agent. In a conversation: its commands |
-| LT + Menu | Everything else about the conversation: its mode, model, effort and context, the code changes, running a command, a side question, a copy, its name, pinning it, its space and its scheduled tasks. In the history: move the chosen one to another space |
+| LT + Menu | Everything else about the conversation: hearing its last answer, its mode, model, effort and context, the code changes, running a command, a side question, a copy, its name, pinning it, its space and its scheduled tasks. In the history: move the chosen one to another space |
 | View | Find a conversation by what was said in it |
 | LT + View | The [spaces](#spaces): make, name and remove them |
 | B / LB | Close |

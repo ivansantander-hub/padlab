@@ -1,0 +1,5 @@
+{
+  "in": "In “{title}”:",
+  "allow": "Claude needs your permission to go on.",
+  "done": "Claude finished."
+}

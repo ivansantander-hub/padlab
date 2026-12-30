@@ -58,5 +58,6 @@
   "window_title_conversation": "PadLab · conversación",
   "order_let_go": "Suelta y lo hago",
   "order_say_yes": "Di «sí»",
-  "order_say_stop": "Corregir o «para»"
+  "order_say_stop": "Corregir o «para»",
+  "order_do_or_hold": "Hacerlo · sostén: voz"
 }

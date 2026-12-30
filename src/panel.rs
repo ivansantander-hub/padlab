@@ -126,6 +126,8 @@ pub enum Task {
     /// Read a subagent's conversation here, and copy what it answered.
     Agent(PathBuf),
     CopyAnswer(PathBuf),
+    /// Say its last answer in short, with this account.
+    Listen(PathBuf, PathBuf),
     Paste,
     /// What this session may do without asking.
     Mode(String, Mode),
@@ -225,6 +227,8 @@ pub enum Kind {
 /// What can be done with a conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick {
+    /// Hear its last answer, in short.
+    Listen,
     Mode,
     Model,
     Effort,
@@ -1860,6 +1864,14 @@ impl Screen {
         let mut list = Vec::new();
         let asks = session.state() == State::Waiting;
         let free = session.job.is_some() && !asks && !self.sending;
+        let read = self
+            .chat
+            .as_ref()
+            .filter(|c| c.id == id && c.file.is_some());
+        let page = read.and_then(|c| c.page.as_ref());
+        if cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some()) {
+            list.push(Pick::Listen);
+        }
         if free {
             list.extend([Pick::Mode, Pick::Effort, Pick::Model, Pick::Compact]);
         }
@@ -1911,6 +1923,14 @@ impl Screen {
         };
         let id = session.id.clone();
         match pick {
+            Pick::Listen => {
+                let file = self.chat.as_ref().and_then(|c| c.file.clone());
+                self.close_sheet();
+                if let Some(file) = file {
+                    self.note = Some(t!("panel.will_say").into());
+                    self.tasks.push(Task::Listen(file, session.config));
+                }
+            }
             Pick::Mode => {
                 let mode = self.mode();
                 let at = Mode::ALL.iter().position(|m| Some(*m) == mode);
@@ -2421,6 +2441,11 @@ impl Screen {
         None
     }
 
+    /// What you said goes as soon as it is written down.
+    pub fn sends_what_you_say(&self) -> bool {
+        self.voice.as_ref().is_some_and(|v| v.sends)
+    }
+
     fn dictate(&mut self, start: Start) {
         self.dictate_into(Aim::Start(start));
     }
@@ -2446,6 +2471,7 @@ impl Screen {
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
+            crate::recap::sent(&view.text, true);
             (self.voice, self.shot) = (None, None);
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.

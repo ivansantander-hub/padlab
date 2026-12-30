@@ -30,19 +30,38 @@ front. Nothing listens until the keys are held.
 
 ## It answers out loud
 
-What you ask by voice is answered with a voice of the Mac, besides the bar: what it did, what it asks and
-why it could not. B or Esc silence it, and so does talking to it again.
+You say it each time, with the button that sends:
 
-- It answers in the language you talk to it in, whatever the one of the app.
+| You send with | The answer |
+|---|---|
+| **A tap** | Is on the screen, to be read |
+| **The button held** for half a second | Is also said. The pad gives a long, soft pulse to tell you that it knows |
+
+It is the same button as always: X (or A) to end an order, A to send a message to a Claude conversation. What you ask
+holding ⌃⌥Space is always said, and what you type never is. B or Esc silence it, and so does talking to it again.
+
 - It is made on this Mac, without the network, and costs nothing.
+- It answers in the language you talk to it in, whatever the one of the app.
 - Marks and long addresses are not read, and of a long answer only the beginning: the rest is on the screen.
 - A short answer goes over your music; for a long one, it waits.
-- What you stop, or write instead of saying, is not answered so.
 
-«Brain › Settings» has when it speaks (when you talk to it, always or never), the voice, a button to
-listen to it, and how fast. It takes the best one installed for
-the language of the answer. macOS has more natural ones to
-download, for free: System Settings › Accessibility › Read & Speak › System voice › Manage Voices.
+### The Claude conversations
+
+There the answer is told in short: one to three sentences with what was done or found, whether it worked and what it
+needs from you. Never the code, the commands nor the whole answer. It also says what it asks, and that it needs your
+permission.
+
+- It works in the panel, and in a terminal for what you dictate with Y and send with A.
+- **«Listen»**, the first of a conversation's options (LT + Menu), tells its last answer, if you changed your mind.
+- PadLab knows which session will answer because Claude Code tells it which message each one got, so it needs to be
+  [connected](controller.md#connecting-claude-code).
+- It says which conversation it is, unless it is the one in sight, and waits if you are talking.
+- A short answer without code is said as it is. For the rest, Claude (Haiku) puts it in short, with the
+  account of that conversation: a small part of your plan. If it cannot, you hear its first sentences.
+
+«Brain › Settings» has when it speaks (when you hold the button, for all that you say, or never), the voice, a button to
+listen to it, and how fast. It takes the best one installed for the language of the answer. macOS has more natural ones
+to download, for free: System Settings › Accessibility › Read & Speak › System voice › Manage Voices.
 
 ## The bar and the conversation
 
@@ -198,6 +217,8 @@ ones that failed; one that you stopped or corrected while Claude was at it count
 what it waited for your answer.
 
 ## Checking it
+
+`padlab recap < answer.md` prints what would be said of an answer.
 
 `padlab --demo --tab=brain --brain=settings` shows the section with samples, and `padlab --order=listening` (`asks`, `needs`,
 `talk`, `done`, `failed`; with `--keys`, without the pad) the bar. `PADLAB_SAY="Minimize Notes|Restore Notes" cargo test -- --ignored does_real_orders

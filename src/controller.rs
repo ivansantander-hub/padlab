@@ -224,6 +224,8 @@ pub struct Status {
     pub voice: bool,
     /// Voice just started or stopped; the UI confirms it with a rumble.
     pub voice_changed: Option<bool>,
+    /// What you sent holding the button will be answered out loud; the pad says that it knows.
+    pub will_say: bool,
     /// The toggle combo changed `enabled`; the UI shows a toast.
     pub toggled: Option<bool>,
     /// The game in front, if there is one: the pad is left to it and does nothing else.
@@ -886,6 +888,9 @@ fn dictation_over(status: &Mutex<Status>, pause_media: bool) {
     });
 }
 
+/// How long the button that sends is held to be answered out loud.
+const SAY_HOLD: Duration = Duration::from_millis(500);
+
 /// How long LB must be held to open the switcher instead of sending its tap action.
 const PICKER_HOLD: Duration = Duration::from_millis(250);
 
@@ -1366,6 +1371,13 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                     chat.reader = Some(Box::new(agent));
                 }
             });
+        }
+        Task::Listen(file, config) => {
+            if !crate::recap::listen(&file, config) {
+                with_panel(&status, |p| {
+                    p.note = Some(t!("panel.nothing_to_say").into())
+                });
+            }
         }
         Task::CopyAnswer(file) => {
             let page = crate::history::read(&file);
@@ -1979,6 +1991,15 @@ fn on_claude(s: &mut Status, message: crate::claude_hooks::Message) -> Option<u6
     if let Some(panel) = s.panel.as_mut() {
         panel.refresh(&s.board, Instant::now());
     }
+    if let Some(what) = crate::recap::on_message(&message) {
+        let id = &message.origin.session;
+        let chat = s.panel.as_ref().and_then(|p| p.chat.as_ref());
+        let in_sight = chat.is_some_and(|c| c.id == *id);
+        let session = s.board.get(id);
+        let title = session.filter(|_| !in_sight).map(|s| elided(&s.title()));
+        let config = session.map(|s| s.config.clone()).unwrap_or_default();
+        crate::recap::tell(what, title.filter(|t| !t.is_empty()), config);
+    }
     let (event, origin) = (message.event, message.origin);
     if matches!(
         event,
@@ -2263,6 +2284,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     // What is being said is an order for the Mac.
     let mut ordering = false;
     let mut voice = crate::measure::Voice::now();
+    // The order that is being said was ended holding the button, and which press was already heard.
+    let mut aloud = false;
+    let mut held_for = None::<Instant>;
     // The shortcut held is X without the pad: what its key does, and what it asked for.
     let mut key = crate::typing::Held::default();
     let (mut by_keys, mut key_starts, mut key_ends) = (false, false, false);
@@ -2285,6 +2309,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             let voice = s.panel.as_ref().and_then(|p| p.voice.as_ref());
             voice.is_some_and(|v| v.talk.view().phase == crate::talk::Phase::Listening)
         });
+        crate::speech::ear(listening || dictating.is_some());
         if listening != talk_on {
             talk_on = listening;
             if listening {
@@ -2461,8 +2486,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         // The apps get Esc back while something is done in them.
         let closes = stays && (!crate::orders::busy() || crate::orders::asks());
         let closes = closes || crate::orders::soon();
-        let escape = crate::speech::talking() || (by_keys && (dictating.is_some() || closes));
-        crate::typing::holds(by_keys, escape && !panel_open);
+        let escape = by_keys && !panel_open && (dictating.is_some() || closes);
+        crate::typing::holds(by_keys, escape || crate::speech::talking());
         if !panel_open {
             crate::typing::watch(false);
             crate::typing::hover(false);
@@ -2638,8 +2663,46 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         // B silences it. What it asks, and what it does, also hear that B.
         if pressed.contains(&Control::B) && dictating.is_none() && crate::speech::hush() {
             crate::media::voice(false);
-            if !panel_open && !picker_open && !crate::orders::asks() && !crate::orders::busy() {
+            if !crate::orders::asks() && !crate::orders::busy() {
                 pressed.retain(|c| *c != Control::B);
+            }
+        }
+        // The button that sends something, held: it is answered out loud.
+        if crate::speech::by_holding() && !by_keys {
+            for control in [Control::A, Control::X] {
+                let since = held_since.get(&control).copied();
+                let since = since.filter(|s| held.contains(&control) && held_for != Some(*s));
+                let Some(since) = since.filter(|s| now.duration_since(*s) >= SAY_HOLD) else {
+                    continue;
+                };
+                let a = control == Control::A;
+                let hears = if dictating.is_some() && ordering {
+                    // Not the press that began it.
+                    let ends = voice.ended.is_some_and(|at| since >= at);
+                    aloud |= ends;
+                    ends
+                } else if dictating.is_some() {
+                    let coming = a && sends;
+                    if coming {
+                        crate::recap::hold_next();
+                    }
+                    coming
+                } else if panel_open {
+                    let coming = status.lock().is_ok_and(|s| {
+                        let panel = s.panel.as_ref();
+                        panel.is_some_and(crate::panel::Screen::sends_what_you_say)
+                    });
+                    if a && coming {
+                        crate::recap::hold_next();
+                    }
+                    a && (coming || crate::recap::hold(since, false))
+                } else {
+                    crate::orders::hold(since) || (a && crate::recap::hold(since, true))
+                };
+                if hears {
+                    held_for = Some(since);
+                    report(status, |s| s.will_say = true);
+                }
             }
         }
         // An order that closes several things waits for a yes.
@@ -2803,6 +2866,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 let order = std::mem::take(&mut ordering);
                 let heard = order && matches!(outcome, Outcome::Write { .. });
                 let agent = answering.take();
+                if order {
+                    crate::orders::said(std::mem::take(&mut aloud) || by_keys);
+                }
                 if order && !heard {
                     crate::orders::release();
                 }
@@ -2841,6 +2907,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         // Half a message is not sent.
                         Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
                         Ok(()) => {
+                            crate::recap::sent(&text, true);
                             send_at = sends.then(|| now + SENDING);
                             None
                         }
@@ -3467,7 +3534,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     ordering = order && dictating.is_some();
                     voice = crate::measure::Voice::now();
                     if order {
-                        by_keys = keyed;
+                        (by_keys, aloud) = (keyed, false);
                         let bar = crate::orders::bar().is_some() || crate::conversation::is_open();
                         answering = match crate::brain::card().filter(|_| !bar) {
                             Some(crate::brain::Card::Ask { id, .. }) => {
