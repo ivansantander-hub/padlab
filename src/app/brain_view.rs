@@ -1052,6 +1052,8 @@ impl TesterApp {
             }
         });
         ui.add_space(8.0);
+        self.speech_settings(ui);
+        ui.add_space(8.0);
         name(ui, t!("brain_view.private"), t!("brain_view.private_about"));
         ui.add_space(4.0);
         let mut words = self.desk.private.take();

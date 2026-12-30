@@ -17,7 +17,7 @@ use gilrs::{Axis, Button, EventType};
 use crate::floating::{self, Dock};
 use crate::input::{Control, raw_gilrs};
 use crate::keymap::{Act, Click, Mod, Profile};
-use crate::typing::{Event, Shortcut};
+use crate::typing::{Event, Shortcut, Stroke};
 
 /// Controls whose action fires on release, so that pressing both together can toggle the mode.
 const TOGGLE_PAIR: [Control; 2] = [Control::View, Control::Menu];
@@ -50,6 +50,8 @@ pub struct Config {
     pub voice_orders: bool,
     /// Claude does the orders that are not understood here; it sees the window in front.
     pub assistant: bool,
+    /// When and how it answers out loud.
+    pub speech: crate::speech::Choice,
     /// Where the panels go on the screen.
     pub dock: Dock,
     /// Opens the panel ready to write, in any app.
@@ -73,6 +75,7 @@ impl Default for Config {
             tv: false,
             voice_orders: true,
             assistant: false,
+            speech: crate::speech::Choice::default(),
             dock: Dock::Center,
             shortcut: Shortcut::default(),
         }
@@ -142,6 +145,16 @@ impl Config {
             if let Some(on) = v["assistant"].as_bool() {
                 config.assistant = on;
             }
+            if let Some(when) = v["speech"].as_str().and_then(crate::speech::When::from_id) {
+                config.speech.when = when;
+            }
+            if let Some(voice) = v["speech_voice"].as_str() {
+                config.speech.voice = voice.to_string();
+            }
+            let speed = v["speech_speed"].as_u64();
+            if let Some(speed) = speed.and_then(|s| u32::try_from(s).ok()) {
+                config.speech.speed = speed.clamp(80, 400);
+            }
             if let Some(dock) = v["dock"].as_str().and_then(Dock::from_id) {
                 config.dock = dock;
             }
@@ -173,6 +186,9 @@ impl Config {
             "tv": self.tv,
             "voice_orders": self.voice_orders,
             "assistant": self.assistant,
+            "speech": self.speech.when.id(),
+            "speech_voice": self.speech.voice,
+            "speech_speed": self.speech.speed,
             "dock": self.dock.id(),
             "shortcut": self.shortcut.id(),
             "mouse_speed": self.mouse_speed,
@@ -379,13 +395,17 @@ impl Controller {
         });
     }
 
-    /// Shows the bar of the orders without the pad (`--order=listening|asks|needs|talk|done|failed`).
+    /// Shows the bar of the orders without the pad (`--order=listening|asks|needs|talk|done|failed`),
+    /// and with `--keys` as when it is the keyboard's.
     pub fn preview_order(&self, bar: &str) {
         if let Some(kind) = bar.strip_prefix("agent-") {
             crate::brain::sample(kind);
             return;
         }
         crate::orders::sample(Some(bar));
+        let keys = std::env::args().any(|a| a == "--keys");
+        crate::typing::called(&Shortcut::default());
+        crate::typing::holds(keys, false);
         if bar == "listening" {
             let view = crate::talk::View {
                 phase: crate::talk::Phase::Listening,
@@ -393,7 +413,7 @@ impl Controller {
             };
             report(&self.status, |s| {
                 s.dictation = Some(view);
-                s.dictation_button = "X";
+                s.dictation_button = if keys { "keys" } else { "X" };
                 s.ordering = true;
             });
         }
@@ -2243,6 +2263,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
     // What is being said is an order for the Mac.
     let mut ordering = false;
     let mut voice = crate::measure::Voice::now();
+    // The shortcut held is X without the pad: what its key does, and what it asked for.
+    let mut key = crate::typing::Held::default();
+    let (mut by_keys, mut key_starts, mut key_ends) = (false, false, false);
     // Which way the conversation over the bar scrolls, and when again.
     let (mut reads, mut read_next) = (0, Instant::now());
 
@@ -2254,6 +2277,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         (hand.now, hand.dt) = (now, dt);
         let cfg = config.lock().map(|c| c.clone()).unwrap_or_default();
 
+        crate::speech::prefer(&cfg.speech);
+        crate::typing::called(&cfg.shortcut);
+
         // Talking to a session from the panel: the same cues as the voice in its terminal.
         let listening = status.lock().is_ok_and(|s| {
             let voice = s.panel.as_ref().and_then(|p| p.voice.as_ref());
@@ -2261,6 +2287,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         });
         if listening != talk_on {
             talk_on = listening;
+            if listening {
+                crate::speech::hush();
+            }
             if cfg.pause_media {
                 crate::media::voice(listening);
             }
@@ -2348,6 +2377,41 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         };
 
         let mut typed = crate::typing::take();
+        // Held, the shortcut talks to the Mac; a tap opens the panel. With it open, it closes at once.
+        key_ends &= dictating.is_some();
+        let mut key_cancels = false;
+        let talks = cfg.voice_orders && cfg!(target_os = "macos") && capturing.is_none();
+        let talks = talks && !panel_open && (dictating.is_none() || by_keys);
+        let up = typed.contains(&Event::Release);
+        let down = talks && typed.contains(&Event::Call);
+        if down {
+            typed.retain(|e| *e != Event::Call);
+        }
+        match key.step(down, up, now) {
+            Some(Stroke::Tap) => typed.push(Event::Call),
+            Some(Stroke::Hold) => {
+                (by_keys, key_starts) = (true, true);
+                if std::mem::take(&mut picker_open) {
+                    report(status, |s| s.picker = None);
+                }
+            }
+            Some(Stroke::End) => (key_starts, key_ends) = (false, true),
+            None => {}
+        }
+        if typed.contains(&Event::Escape) {
+            if by_keys && dictating.is_some() {
+                key_cancels = true;
+            } else if by_keys && crate::orders::asks() {
+                crate::orders::answer(false);
+            } else if by_keys && crate::orders::soon() {
+                crate::orders::stop();
+            } else if crate::speech::hush() {
+                crate::media::voice(false);
+            } else if by_keys && !crate::orders::busy() {
+                crate::orders::close();
+            }
+        }
+        typed.retain(|e| !matches!(e, Event::Release | Event::Escape));
         keyboard.follow(status, now);
         let has_keyboard = keyboard.on;
         keyboard.lost |= typed.contains(&Event::Lost);
@@ -2384,6 +2448,21 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
         by_shortcut &= panel_open;
+        // An order of the keyboard is there until nothing of it is on the screen.
+        let stays = crate::orders::asks() || crate::orders::rests();
+        let stays = stays || crate::conversation::is_open();
+        by_keys &= !panel_open
+            && (key_starts
+                || stays
+                || dictating.is_some()
+                || crate::orders::busy()
+                || crate::orders::bar().is_some()
+                || crate::speech::talking());
+        // The apps get Esc back while something is done in them.
+        let closes = stays && (!crate::orders::busy() || crate::orders::asks());
+        let closes = closes || crate::orders::soon();
+        let escape = crate::speech::talking() || (by_keys && (dictating.is_some() || closes));
+        crate::typing::holds(by_keys, escape && !panel_open);
         if !panel_open {
             crate::typing::watch(false);
             crate::typing::hover(false);
@@ -2434,7 +2513,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 }
             }
         }
-        if (!cfg.enabled && !by_shortcut) || (game && !panel_open) {
+        if !by_keys && ((!cfg.enabled && !by_shortcut) || (game && !panel_open)) {
             if voice_next.take().is_some() {
                 if let Some(e) = enigo.as_mut() {
                     let _ = e.key(Key::Space, Direction::Release);
@@ -2492,6 +2571,14 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
             continue;
         }
+        // The pad is off, or of the game: this is only for the keyboard.
+        if by_keys && (!cfg.enabled || game) {
+            pressed.clear();
+            released.clear();
+            held.clear();
+            (lt, rt, right) = (0.0, 0.0, (0.0, 0.0));
+            (left_x, left_y) = (0.0, 0.0);
+        }
         if enigo.is_none() {
             // Ask macOS at most once per session; after that wait quietly until it is granted
             // (asking on every retry kept the system dialog coming back).
@@ -2548,6 +2635,13 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             }
         }
 
+        // B silences it. What it asks, and what it does, also hear that B.
+        if pressed.contains(&Control::B) && dictating.is_none() && crate::speech::hush() {
+            crate::media::voice(false);
+            if !panel_open && !picker_open && !crate::orders::asks() && !crate::orders::busy() {
+                pressed.retain(|c| *c != Control::B);
+            }
+        }
         // An order that closes several things waits for a yes.
         if !panel_open && !picker_open && dictating.is_none() && crate::orders::asks() {
             let on = |control: Control| pressed.contains(&control);
@@ -2683,6 +2777,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 };
                 pressed.retain(|c| *c != Control::B && !ends(c) && !speaks(c) && !enters(c));
             }
+            if by_keys && key_cancels {
+                wish = Wish::Cancel;
+            } else if by_keys && key_ends {
+                wish = Wish::Finish;
+            }
             if wish == Wish::Finish && voice.ended.is_none() {
                 voice.ended = Some(now);
             }
@@ -2726,7 +2825,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         None
                     }
                     Outcome::Write { text, .. } if order => {
-                        crate::orders::hear(text, cfg.pause_media, cfg.assistant, voice);
+                        let lang = crate::dictation::spoken(&cfg.dictation_language);
+                        crate::orders::hear(text, cfg.pause_media, cfg.assistant, voice, lang);
                         None
                     }
                     Outcome::Silent if order => {
@@ -2753,6 +2853,11 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         started
                             .err()
                             .or_else(|| Some(t!("controller.dictation_with_macos").into()))
+                    }
+                    // It was let go before it could hear.
+                    Outcome::Cancelled if order && key_ends => {
+                        crate::orders::fail("", t!("orders.not_ready").into(), Some(voice));
+                        None
                     }
                     Outcome::Going | Outcome::Cancelled => None,
                 };
@@ -3327,6 +3432,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
             held.retain(|c| !consumed.contains(c));
         }
 
+        let keyed = std::mem::take(&mut key_starts);
         // Runs what a control is bound to, or `custom` (an action, its label and the id its
         // use is counted under) instead.
         let mut run =
@@ -3356,10 +3462,12 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                     return;
                 }
                 if (claude || order) && dictating.is_none() {
+                    crate::speech::hush();
                     dictating = crate::dictation::Dictation::start(&cfg.dictation_language);
                     ordering = order && dictating.is_some();
                     voice = crate::measure::Voice::now();
                     if order {
+                        by_keys = keyed;
                         let bar = crate::orders::bar().is_some() || crate::conversation::is_open();
                         answering = match crate::brain::card().filter(|_| !bar) {
                             Some(crate::brain::Card::Ask { id, .. }) => {
@@ -3369,8 +3477,9 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                             _ => None,
                         }
                         .filter(|_| dictating.is_some());
-                        crate::orders::clear();
-                        let new = answering.is_none() && !crate::orders::helps();
+                        crate::orders::listen();
+                        let goes_on = crate::orders::helps() || crate::orders::asks();
+                        let new = answering.is_none() && !goes_on;
                         if cfg.assistant && dictating.is_some() && new {
                             thread::spawn(crate::assistant::warm);
                         }
@@ -3384,7 +3493,8 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 if claude {
                     sends = false;
                     report(status, |s| {
-                        (s.dictation_button, s.ordering) = (control.token(), ordering);
+                        let button = if keyed { "keys" } else { control.token() };
+                        (s.dictation_button, s.ordering) = (button, ordering);
                     });
                     if cfg.pause_media {
                         crate::media::voice(true);
@@ -3407,13 +3517,19 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                 report(status, |s| match result {
                     Ok(()) if direction == Direction::Press => {
                         s.last = Some((label.clone(), now));
-                        s.hud = Some((control.token(), label, now));
+                        s.hud = (!keyed).then(|| (control.token(), label, now));
                         s.error = None;
                     }
                     Ok(()) => {}
                     Err(error) => s.error = Some(error),
                 });
             };
+
+        if keyed {
+            let label = t!("switcher_view.order_talk").to_string();
+            let order = (Act::Order, label, "voice_order".to_string());
+            run(Control::X, Direction::Press, Some(order));
+        }
 
         // A single LB acts once the double-tap window has passed, or before any other button.
         if lb_tap.is_some_and(|at| {

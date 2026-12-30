@@ -12,6 +12,7 @@
 //! tests check that both languages have the same keys and placeholders, and that every key the
 //! code uses exists.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
@@ -59,8 +60,45 @@ impl Lang {
 /// Spanish is the default.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
-/// The language the interface is shown in.
+thread_local! {
+    /// Whoever answers a person does it in their language, which may not be the one of the app.
+    static ANSWERS: Cell<Option<Lang>> = const { Cell::new(None) };
+}
+
+/// From here on, the texts of this thread are in this language; with none, in that of the app.
+pub fn answer_in(lang: Option<Lang>) {
+    ANSWERS.set(lang);
+}
+
+/// The language of a phrase, by its small words. None when nothing tells it.
+pub fn of(text: &str) -> Option<Lang> {
+    const ES: &str = "el la los las un una de del que y en con por para es esta este esto está hoy \
+        mi mis tu se no lo al me hay más si sí como cómo cuál qué cuánto dónde quién abre abrir \
+        cierra cierre pon ponme dale sube baja busca escribe ve quiero pausa siguiente todo todas \
+        abierto cerrado listo hecho";
+    const EN: &str = "the a an of and in with for is are this that these today my your to it on at \
+        there more if yes what which how where who open close play put turn search write go want \
+        next all opened closed done from not was";
+    let text = text.to_lowercase();
+    let has = |list: &str, word: &str| list.split_whitespace().any(|w| w == word);
+    let (mut es, mut en) = (0, 0);
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        es += usize::from(has(ES, word));
+        en += usize::from(has(EN, word));
+    }
+    es += 2 * usize::from(text.contains(['¿', '¡', 'ñ', 'á', 'é', 'í', 'ó', 'ú']));
+    match es.cmp(&en) {
+        std::cmp::Ordering::Greater => Some(Lang::Es),
+        std::cmp::Ordering::Less => Some(Lang::En),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// The language the interface is shown in, or the one this thread answers in.
 pub fn lang() -> Lang {
+    if let Some(lang) = ANSWERS.get() {
+        return lang;
+    }
     if CURRENT.load(Ordering::Relaxed) == 1 {
         Lang::En
     } else {
@@ -144,6 +182,7 @@ const CATALOGS: &[(&str, &str, &str)] = catalogs!(
     "arrange",
     "conversation",
     "orders",
+    "speech",
     "typing",
     "spaces",
     "voice_view",
@@ -249,6 +288,27 @@ mod tests {
             rest = &rest[start + end + 1..];
         }
         out
+    }
+
+    #[test]
+    fn a_phrase_tells_its_language() {
+        for (text, lang) in [
+            ("¿Cuál es el precio del dólar hoy?", Some(Lang::Es)),
+            ("Hoy la TRM es de $3.406,91 por dólar", Some(Lang::Es)),
+            ("Abre Spotify", Some(Lang::Es)),
+            ("Open Spotify", Some(Lang::En)),
+            ("What is the price of the dollar today?", Some(Lang::En)),
+            ("Opened in the browser", Some(Lang::En)),
+            ("Spotify", None),
+        ] {
+            assert_eq!(of(text), lang, "{text}");
+        }
+        let other = std::thread::spawn(|| {
+            answer_in(Some(Lang::En));
+            text("orders.left")
+        });
+        let english = text_in(Lang::En, "orders.left");
+        assert_eq!(other.join().ok(), Some(english), "only for who answers");
     }
 
     #[test]

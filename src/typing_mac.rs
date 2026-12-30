@@ -29,6 +29,14 @@ struct HotKeyId {
 /// `kEventClassKeyboard` («keyb») and `kEventHotKeyPressed`.
 const KEYBOARD: u32 = 0x6b65_7962;
 const HOT_KEY_PRESSED: u32 = 5;
+/// `kEventHotKeyReleased`.
+const HOT_KEY_RELEASED: u32 = 6;
+/// `kEventParamDirectObject` («----») and `typeEventHotKeyID` («hkid»).
+const DIRECT_OBJECT: u32 = 0x2d2d_2d2d;
+const HOT_KEY_ID: u32 = 0x686b_6964;
+/// Which of ours it is.
+const SHORTCUT: u32 = 1;
+const ESCAPE: u32 = 2;
 /// Carbon's own bits of the modifiers.
 const CMD: u32 = 1 << 8;
 const SHIFT: u32 = 1 << 9;
@@ -55,11 +63,106 @@ unsafe extern "C" {
         out: *mut Ref,
     ) -> i32;
     fn UnregisterEventHotKey(key: Ref) -> i32;
+    fn GetEventKind(event: Ref) -> u32;
+    fn GetEventParameter(
+        event: Ref,
+        name: u32,
+        kind: u32,
+        out_kind: *mut u32,
+        size: usize,
+        out_size: *mut usize,
+        out: *mut c_void,
+    ) -> i32;
 }
 
-extern "C" fn on_hot_key(_next: Ref, _event: Ref, _data: Ref) -> i32 {
-    push(Event::Call);
+extern "C" fn on_hot_key(_next: Ref, event: Ref, _data: Ref) -> i32 {
+    let mut key = HotKeyId {
+        signature: 0,
+        id: 0,
+    };
+    // SAFETY: documented Carbon calls on the event it just gave us, with room for the id.
+    let kind = unsafe {
+        GetEventParameter(
+            event,
+            DIRECT_OBJECT,
+            HOT_KEY_ID,
+            std::ptr::null_mut(),
+            size_of::<HotKeyId>(),
+            std::ptr::null_mut(),
+            (&raw mut key).cast(),
+        );
+        GetEventKind(event)
+    };
+    match (key.id, kind) {
+        (SHORTCUT, HOT_KEY_PRESSED) => push(Event::Call),
+        (SHORTCUT, HOT_KEY_RELEASED) => push(Event::Release),
+        (ESCAPE, HOT_KEY_PRESSED) => push(Event::Escape),
+        _ => {}
+    }
     0
+}
+
+/// Hears about our keys. On the main thread.
+fn handle() {
+    static HANDLER: Once = Once::new();
+    HANDLER.call_once(|| {
+        let kinds = [HOT_KEY_PRESSED, HOT_KEY_RELEASED].map(|kind| EventType {
+            class: KEYBOARD,
+            kind,
+        });
+        let mut out = std::ptr::null_mut();
+        // SAFETY: a documented Carbon call; the handler lives as long as the app.
+        unsafe {
+            InstallEventHandler(
+                GetApplicationEventTarget(),
+                on_hot_key,
+                kinds.len(),
+                kinds.as_ptr(),
+                std::ptr::null_mut(),
+                &raw mut out,
+            );
+        }
+    });
+}
+
+/// A key for us in every app, or null.
+fn register(code: u16, modifiers: u32, id: u32) -> Ref {
+    handle();
+    let id = HotKeyId {
+        signature: 0x5061_644c, // «PadL»
+        id,
+    };
+    let mut key = std::ptr::null_mut();
+    // SAFETY: a documented Carbon call, on the main thread.
+    let status = unsafe {
+        RegisterEventHotKey(
+            u32::from(code),
+            modifiers,
+            id,
+            GetApplicationEventTarget(),
+            0,
+            &raw mut key,
+        )
+    };
+    if status == 0 {
+        key
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+/// Has Esc in every app while it is wanted, and only then. Call it on the main thread.
+pub fn escape(wanted: bool) {
+    const CODE: u16 = 53;
+    static KEY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+    let key = KEY.load(Ordering::Relaxed);
+    if wanted && key.is_null() {
+        KEY.store(register(CODE, 0, ESCAPE), Ordering::Relaxed);
+    } else if !wanted && !key.is_null() {
+        KEY.store(std::ptr::null_mut(), Ordering::Relaxed);
+        // SAFETY: it was registered here, and it is let go once.
+        unsafe { UnregisterEventHotKey(key) };
+    }
 }
 
 static REGISTERED: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -67,61 +170,30 @@ static REGISTERED: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 /// Listens to this shortcut in every app, or to none. Whether it could: another app may have it.
 /// Call it on the main thread.
 pub fn listen(shortcut: Option<&Shortcut>) -> bool {
-    static HANDLER: Once = Once::new();
-    // SAFETY: documented Carbon calls on the main thread; the handler lives as long as the app,
-    // and what is unregistered was registered here.
-    unsafe {
-        let before = REGISTERED.swap(std::ptr::null_mut(), Ordering::Relaxed);
-        if !before.is_null() {
-            UnregisterEventHotKey(before);
-        }
-        let Some(shortcut) = shortcut else {
-            return true;
-        };
-        HANDLER.call_once(|| {
-            let kind = EventType {
-                class: KEYBOARD,
-                kind: HOT_KEY_PRESSED,
-            };
-            let mut out = std::ptr::null_mut();
-            InstallEventHandler(
-                GetApplicationEventTarget(),
-                on_hot_key,
-                1,
-                &raw const kind,
-                std::ptr::null_mut(),
-                &raw mut out,
-            );
-        });
-        let code = crate::keymap::KEYS
-            .iter()
-            .find(|(name, ..)| *name == shortcut.key);
-        let Some((_, _, code)) = code else {
-            return false;
-        };
-        let modifiers = [
-            (shortcut.cmd, CMD),
-            (shortcut.shift, SHIFT),
-            (shortcut.alt, OPTION),
-            (shortcut.ctrl, CONTROL),
-        ];
-        let modifiers = modifiers.iter().filter(|(on, _)| *on).map(|(_, bit)| bit);
-        let id = HotKeyId {
-            signature: 0x5061_644c, // «PadL»
-            id: 1,
-        };
-        let mut key = std::ptr::null_mut();
-        let status = RegisterEventHotKey(
-            u32::from(*code),
-            modifiers.sum(),
-            id,
-            GetApplicationEventTarget(),
-            0,
-            &raw mut key,
-        );
-        REGISTERED.store(key, Ordering::Relaxed);
-        status == 0
+    let before = REGISTERED.swap(std::ptr::null_mut(), Ordering::Relaxed);
+    if !before.is_null() {
+        // SAFETY: what is unregistered was registered here.
+        unsafe { UnregisterEventHotKey(before) };
     }
+    let Some(shortcut) = shortcut else {
+        return true;
+    };
+    let code = crate::keymap::KEYS
+        .iter()
+        .find(|(name, ..)| *name == shortcut.key);
+    let Some((_, _, code)) = code else {
+        return false;
+    };
+    let modifiers = [
+        (shortcut.cmd, CMD),
+        (shortcut.shift, SHIFT),
+        (shortcut.alt, OPTION),
+        (shortcut.ctrl, CONTROL),
+    ];
+    let modifiers = modifiers.iter().filter(|(on, _)| *on).map(|(_, bit)| bit);
+    let key = register(*code, modifiers.sum(), SHORTCUT);
+    REGISTERED.store(key, Ordering::Relaxed);
+    !key.is_null()
 }
 
 const SESSION_TAP: u32 = 1;

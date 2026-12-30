@@ -5,8 +5,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui::{
-    Align2, Color32, ColorImage, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Vec2,
+    Align2, Color32, ColorImage, CornerRadius, Galley, Painter, Pos2, Rect, Shape, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
 
 use super::theme::{self, BODY_KEY, BORDER, FAINT, INK, MUTED, PAD_FACES, TEXT};
@@ -27,6 +27,7 @@ pub fn width(painter: &Painter, name: &str) -> f32 {
     };
     match shown(&face, name) {
         Shown::Text | Shown::Other => RADIUS * 2.0,
+        Shown::Key(text) => key(painter, &text).size().x + 14.0,
         Shown::Caps(all) => {
             all.iter().map(|p| one(p)).sum::<f32>() + 3.0 * (all.len().saturating_sub(1)) as f32
         }
@@ -34,6 +35,8 @@ pub fn width(painter: &Painter, name: &str) -> f32 {
 }
 
 enum Shown {
+    /// Of the keyboard.
+    Key(String),
     /// Two letters in one circle, as «AA» on the pad of always.
     Text,
     /// Each control as the buttons that give it.
@@ -43,6 +46,11 @@ enum Shown {
 }
 
 fn shown(face: &Face, name: &str) -> Shown {
+    match name {
+        "esc" => return Shown::Key("Esc".into()),
+        "keys" => return Shown::Key(crate::typing::shortcut()),
+        _ => {}
+    }
     if name == "L" && face.sticks() == 0 {
         return Shown::Other;
     }
@@ -70,6 +78,14 @@ pub fn token(painter: &Painter, left: Pos2, name: &str, color: Color32) {
     match shown(&face, name) {
         Shown::Text => disc(painter, center, name, color),
         Shown::Other => other(painter, &face, center, name, color),
+        Shown::Key(text) => {
+            let text = key(painter, &text);
+            let size = Vec2::new(text.size().x + 14.0, RADIUS * 2.0);
+            let cap = Rect::from_min_size(Pos2::new(left.x, left.y - RADIUS), size);
+            let edge = Stroke::new(1.0_f32, MUTED);
+            painter.rect_stroke(cap, 6.0, edge, StrokeKind::Inside);
+            painter.galley(cap.center() - text.size() / 2.0, text, TEXT);
+        }
         Shown::Caps(all) => {
             let mut x = left.x;
             for parts in all {
@@ -89,6 +105,10 @@ pub fn token(painter: &Painter, left: Pos2, name: &str, color: Color32) {
             }
         }
     }
+}
+
+fn key(painter: &Painter, text: &str) -> std::sync::Arc<Galley> {
+    painter.layout_no_wrap(text.to_string(), theme::semibold(12.0), TEXT)
 }
 
 fn disc(painter: &Painter, center: Pos2, text: &str, color: Color32) {

@@ -372,6 +372,8 @@ button.
 - **⌃⌥Space opens the panel ready to write from any app**, also with the pad off or not connected, and
   closes it. If an order of X waits for you, what you write is for it. Another shortcut is chosen in
   «Controller» → «Write».
+- **Held, the same keys talk to the Mac**, as X does: let go and it is done, and it answers out loud. See
+  [Without the pad](voice.md#without-the-pad).
 - **What the session had in its prompt, not sent, does not stop you.** Your message goes first, and that
   draft moves to the box, to be sent or discarded with B: it is often a message that was interrupted
   before Claude answered. One with pictures or a long pasted text stays in the session, and is

@@ -49,6 +49,7 @@ mod search;
 mod sessions;
 mod shot;
 mod spaces;
+mod speech;
 mod standin;
 mod status;
 mod steps;
