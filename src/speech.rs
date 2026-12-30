@@ -26,7 +26,8 @@ impl When {
     pub fn id(self) -> &'static str {
         match self {
             Self::Held => "held",
-            Self::Spoken => "spoken",
+            // «spoken» was what the first version saved without anybody choosing it.
+            Self::Spoken => "all",
             Self::Never => "never",
         }
     }
