@@ -61,6 +61,8 @@ pub enum Outcome {
     /// Listen for a task, or for something for this agent.
     Listen(Option<u64>),
     Do(Command),
+    /// Take its conversation to a space.
+    Move(u64),
     /// What a link, a piece of code or a file of the conversation needs.
     Use(Task),
 }
@@ -143,6 +145,9 @@ impl Remote {
         }
         self.id = Some(agent.id);
         let id = agent.id;
+        if keys.layer && on(Control::Menu) {
+            return Outcome::Move(id);
+        }
         // As everywhere else, X talks to it.
         if on(Control::X) && id == VOICE {
             return Outcome::Listen(Some(id));

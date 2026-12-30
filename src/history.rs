@@ -95,6 +95,24 @@ pub fn put_aside(file: &Path, archived: bool) -> std::io::Result<()> {
     std::fs::write(folder.join("archived.json"), mark.to_string())
 }
 
+/// Lists one that an agent of the brain had, which is yours from now on.
+pub fn adopt(file: &Path, title: &str) -> std::io::Result<()> {
+    let folder = file.with_extension("");
+    std::fs::create_dir_all(&folder)?;
+    let mark = serde_json::json!({"title": title});
+    std::fs::write(folder.join(ADOPTED), mark.to_string())
+}
+
+/// The mark of the ones that were an agent's.
+const ADOPTED: &str = "padlab.json";
+
+/// The name it had as an agent's, if it was adopted.
+fn adopted(file: &Path) -> Option<String> {
+    let mark = std::fs::read(file.with_extension("").join(ADOPTED)).ok()?;
+    let mark: Value = serde_json::from_slice(&mark).ok()?;
+    mark["title"].as_str().map(str::to_string)
+}
+
 /// Whether it was put aside, and has not been used since.
 fn away(file: &Path, id: &str, at: u64, background: bool, listed: &Listed) -> Option<Away> {
     let mark = std::fs::read(file.with_extension("").join("archived.json")).ok();
@@ -380,8 +398,9 @@ fn glance(file: &Path, config: &Path, listed: &Listed) -> Option<Past> {
             continue;
         }
         let field = |name: &str| entries.iter().rev().find_map(|e| e[name].as_str());
-        // One a script drives is nobody's conversation.
-        if field("entrypoint").is_some_and(crate::sessions::is_headless) {
+        // One a script drives is nobody's conversation, unless you took it.
+        let name = adopted(file);
+        if name.is_none() && field("entrypoint").is_some_and(crate::sessions::is_headless) {
             return None;
         }
         let folder = PathBuf::from(field("cwd")?);
@@ -389,6 +408,7 @@ fn glance(file: &Path, config: &Path, listed: &Listed) -> Option<Past> {
             .or_else(|| field("aiTitle"))
             .or_else(|| field("agentName"))
             .map(|t| crate::sessions::title(&t.replace('-', " ")));
+        let title = name.or(title);
         let you = plain(&you.unwrap_or_default());
         let claude = claude.unwrap_or_default();
         if you.is_empty() && claude.is_empty() {
@@ -1060,9 +1080,14 @@ mod tests {
         let list = list(std::slice::from_ref(&config));
         let found = find(&config, "old");
         let said = found.as_deref().map(read);
+        // One of an agent, once it is yours.
+        let file = find(&config, "script").expect("its file");
+        adopt(&file, "Look for flights").expect("marked");
+        let taken = past(&file, &config).map(|p| p.title);
         std::fs::remove_dir_all(&root).unwrap_or_default();
         let titles: Vec<&str> = list.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["add a cart", "Hello"]);
+        assert_eq!(taken, Some("Look for flights".into()));
         assert_eq!((&*list[0].you, &*list[0].claude), ("Later", "Done."));
         assert_eq!(list[0].folder, Path::new("/work/shop"));
         assert_eq!(said.map(|p| p.lines), Some(vec![Line::You("Hello".into())]));

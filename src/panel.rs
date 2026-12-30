@@ -2369,6 +2369,7 @@ impl Screen {
             Outcome::Leave => self.go(View::Open),
             Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
             Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
+            Outcome::Move(id) => self.move_agent(id),
             Outcome::Use(task) => self.tasks.push(task),
         }
     }
@@ -2685,11 +2686,11 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
-        "brain" | "brain-agent" | "brain-done" | "brain-voice" => {
+        "brain" | "brain-agent" | "brain-done" | "brain-voice" | "brain-move" => {
             crate::brain::sample("panel");
             (screen.view, screen.brain) = (View::Brain, true);
             let view = crate::brain::view();
-            let done = kind == "brain-done";
+            let done = matches!(kind, "brain-done" | "brain-move");
             let shown = |a: &&&crate::brain::Agent| !done || a.state.is_over();
             screen.agents.id = view.agents().iter().find(shown).map(|a| a.id);
             if matches!(kind, "brain" | "brain-voice") {
@@ -2699,6 +2700,9 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             let view = crate::brain::view();
             screen.agents.open = kind != "brain";
             screen.agents.read(&view);
+            if kind == "brain-move" {
+                screen.sample_spaces(kind);
+            }
         }
         "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};

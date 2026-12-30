@@ -329,7 +329,8 @@ LT + View, or the four squares at the top, lists them:
   listed until you make another with that account. The account of a space does not change: make
   another space and move what you want.
 
-To move a conversation, open or past: LT + Menu, *Move to another space*.
+To move a conversation, open or past: LT + Menu, *Move to another space*. The one of an agent of
+[the brain](brain.md#seeing-them) goes to a space with LT + Menu too.
 
 - With the same account it moves at once: only where it is listed changes, also in a terminal.
 - To another account, hold A. PadLab closes it, copies the whole conversation to that account and

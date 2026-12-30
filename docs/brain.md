@@ -40,6 +40,13 @@ voice and B says no, or leaves a question for later. Nobody hurries you: after t
 the panel. The buttons are the question's only once you leave them alone for a moment, so a press meant for
 something else does not answer it.
 
+**To a space.** LT + Menu on an agent that ended or was stopped takes its conversation to the
+[space](controller.md#spaces) you choose. From then on it is one of your conversations: it leaves the brain, shows up in
+the history with its name, and going on with it (Y) starts it in the background, where it does not stop when PadLab
+closes. It keeps all that was said, but not the brain's skills, memory nor rules: Claude Code asks for
+permission as in any other. It goes on working in the brain's folder, because Claude Code resumes a conversation only
+from where it started. The conversation with X and the lessons are PadLab's own, and stay.
+
 If PadLab closes or the Mac restarts, they stop. «Go on» takes one from where it was, and telling it
 something does too, also once it is done.
 
@@ -112,5 +119,5 @@ Code, as any other.
 ## Checking it
 
 `padlab --demo --tab=brain` (`--brain=skills`, `teach`, `memory`, `settings`), `padlab --panel=brain`
-(`brain-voice`, `brain-agent`, `brain-done`) and `padlab --order=agent-asks` (`agent-news`) show samples.
+(`brain-voice`, `brain-agent`, `brain-done`, `brain-move`) and `padlab --order=agent-asks` (`agent-news`) show samples.
 `cargo test -- --ignored an_agent_for_real --nocapture` sends one with your account.

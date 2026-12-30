@@ -1017,9 +1017,20 @@ fn move_chat(
         let file = moving.file.clone();
         let file = file.or_else(|| crate::history::find(&moving.config, &moving.id));
         let file = file.ok_or_else(|| t!("spaces.not_found").to_string())?;
-        crate::spaces::copy(&file, &moving.folder, &space.config)
+        if let Some(agent) = moving.agent {
+            // It may have gone on meanwhile.
+            let leaving = crate::brain::leaving(agent)?;
+            crate::history::adopt(&file, &leaving.title)
+                .map_err(|e| t!("spaces.not_copied", error = e))?;
+        }
+        if moving.config != space.config {
+            crate::spaces::copy(&file, &moving.folder, &space.config)?;
+        }
+        // It has one owner: otherwise both would go on with it.
+        moving.agent.into_iter().for_each(crate::brain::dismiss);
+        Ok(())
     };
-    let taken = take();
+    let taken: Result<(), String> = take();
     if taken.is_ok() {
         let configs = with_panel(status, |p| p.configs()).unwrap_or_default();
         let past = crate::history::list(&configs);

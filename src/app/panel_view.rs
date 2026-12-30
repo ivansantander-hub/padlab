@@ -1535,7 +1535,7 @@ fn space_rows(screen: &Screen, kind: Kind) -> Vec<Row> {
         }
         _ => {
             let moving = screen.moving.as_ref();
-            let here = moving.and_then(|m| screen.spaces.of(&m.id, &m.config));
+            let here = screen.moving_from();
             let from = moving.and_then(|m| screen.owner(&m.config));
             let rows = spaces.iter().enumerate().map(|(i, s)| {
                 if Some(i) == here {

@@ -437,6 +437,7 @@ pub(super) fn sample(kind: &str) -> Brain {
             &[t!("brain.sample_photos_step")],
         ),
         Agent {
+            session: Some("sample".into()),
             said: [t!("brain.sample_said"), t!("brain.sample_more")].join("\n\n"),
             ..agent(
                 904,

@@ -67,5 +67,8 @@
   "learned_behind": "behind the scenes, without its window",
   "hands_back": "{why} I cannot go on without your session. Shall I do it here, in your window?",
   "yes_here": "Yes, here",
-  "do_here": "Do it yourself here, in the window: {title}"
+  "do_here": "Do it yourself here, in the window: {title}",
+  "stays_voice": "This conversation is PadLab's, not Claude's: it stays here",
+  "stays_lesson": "What it learned is already in Skills: it is not a conversation",
+  "stays_busy": "It is working or waits for something: let it end, or stop it with X before moving it"
 }
