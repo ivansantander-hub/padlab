@@ -67,5 +67,8 @@
   "learned_behind": "por detrás, sin ventana",
   "hands_back": "{why} Sin tu sesión no puedo seguir. ¿Lo hago aquí, en tu ventana?",
   "yes_here": "Sí, aquí",
-  "do_here": "Hazlo tú aquí, en la ventana: {title}"
+  "do_here": "Hazlo tú aquí, en la ventana: {title}",
+  "stays_voice": "Esta conversación es de PadLab, no de Claude: se queda aquí",
+  "stays_lesson": "Lo que aprendió ya está en Habilidades: no es una conversación",
+  "stays_busy": "Está trabajando o espera algo: déjalo terminar, o páralo con X antes de pasarlo"
 }

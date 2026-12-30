@@ -532,7 +532,6 @@ pub fn stop(id: u64) {
     });
 }
 
-/// Forgets one that ended.
 /// The file of an agent's conversation. One that learns answers for PadLab, not to be read.
 pub fn transcript(id: u64) -> Option<std::path::PathBuf> {
     let agent = brain(|b| b.saved.agents.iter().find(|a| a.id == id).cloned())?;
@@ -541,6 +540,43 @@ pub fn transcript(id: u64) -> Option<std::path::PathBuf> {
     crate::history::find(&accounts.first()?.config, &session)
 }
 
+/// What leaves the brain to be one of your conversations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaving {
+    pub title: String,
+    pub session: String,
+    pub config: std::path::PathBuf,
+    pub file: std::path::PathBuf,
+    /// Where it worked: Claude Code goes on with it only from there.
+    pub folder: std::path::PathBuf,
+}
+
+/// The conversation of an agent that is at rest, or why it has to stay.
+pub fn leaving(id: u64) -> Result<Leaving, String> {
+    if id == VOICE {
+        return Err(t!("brain.stays_voice").into());
+    }
+    let agent = brain(|b| b.saved.agents.iter().find(|a| a.id == id).cloned());
+    let missing = || t!("spaces.not_found").to_string();
+    let agent = agent.ok_or_else(missing)?;
+    if agent.learns.is_some() {
+        return Err(t!("brain.stays_lesson").into());
+    }
+    if !agent.state.is_over() {
+        return Err(t!("brain.stays_busy").into());
+    }
+    let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
+    let config = accounts.first().map(|a| a.config.clone());
+    Ok(Leaving {
+        title: agent.title,
+        session: agent.session.ok_or_else(missing)?,
+        config: config.ok_or_else(missing)?,
+        file: transcript(id).ok_or_else(missing)?,
+        folder: worker::folder().ok_or_else(missing)?,
+    })
+}
+
+/// Forgets one that ended.
 pub fn dismiss(id: u64) {
     change(|b| {
         b.saved.agents.retain(|a| a.id != id || !a.state.is_over());

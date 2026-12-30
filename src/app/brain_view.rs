@@ -377,7 +377,11 @@ pub(super) fn buttons(remote: &Remote) -> Buttons {
         items.extend([("X", BLUE, t!("brain_view.b_talk")), back]);
         return items;
     }
-    items.extend([("Y", AMBER, talk), ("X", BLUE, ends), back]);
+    items.extend([("Y", AMBER, talk), ("X", BLUE, ends)]);
+    if agent.state.is_over() && agent.learns.is_none() && agent.session.is_some() {
+        items.push(("LT+MENU", MUTED, t!("brain_view.b_move")));
+    }
+    items.push(back);
     items
 }
 

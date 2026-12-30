@@ -278,5 +278,6 @@
   "write_leave": "Dejarlo aquí",
   "send_or_hold": "Enviar · sostén: voz",
   "option_listen": "Escuchar",
-  "listen_note": "Un resumen hablado de la última respuesta"
+  "listen_note": "Un resumen hablado de la última respuesta",
+  "silence": "Callar"
 }

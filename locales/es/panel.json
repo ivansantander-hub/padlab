@@ -35,7 +35,5 @@
   "voice_needs_claude": "La voz necesita Claude Code instalado.",
   "sample_written": "Agrega una prueba con el carrito vacío.\nY si todo pasa, abre el pull request.",
   "sample_games": "Juegos",
-  "sample_videos": "Videos",
-  "nothing_to_say": "Aún no hay una respuesta que decirte",
-  "will_say": "Te la digo en un momento…"
+  "sample_videos": "Videos"
 }

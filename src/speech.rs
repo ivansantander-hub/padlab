@@ -99,6 +99,11 @@ pub fn by_holding() -> bool {
     cfg!(target_os = "macos") && choice().when == When::Held
 }
 
+/// It changes when something else is said, or when it is silenced.
+pub fn turn() -> u64 {
+    TURN.load(Ordering::Relaxed)
+}
+
 pub fn talking() -> bool {
     TALKING.load(Ordering::Relaxed)
 }

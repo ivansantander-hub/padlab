@@ -1535,7 +1535,7 @@ fn space_rows(screen: &Screen, kind: Kind) -> Vec<Row> {
         }
         _ => {
             let moving = screen.moving.as_ref();
-            let here = moving.and_then(|m| screen.spaces.of(&m.id, &m.config));
+            let here = screen.moving_from();
             let from = moving.and_then(|m| screen.owner(&m.config));
             let rows = spaces.iter().enumerate().map(|(i, s)| {
                 if Some(i) == here {
@@ -2204,6 +2204,14 @@ fn act(thing: &Thing) -> &'static str {
     }
 }
 
+fn listen_label() -> &'static str {
+    if crate::recap::tells() {
+        t!("panel_view.silence")
+    } else {
+        t!("panel_view.option_listen")
+    }
+}
+
 fn send_label() -> &'static str {
     if crate::speech::by_holding() {
         t!("panel_view.send_or_hold")
@@ -2340,11 +2348,15 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
             ];
         }
         if chat.past.is_some() {
-            return vec![
+            items = vec![
                 ("Y", AMBER, t!("panel_view.continue")),
                 ("LT+MENU", MUTED, t!("spaces.option_move")),
                 back,
             ];
+            if screen.has_answer() {
+                items.insert(1, ("X", BLUE, listen_label()));
+            }
+            return items;
         }
         let session = board.get(&chat.id);
         items = session.map_or_else(Vec::new, |s| answers(s, &screen.list));
@@ -2360,6 +2372,8 @@ fn buttons(screen: &Screen, board: &Board) -> Vec<(&'static str, Color32, &'stat
         items.push(("Y", AMBER, t!("panel_view.answer")));
         if session.is_some_and(|s| s.state() == State::Working && s.job.is_some()) {
             items.push(("X", BLUE, t!("panel_view.interrupt")));
+        } else if !waits && screen.has_answer() {
+            items.push(("X", BLUE, listen_label()));
         }
         items.push(terminal);
         if !waits && session.is_some_and(|s| s.job.is_some()) {

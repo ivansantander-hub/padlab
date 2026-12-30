@@ -126,8 +126,6 @@ pub enum Task {
     /// Read a subagent's conversation here, and copy what it answered.
     Agent(PathBuf),
     CopyAnswer(PathBuf),
-    /// Say its last answer in short, with this account.
-    Listen(PathBuf, PathBuf),
     Paste,
     /// What this session may do without asking.
     Mode(String, Mode),
@@ -1345,6 +1343,8 @@ impl Screen {
                     resume: Some(past.id.clone()),
                 };
                 self.dictate(start);
+            } else if on(Control::X) && !keys.layer {
+                self.tell_answer();
             }
             return None;
         }
@@ -1411,6 +1411,8 @@ impl Screen {
                 .is_some_and(|s| s.state() == State::Working && s.job.is_some())
             {
                 self.tasks.push(Task::Interrupt(id));
+            } else {
+                self.tell_answer();
             }
         } else if on(Control::Y) {
             return self.speak(board);
@@ -1864,12 +1866,7 @@ impl Screen {
         let mut list = Vec::new();
         let asks = session.state() == State::Waiting;
         let free = session.job.is_some() && !asks && !self.sending;
-        let read = self
-            .chat
-            .as_ref()
-            .filter(|c| c.id == id && c.file.is_some());
-        let page = read.and_then(|c| c.page.as_ref());
-        if cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some()) {
+        if self.has_answer() && self.chat.as_ref().is_some_and(|c| c.id == id) {
             list.push(Pick::Listen);
         }
         if free {
@@ -1914,6 +1911,26 @@ impl Screen {
         }
     }
 
+    /// Whether the open conversation has an answer to be heard.
+    pub fn has_answer(&self) -> bool {
+        let page = self.chat.as_ref().and_then(|c| c.page.as_ref());
+        cfg!(target_os = "macos") && page.is_some_and(|p| p.answer().is_some())
+    }
+
+    /// Says in short the last answer of the open conversation, or stops saying it.
+    fn tell_answer(&mut self) {
+        if crate::recap::hush() {
+            crate::media::voice(false);
+            return;
+        }
+        let chat = self.chat.as_ref();
+        let answer = chat.and_then(|c| Some((c.page.as_ref()?.answer()?, &c.config)));
+        if let Some((answer, config)) = answer.filter(|_| self.has_answer()) {
+            let what = crate::recap::Tell::Answer(answer.to_string());
+            crate::recap::tell(what, None, config.clone());
+        }
+    }
+
     /// Does the option in this row.
     fn pick(&mut self, at: usize) {
         self.option = at;
@@ -1924,12 +1941,8 @@ impl Screen {
         let id = session.id.clone();
         match pick {
             Pick::Listen => {
-                let file = self.chat.as_ref().and_then(|c| c.file.clone());
                 self.close_sheet();
-                if let Some(file) = file {
-                    self.note = Some(t!("panel.will_say").into());
-                    self.tasks.push(Task::Listen(file, session.config));
-                }
+                self.tell_answer();
             }
             Pick::Mode => {
                 let mode = self.mode();
@@ -2369,7 +2382,8 @@ impl Screen {
             Outcome::Leave => self.go(View::Open),
             Outcome::Listen(id) => self.ask_here(Purpose::Agent(id)),
             Outcome::Do(command) => self.tasks.push(Task::Brain(command)),
-            Outcome::Use(task) => self.tasks.push(task),
+            Outcome::Move(id) => self.move_agent(id),
+            Outcome::Use(task) => self.tasks.push(*task),
         }
     }
 
@@ -2471,7 +2485,8 @@ impl Screen {
         let Voice { talk, to, .. } = self.voice.as_ref()?;
         let view = talk.view();
         if view.phase == Phase::Sent {
-            crate::recap::sent(&view.text, true);
+            let id = self.list.order.get(self.list.selected);
+            crate::recap::sent(&view.text, true, id.map(String::as_str));
             (self.voice, self.shot) = (None, None);
         } else if view.phase == Phase::Returning {
             // Halfway back there is nothing to cancel.
@@ -2685,11 +2700,11 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
     match kind {
         "history" => screen.view = View::History,
         "search" => {}
-        "brain" | "brain-agent" | "brain-done" | "brain-voice" => {
+        "brain" | "brain-agent" | "brain-done" | "brain-voice" | "brain-move" => {
             crate::brain::sample("panel");
             (screen.view, screen.brain) = (View::Brain, true);
             let view = crate::brain::view();
-            let done = kind == "brain-done";
+            let done = matches!(kind, "brain-done" | "brain-move");
             let shown = |a: &&&crate::brain::Agent| !done || a.state.is_over();
             screen.agents.id = view.agents().iter().find(shown).map(|a| a.id);
             if matches!(kind, "brain" | "brain-voice") {
@@ -2699,6 +2714,9 @@ pub fn sample(kind: &str, board: &mut Board, now: Instant) -> Screen {
             let view = crate::brain::view();
             screen.agents.open = kind != "brain";
             screen.agents.read(&view);
+            if kind == "brain-move" {
+                screen.sample_spaces(kind);
+            }
         }
         "tv" | "tv-screen" | "tv-found" | "tv-files" | "tv-code" => {
             use crate::tv::remote::{Page, Row};
@@ -3194,6 +3212,32 @@ mod tests {
         assert_eq!(pad.screen.mode(), Some(Mode::Plan), "before it is written");
         read(&mut pad, Some(Mode::Manual));
         assert_eq!(pad.screen.mode(), Some(Mode::Manual), "changed elsewhere");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn x_tells_the_last_answer_of_one_at_rest() {
+        let mut pad = with_options();
+        pad.screen.close_sheet();
+        pad.screen.take_tasks();
+        let chat = pad.screen.chat.as_mut().expect("a conversation");
+        let page = |lines| Page::new(lines, None);
+        chat.set_page(page(vec![Line::You("Hello".into())]));
+        assert!(!pad.screen.has_answer(), "nothing to tell yet");
+        pad.tap(Control::X);
+        let chat = pad.screen.chat.as_mut().expect("a conversation");
+        chat.set_page(page(vec![Line::Claude("The shop is ready.".into())]));
+        pad.tap(Control::X);
+        assert!(pad.screen.take_tasks().is_empty(), "nobody else is asked");
+        let end = Instant::now() + Duration::from_secs(5);
+        let said = || {
+            let said = crate::speech::SAID.lock();
+            said.is_ok_and(|s| s.iter().any(|t| t == "The shop is ready."))
+        };
+        while !said() {
+            assert!(Instant::now() < end, "it was not said");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

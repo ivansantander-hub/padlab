@@ -33,6 +33,7 @@ mod history;
 mod input;
 mod jump;
 mod keymap;
+mod leave;
 mod letters;
 mod measure;
 mod media;

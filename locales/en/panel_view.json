@@ -278,5 +278,6 @@
   "write_leave": "Leave it here",
   "send_or_hold": "Send · hold: voice",
   "option_listen": "Listen",
-  "listen_note": "The last answer in short, out loud"
+  "listen_note": "The last answer in short, out loud",
+  "silence": "Silence"
 }

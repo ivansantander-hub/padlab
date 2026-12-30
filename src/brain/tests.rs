@@ -359,12 +359,22 @@ fn an_agent_from_beginning_to_end() {
         press(&mut remote, Control::X),
         Outcome::Do(Command::Stop(id))
     );
+    // Only what is at rest goes to a space, and what has a conversation of Claude.
+    assert_eq!(leaving(id), Err(t!("brain.stays_busy").into()));
     stop(id);
+    assert_eq!(leaving(id), Err(t!("spaces.not_found").into()));
+    assert_eq!(leaving(VOICE), Err(t!("brain.stays_voice").into()));
     assert_eq!(
         press(&mut remote, Control::A),
         Outcome::Do(Command::GoOn(id))
     );
     assert_eq!(press(&mut remote, Control::B), Outcome::Stay);
+    let both = crate::panel::Keys {
+        pressed: &[Control::Menu],
+        layer: true,
+        ..Default::default()
+    };
+    assert_eq!(remote.input(&view(), &both), Outcome::Move(id));
     assert_eq!(
         press(&mut remote, Control::X),
         Outcome::Do(Command::Dismiss(id))

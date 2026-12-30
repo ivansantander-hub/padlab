@@ -169,7 +169,7 @@ does not change while the panel is open.
 | A | Open its conversation, here in the panel |
 | A twice | Go to its terminal |
 | Hold A | Approve what it asks, or choose the option in focus, without opening it |
-| X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent |
+| X | Reject, and Claude goes on another way. When it asks nothing, X twice closes the agent. In a conversation at rest: [hear its last answer](voice.md#the-claude-conversations) in short; again, silence it |
 | Y | Answer by voice. A pending request is set aside (rejected) first |
 | ← → | Options of a question; otherwise, show one [space](#spaces) only. In a conversation: its links, code and pictures |
 | RB | Next session that waits for you |
@@ -329,7 +329,8 @@ LT + View, or the four squares at the top, lists them:
   listed until you make another with that account. The account of a space does not change: make
   another space and move what you want.
 
-To move a conversation, open or past: LT + Menu, *Move to another space*.
+To move a conversation, open or past: LT + Menu, *Move to another space*. The one of an agent of
+[the brain](brain.md#seeing-them) goes to a space with LT + Menu too.
 
 - With the same account it moves at once: only where it is listed changes, also in a terminal.
 - To another account, hold A. PadLab closes it, copies the whole conversation to that account and
@@ -500,7 +501,9 @@ again to add the new hooks. The reminder Claude sends after a minute idle does n
 vibrate (the end of the turn already did).
 
 Two notices never overlap: the second one waits for the first. After each one the pad is told twice more to
-stop, with a touch that is not felt, because some pads miss the first time and go on vibrating.
+stop, with a touch that is not felt, because some pads miss the first time and go on vibrating. It is also told so when it connects and when PadLab
+opens, in case either left in the middle of a vibration, and PadLab waits for a vibration to end before it
+closes, also when the system asks it to.
 
 ## Menu bar (macOS)
 

@@ -220,7 +220,11 @@ impl Screen {
             self.keyboard = false;
         }
         if matches!(aim, Aim::Session(_) | Aim::Start(_)) {
-            crate::recap::sent(&words, by_voice);
+            let session = match &aim {
+                Aim::Session(id) => Some(&**id),
+                _ => None,
+            };
+            crate::recap::sent(&words, by_voice, session);
         }
         match aim {
             Aim::Session(id) => {

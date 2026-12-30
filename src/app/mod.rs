@@ -451,7 +451,10 @@ impl TesterApp {
             gilrs,
             demo,
             state,
-            rumble: Rumble::new(),
+            rumble: {
+                crate::leave::listen(&cc.egui_ctx);
+                Rumble::new()
+            },
             capabilities: Capabilities::default(),
             capabilities_checked: None,
             tab,
@@ -564,7 +567,11 @@ impl TesterApp {
             .capabilities_checked
             .is_none_or(|t| now.duration_since(t) > Duration::from_secs(1))
         {
+            let had = self.capabilities.motors;
             self.capabilities = self.rumble.capabilities(&self.gilrs);
+            if had == 0 && self.capabilities.motors > 0 {
+                self.rumble.quiet();
+            }
             self.capabilities_checked = Some(now);
         }
     }
@@ -1685,6 +1692,12 @@ impl eframe::App for TesterApp {
             self.last_pad = self.state.pad_name.clone();
         }
         self.shortcuts(ctx);
+        if crate::leave::asked() {
+            if !self.rumble.busy() {
+                std::process::exit(0);
+            }
+            crate::pace::soon(Duration::from_millis(50));
+        }
         self.controller.reload_if_changed();
         self.listen_to_shortcut();
         let voice = self
@@ -1992,7 +2005,7 @@ impl TesterApp {
                 }
                 tray::Command::Quit => {
                     crate::activity::flush();
-                    std::process::exit(0);
+                    crate::leave::now();
                 }
             }
         }

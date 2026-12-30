@@ -23,9 +23,22 @@ pub struct Moving {
     pub folder: PathBuf,
     /// It was chosen in a list: back to it when it is done.
     listed: bool,
+    /// It was the one of this agent of the brain, which goes with it.
+    pub agent: Option<u64>,
 }
 
 impl Moving {
+    fn of_agent(id: u64, leaving: crate::brain::Leaving) -> Self {
+        Self {
+            id: leaving.session,
+            config: leaving.config,
+            file: Some(leaving.file),
+            folder: leaving.folder,
+            listed: false,
+            agent: Some(id),
+        }
+    }
+
     pub fn of(session: &Session) -> Self {
         Self {
             id: session.id.clone(),
@@ -36,6 +49,7 @@ impl Moving {
                 .as_ref()
                 .map_or_else(PathBuf::new, |j| (&j.cwd).into()),
             listed: false,
+            agent: None,
         }
     }
 
@@ -46,6 +60,7 @@ impl Moving {
             file: Some(past.file.clone()),
             folder: past.folder.clone(),
             listed: false,
+            agent: None,
         }
     }
 }
@@ -137,12 +152,29 @@ impl Screen {
     }
 
     pub(super) fn choose_space(&mut self, moving: Moving) {
-        let here = self.spaces.of(&moving.id, &moving.config);
         self.moving = Some(moving);
+        let here = self.moving_from();
         self.go_into(Kind::Move, 0);
         // On the first one where it is not.
         if let Some(sheet) = &mut self.sheet {
             sheet.at = usize::from(here == Some(0) && self.spaces.list.len() > 1);
+        }
+    }
+
+    /// The space it is in now. One of the brain is in none.
+    pub fn moving_from(&self) -> Option<usize> {
+        let moving = self.moving.as_ref().filter(|m| m.agent.is_none())?;
+        self.spaces.of(&moving.id, &moving.config)
+    }
+
+    /// The same for the conversation of an agent of the brain.
+    pub(super) fn move_agent(&mut self, id: u64) {
+        match crate::brain::leaving(id) {
+            Ok(leaving) => {
+                self.choose_space(Moving::of_agent(id, leaving));
+                self.from_options = false;
+            }
+            Err(why) => self.note = Some(why),
         }
     }
 
@@ -293,13 +325,14 @@ impl Screen {
         else {
             return;
         };
-        if self.spaces.of(&moving.id, &moving.config) == Some(at) {
+        if self.moving_from() == Some(at) {
             if press {
                 self.note = Some(t!("spaces.already", name = space.name));
             }
             return;
         }
-        if moving.config == space.config {
+        let stays_in_account = moving.config == space.config;
+        if stays_in_account && moving.agent.is_none() {
             if press {
                 self.own_spaces();
                 self.choices.put(&moving.id, &space);
@@ -319,7 +352,10 @@ impl Screen {
         };
         if let Some(why) = stays.filter(|_| press) {
             self.note = Some(why.into());
-        } else if stays.is_none() && !self.sending && self.held(keys, now) {
+        } else if stays.is_none()
+            && !self.sending
+            && (stays_in_account && press || !stays_in_account && self.held(keys, now))
+        {
             self.done_moving(&moving);
             self.sending = true;
             self.own_spaces();
@@ -345,10 +381,18 @@ impl Screen {
         let past = self.past.iter().flatten();
         let past = past
             .clone()
-            .find(|p| p.id == moving.id && p.config == space.config);
+            .find(|p| p.id == moving.id && p.config == space.config)
+            .cloned();
         // Unless you went somewhere else meanwhile.
         let here = self.chat.as_ref().is_some_and(|c| c.id == moving.id);
-        if let Some(past) = past.cloned().filter(|_| here) {
+        let brain = moving.agent.is_some() && self.view == super::View::Brain;
+        let brain = brain && self.chat.is_none() && self.sheet.is_none() && self.voice.is_none();
+        if brain {
+            self.agents.open = false;
+            self.go(super::View::History);
+        }
+        let here = here || brain;
+        if let Some(past) = past.filter(|_| here) {
             self.leave_chat();
             self.open_past(&past);
         }
@@ -383,6 +427,17 @@ impl Screen {
             "space" => {
                 self.space.clone_from(&self.spaces.list[2].id);
                 self.open_sheet(Kind::Space);
+            }
+            "brain-move" => {
+                self.choose_space(Moving {
+                    id: "agent".into(),
+                    config: accounts[0].clone(),
+                    file: None,
+                    folder: PathBuf::new(),
+                    listed: false,
+                    agent: self.agents.id,
+                });
+                self.from_options = false;
             }
             "spaces-open" => self.list.selected = 3,
             "spaces-history" => self.view = super::View::History,
@@ -510,6 +565,7 @@ mod tests {
             file: Some("/x/chat.jsonl".into()),
             folder: PathBuf::new(),
             listed: false,
+            agent: None,
         };
         pad.screen.choose_space(moving.clone());
         let to = pad.screen.spaces.at(&other).expect("it is there");
@@ -541,5 +597,38 @@ mod tests {
             let space = pad.screen.spaces.list[away].clone();
             assert_eq!(tasks.contains(&Task::Move(moving, space)), goes);
         }
+        // One of the brain is in no space yet, so it can go to any, and is copied by nobody.
+        let agent = Moving {
+            id: "agent".into(),
+            agent: Some(7),
+            ..moving
+        };
+        pad.screen.sheet = None;
+        pad.screen.sending = false;
+        pad.screen.view = View::Brain;
+        pad.screen.choose_space(agent.clone());
+        assert_eq!(pad.screen.moving_from(), None);
+        let first = pad.screen.spaces.of("agent", &config).expect("a space");
+        pad.screen.sheet.as_mut().expect("a list").at = first;
+        pad.tap(Control::A);
+        let space = pad.screen.spaces.list[first].clone();
+        let tasks = pad.screen.take_tasks();
+        assert!(tasks.contains(&Task::Move(agent.clone(), space.clone())));
+        // Then it is shown there.
+        let past = Past {
+            id: "agent".into(),
+            title: "Look for flights".into(),
+            at: 0,
+            config: config.clone(),
+            file: PathBuf::new(),
+            folder: PathBuf::new(),
+            you: String::new(),
+            claude: String::new(),
+            away: None,
+        };
+        pad.screen.past = Some(vec![past]);
+        pad.screen.moved(&agent, &space);
+        assert_eq!(pad.screen.view, View::History);
+        assert!(pad.screen.chat.as_ref().is_some_and(|c| c.id == "agent"));
     }
 }

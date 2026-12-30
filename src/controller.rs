@@ -1017,9 +1017,20 @@ fn move_chat(
         let file = moving.file.clone();
         let file = file.or_else(|| crate::history::find(&moving.config, &moving.id));
         let file = file.ok_or_else(|| t!("spaces.not_found").to_string())?;
-        crate::spaces::copy(&file, &moving.folder, &space.config)
+        if let Some(agent) = moving.agent {
+            // It may have gone on meanwhile.
+            let leaving = crate::brain::leaving(agent)?;
+            crate::history::adopt(&file, &leaving.title)
+                .map_err(|e| t!("spaces.not_copied", error = e))?;
+        }
+        if moving.config != space.config {
+            crate::spaces::copy(&file, &moving.folder, &space.config)?;
+        }
+        // It has one owner: otherwise both would go on with it.
+        moving.agent.into_iter().for_each(crate::brain::dismiss);
+        Ok(())
     };
-    let taken = take();
+    let taken: Result<(), String> = take();
     if taken.is_ok() {
         let configs = with_panel(status, |p| p.configs()).unwrap_or_default();
         let past = crate::history::list(&configs);
@@ -1371,13 +1382,6 @@ fn run_task(status: &Arc<Mutex<Status>>, task: crate::panel::Task) {
                     chat.reader = Some(Box::new(agent));
                 }
             });
-        }
-        Task::Listen(file, config) => {
-            if !crate::recap::listen(&file, config) {
-                with_panel(&status, |p| {
-                    p.note = Some(t!("panel.nothing_to_say").into())
-                });
-            }
         }
         Task::CopyAnswer(file) => {
             let page = crate::history::read(&file);
@@ -2661,7 +2665,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
         }
 
         // B silences it. What it asks, and what it does, also hear that B.
-        if pressed.contains(&Control::B) && dictating.is_none() && crate::speech::hush() {
+        if pressed.contains(&Control::B) && dictating.is_none() && crate::recap::hush() {
             crate::media::voice(false);
             if !crate::orders::asks() && !crate::orders::busy() {
                 pressed.retain(|c| *c != Control::B);
@@ -2907,7 +2911,7 @@ fn run(config: &Mutex<Config>, status: &Arc<Mutex<Status>>, profiles: &SharedPro
                         // Half a message is not sent.
                         Ok(()) if cut => Some(t!("controller.dictation_cut").into()),
                         Ok(()) => {
-                            crate::recap::sent(&text, true);
+                            crate::recap::sent(&text, true, None);
                             send_at = sends.then(|| now + SENDING);
                             None
                         }

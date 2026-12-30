@@ -69,10 +69,15 @@ fn asks() -> String {
     json!({"permissions": {"ask": tools}}).to_string()
 }
 
+/// Where the agents work.
+pub fn folder() -> Option<std::path::PathBuf> {
+    crate::controller::settings_dir().map(|d| d.join("brain"))
+}
+
 impl Worker {
     pub fn start(agent: &Agent, saved: &Saved, first: &str) -> Option<Self> {
         let accounts = crate::agents::accounts(&std::collections::BTreeMap::new());
-        let folder = crate::controller::settings_dir()?.join("brain");
+        let folder = folder()?;
         std::fs::create_dir_all(&folder).ok()?;
         let quote = crate::agents::quote;
         let resume = agent.session.as_ref();
